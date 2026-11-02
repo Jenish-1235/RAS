@@ -6,6 +6,7 @@ These rules are binding for every change, by a person or an agent. The detailed 
 
 - `.claude/skills/go-code/SKILL.md`: writing Go.
 - `.claude/skills/web-code/SKILL.md`: writing the dashboard (`web/`).
+- `.claude/skills/design-system/SKILL.md`: the dashboard's tokens, components, icons and assets, and turning Figma designs into code.
 - `.claude/skills/review-change/SKILL.md`: reviewing a change before it merges.
 
 Every Go package with code has a `README.md`. Read it before you change the package.

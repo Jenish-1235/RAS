@@ -1,0 +1,167 @@
+version: "2"
+
+run:
+  timeout: 10m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - depguard
+    - errname
+    - errorlint
+    - exhaustive
+    - forbidigo
+    - gochecknoglobals
+    - gochecknoinits
+    - gocognit
+    - gocritic
+    - gosec
+    - iface
+    - intrange
+    - mnd
+    - nilerr
+    - noctx
+    - perfsprint
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - thelper
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    depguard:
+      # Enforces the import direction in AGENTS.md.
+      rules:
+        core:
+          files:
+            - "**/internal/engine/**"
+            - "**/internal/gates/**"
+            - "**/internal/policy/**"
+            - "**/internal/ledger/**"
+          deny:
+            - pkg: net/http
+              desc: the core never imports a transport; surfaces translate
+            - pkg: database/sql
+              desc: the core declares a store port; adapters implement it
+            - pkg: k8s.io
+              desc: Kubernetes belongs in drivers
+            - pkg: github.com/aws
+              desc: cloud SDKs belong in drivers
+            - pkg: github.com/Jenish-1235/ras/internal/server
+              desc: the core never imports a surface
+            - pkg: github.com/Jenish-1235/ras/internal/mcp
+              desc: the core never imports a surface
+            - pkg: github.com/Jenish-1235/ras/internal/config
+              desc: configuration is passed in by cmd/ras
+            - pkg: github.com/Jenish-1235/ras/drivers
+              desc: the core depends on pkg/driver, never on a driver
+        public-contract:
+          files:
+            - "**/pkg/**"
+          deny:
+            - pkg: github.com/Jenish-1235/ras/internal
+              desc: pkg/ is imported by third parties and may only use the standard library
+        drivers:
+          files:
+            - "**/drivers/**"
+          deny:
+            - pkg: github.com/Jenish-1235/ras/internal
+              desc: drivers depend only on pkg/driver so they can live in their own module
+    exhaustive:
+      default-signifies-exhaustive: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.(Getenv|LookupEnv|Environ)$
+          msg: read the environment only in internal/config
+        - pattern: ^time\.Now$
+          msg: inject a clock; only cmd/ras and adapters read wall time
+        - pattern: ^log\.(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$
+          msg: use an injected *slog.Logger
+        - pattern: ^slog\.(Debug|Info|Warn|Error|Log)(Context)?$
+          msg: use an injected *slog.Logger
+        - pattern: ^fmt\.Print(f|ln)?$
+          msg: use an injected *slog.Logger, or write to an injected io.Writer
+        - pattern: ^math/rand
+          msg: use crypto/rand, or inject an io.Reader
+    gocognit:
+      min-complexity: 20
+    gosec:
+      excludes: []
+    mnd:
+      ignored-numbers: ["0", "1"]
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+      disabled-checks:
+        - commentedOutCode
+    revive:
+      rules:
+        - name: bare-return
+        - name: blank-imports
+        - name: confusing-results
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: deep-exit
+        - name: dot-imports
+        - name: early-return
+        - name: empty-block
+        - name: error-naming
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: identical-branches
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redundant-import-alias
+        - name: superfluous-else
+        - name: time-naming
+        - name: unconditional-recursion
+        - name: unexported-return
+        - name: unnecessary-stmt
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: use-any
+        - name: var-naming
+  exclusions:
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      - path: ^cmd/
+        linters: [revive]
+        text: deep-exit
+      - path: ^cmd/
+        linters: [forbidigo]
+        text: (log\.|os\.|time\.Now)
+      - path: ^internal/config/
+        linters: [forbidigo]
+        text: os\.
+      - path: ^drivers/
+        linters: [forbidigo]
+        text: time\.Now
+      - path: ^internal/version/
+        linters: [gochecknoglobals]
+        text: (Version|Commit)
+      - path: _test\.go
+        linters: [gocognit, unparam, mnd, forbidigo, gochecknoglobals]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+    goimports:
+      local-prefixes:
+        - github.com/Jenish-1235/ras

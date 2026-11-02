@@ -2,6 +2,8 @@ module github.com/Jenish-1235/ras
 
 go 1.26.2
 
+toolchain go1.26.10
+
 require github.com/spf13/cobra v1.9.1
 
 require (

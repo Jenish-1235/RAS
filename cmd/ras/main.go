@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,33 +19,39 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := rootCmd().ExecuteContext(ctx); err != nil {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := rootCmd(log).ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
-func rootCmd() *cobra.Command {
+func rootCmd(log *slog.Logger) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "ras",
 		Short:         "Release Any System: agent-native release engineering control plane",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(serverCmd(), mcpCmd(), versionCmd())
+	root.AddCommand(serverCmd(log), mcpCmd(), versionCmd())
 	return root
 }
 
-func serverCmd() *cobra.Command {
+func serverCmd(log *slog.Logger) *cobra.Command {
 	var cfg server.Config
 	cmd := &cobra.Command{
 		Use:   "server",
 		Short: "Run the control plane: API, MCP endpoint and dashboard",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return server.Run(cmd.Context(), cfg, web.Dist())
+			return server.Run(cmd.Context(), cfg, log, web.Dist())
 		},
 	}
 	cmd.Flags().StringVar(&cfg.Addr, "addr", ":8080", "address to listen on")

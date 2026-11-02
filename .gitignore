@@ -1,0 +1,17 @@
+# Build output
+/bin/
+web/dist/*
+!web/dist/.gitkeep
+
+# Dependencies
+node_modules/
+
+# Local environment
+.env
+.env.*
+*.local
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store

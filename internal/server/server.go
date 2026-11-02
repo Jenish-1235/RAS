@@ -65,7 +65,7 @@ func routes(ui fs.FS) http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.Handle("/", spa(ui))
-	return mux
+	return securityHeaders(mux)
 }
 
 // spa serves the dashboard and falls back to index.html so client-side routes

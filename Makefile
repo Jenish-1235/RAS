@@ -4,6 +4,9 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 LDFLAGS := -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE)/internal/version.Commit=$(COMMIT)
 
+GOLANGCI_LINT ?= $(shell go env GOPATH)/bin/golangci-lint
+GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.1.4
+
 .PHONY: all build build-go web dev-server dev-web test lint clean
 
 all: build
@@ -29,13 +32,14 @@ dev-server:
 dev-web:
 	pnpm --dir web dev
 
-## test: Go tests
+## test: Go tests with the race detector
 test:
-	go test ./...
+	go test -race ./...
 
-## lint: go vet and TypeScript type check
+## lint: golangci-lint, known-vulnerability scan and TypeScript type check
 lint:
-	go vet ./...
+	$(GOLANGCI_LINT) run ./...
+	$(GOVULNCHECK) ./...
 	pnpm --dir web typecheck
 
 clean:

@@ -13,22 +13,33 @@ import (
 	"github.com/Jenish-1235/ras/internal/version"
 )
 
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 30 * time.Second
+	idleTimeout       = 2 * time.Minute
+	shutdownTimeout   = 10 * time.Second
+)
+
 // Config controls how the server listens.
 type Config struct {
 	Addr string
 }
 
 // Run serves until ctx is cancelled, then shuts down gracefully.
-func Run(ctx context.Context, cfg Config, ui fs.FS) error {
+func Run(ctx context.Context, cfg Config, log *slog.Logger, ui fs.FS) error {
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           routes(ui),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	errc := make(chan error, 1)
 	go func() {
-		slog.Info("ras server listening", "addr", cfg.Addr, "version", version.Version)
+		log.Info("ras server listening", "addr", cfg.Addr, "version", version.Version)
 		errc <- srv.ListenAndServe()
 	}()
 
@@ -39,7 +50,9 @@ func Run(ctx context.Context, cfg Config, ui fs.FS) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// ctx is already cancelled; keep its values but give in-flight
+		// requests their own deadline to finish.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}

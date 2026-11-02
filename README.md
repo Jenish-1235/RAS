@@ -33,10 +33,12 @@ Agents plan, deploy and roll out software through RAS. A deterministic engine ca
 
 ## Development
 
-Requires Go 1.26+, Node 24+ and pnpm 10+.
+Requires Go 1.26+, Node 24+ and pnpm 10+. Read [AGENTS.md](AGENTS.md) before contributing: its rules bind every change, by a person or an agent.
 
 ```sh
 make build        # dashboard + single binary at bin/ras
+make lint         # golangci-lint, govulncheck, TypeScript type check
+make test         # Go tests with the race detector
 ./bin/ras server  # http://localhost:8080
 ```
 

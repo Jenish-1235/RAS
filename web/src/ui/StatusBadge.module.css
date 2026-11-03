@@ -1,0 +1,53 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ras-space-2);
+  padding: 2px var(--ras-space-3);
+  border: 1px solid var(--ras-line-strong);
+  border-radius: var(--ras-radius-pill);
+  background: var(--ras-graphite-raised);
+  font-size: var(--ras-text-sm);
+  white-space: nowrap;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.attention {
+  border-color: var(--ras-red);
+  background: var(--ras-red-soft);
+  color: var(--ras-white);
+}
+
+.attention .dot {
+  background: var(--ras-red-gloss);
+  box-shadow: var(--ras-glow-red);
+}
+
+.active {
+  color: var(--ras-white);
+}
+
+.active .dot {
+  box-shadow: var(--ras-glow-white);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.calm {
+  color: var(--ras-silver);
+}
+
+.muted {
+  color: var(--ras-silver-faint);
+  background: transparent;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}

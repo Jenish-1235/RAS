@@ -3,6 +3,7 @@ import type { Target } from "../contract";
 export const targets: Target[] = [
   {
     id: "k8s/internal",
+    name: "internal",
     kind: "kubernetes",
     provider: "aws",
     region: "eu-west-1",
@@ -12,6 +13,7 @@ export const targets: Target[] = [
   },
   {
     id: "k8s/eu-west-1",
+    name: "eu-west-1",
     kind: "kubernetes",
     provider: "aws",
     region: "eu-west-1",
@@ -21,6 +23,7 @@ export const targets: Target[] = [
   },
   {
     id: "k8s/us-east-1",
+    name: "us-east-1",
     kind: "kubernetes",
     provider: "aws",
     region: "us-east-1",
@@ -30,6 +33,7 @@ export const targets: Target[] = [
   },
   {
     id: "k8s/asia-south1",
+    name: "asia-south1",
     kind: "kubernetes",
     provider: "gcp",
     region: "asia-south1",
@@ -39,6 +43,7 @@ export const targets: Target[] = [
   },
   {
     id: "k8s/westeurope",
+    name: "westeurope",
     kind: "kubernetes",
     provider: "azure",
     region: "westeurope",

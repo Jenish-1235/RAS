@@ -1,0 +1,40 @@
+.app {
+  min-height: 100vh;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--ras-space-6);
+  padding: var(--ras-space-3) var(--ras-space-6);
+  border-bottom: 1px solid var(--ras-line);
+  background: var(--ras-black-glass);
+  backdrop-filter: blur(12px);
+}
+
+.wordmark {
+  font-size: var(--ras-text-xl);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: var(--ras-silver-sheen);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.sample {
+  margin-left: auto;
+  font-size: var(--ras-text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ras-silver-faint);
+}
+
+.main {
+  max-width: var(--ras-page-width);
+  margin: 0 auto;
+  padding: var(--ras-space-6);
+}

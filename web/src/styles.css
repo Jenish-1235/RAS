@@ -1,76 +1,90 @@
-/* RAS design tokens. Black and silver carry the interface; red appears only
-   when something needs attention or an action can't be undone. */
+/* RAS design tokens, reset and base styles. Black and silver carry the
+   interface; red appears only when something needs a person or an action
+   can't be undone. Components use these tokens and never literal values. */
 :root {
   --ras-black: #0a0a0b;
-  --ras-graphite: #141416;
-  --ras-line: #2a2b2f;
+  --ras-black-glass: rgba(10, 10, 11, 0.85);
+  --ras-graphite: #131416;
+  --ras-graphite-raised: #1b1c1f;
+  --ras-line: #26272b;
+  --ras-line-strong: #3a3c42;
+  --ras-white: #f4f5f7;
   --ras-silver: #d4d7dc;
   --ras-silver-dim: #8c9098;
+  --ras-silver-faint: #5d6169;
   --ras-red: #e10600;
+  --ras-red-soft: rgba(225, 6, 0, 0.14);
   --ras-red-gloss: linear-gradient(180deg, #ff3b30 0%, #e10600 55%, #a30400 100%);
   --ras-silver-sheen: linear-gradient(180deg, #ffffff 0%, #d4d7dc 45%, #8c9098 100%);
+  --ras-gloss-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ras-glow-white: 0 0 10px rgba(255, 255, 255, 0.45);
+  --ras-glow-red: 0 0 12px rgba(225, 6, 0, 0.55);
+
   --ras-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ras-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ras-text-xs: 11px;
+  --ras-text-sm: 13px;
+  --ras-text-md: 14px;
+  --ras-text-lg: 16px;
+  --ras-text-xl: 22px;
+  --ras-text-2xl: 30px;
+
+  --ras-space-1: 4px;
+  --ras-space-2: 8px;
+  --ras-space-3: 12px;
+  --ras-space-4: 16px;
+  --ras-space-5: 24px;
+  --ras-space-6: 32px;
+  --ras-space-7: 48px;
+
+  --ras-radius-sm: 4px;
+  --ras-radius-md: 8px;
+  --ras-radius-lg: 12px;
+  --ras-radius-pill: 999px;
+
+  --ras-page-width: 1200px;
   color-scheme: dark;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
 
-html, body, #root { height: 100%; margin: 0; }
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
 
 body {
-  background: radial-gradient(1200px 600px at 50% -10%, #1b1c20 0%, var(--ras-black) 60%);
+  background: radial-gradient(1200px 600px at 50% -10%, #1b1c20 0%, var(--ras-black) 60%) fixed;
   color: var(--ras-silver);
   font-family: var(--ras-font);
+  font-size: var(--ras-text-md);
+  line-height: 1.5;
 }
 
-.shell {
-  min-height: 100%;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 8px;
-  padding: 24px;
-  text-align: center;
-}
-
-.wordmark {
+h1,
+h2,
+h3,
+p {
   margin: 0;
-  font-size: clamp(64px, 12vw, 128px);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  background: var(--ras-silver-sheen);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
 }
 
-.tagline {
-  margin: 0 0 24px;
-  color: var(--ras-silver-dim);
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-  font-size: 12px;
+button {
+  font: inherit;
+  color: inherit;
 }
 
-.status {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  padding: 8px 16px;
-  border: 1px solid var(--ras-line);
-  border-radius: 999px;
-  background: var(--ras-graphite);
-  font-size: 14px;
+:focus-visible {
+  outline: 2px solid var(--ras-silver);
+  outline-offset: 2px;
 }
 
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ras-silver-dim);
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }
-
-.status-online .dot { background: var(--ras-silver); box-shadow: 0 0 10px rgba(255, 255, 255, 0.5); }
-.status-unreachable { border-color: var(--ras-red); }
-.status-unreachable .dot { background: var(--ras-red-gloss); box-shadow: 0 0 12px rgba(225, 6, 0, 0.7); }

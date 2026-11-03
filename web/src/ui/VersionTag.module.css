@@ -1,0 +1,6 @@
+.tag {
+  font-family: var(--ras-font-mono);
+  font-size: var(--ras-text-sm);
+  color: var(--ras-white);
+  font-variant-numeric: tabular-nums;
+}

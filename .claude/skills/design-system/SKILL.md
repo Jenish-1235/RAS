@@ -5,7 +5,7 @@ description: The RAS dashboard's design system and how to turn Figma designs int
 
 # RAS design system and Figma integration
 
-Read `web-code` first. Its rules (no business logic in the dashboard, tokens only, red means attention) apply here. Before calling the Figma MCP `get_design_context` tool, load the `figma:figma-design-to-code` skill. Its output is a reference to adapt, never code to paste.
+Read `web-code` first. Its rules (no business logic in the dashboard, tokens only, red means attention) apply here. The design is made directly in code: `web/src/styles.css` is the source of truth for every token. Figma is optional. If a Figma design is used, load the `figma:figma-design-to-code` skill before calling `get_design_context`, and treat its output as a reference to adapt, never code to paste.
 
 ## Where things stand
 
@@ -47,7 +47,7 @@ All tokens are CSS custom properties on `:root` in `web/src/styles.css`, prefixe
 ```
 
 - **Mapping Figma variables.** Match a Figma variable to the token with the same meaning: `color/silver` is `--ras-silver`. If the design uses a value with no matching token, don't paste the literal into a component. Propose a new token in the PR and say which Figma variable it comes from.
-- **Spacing, type scale and radius have no tokens yet.** The first real component adds them as `--ras-space-*`, `--ras-text-*` and `--ras-radius-*`, taken from the Figma file's variables. The literal sizes in the placeholder page predate this rule and go when the page is replaced.
+- **Spacing, type and radius** use the scales `--ras-space-1` to `--ras-space-7`, `--ras-text-xs` to `--ras-text-2xl` and `--ras-radius-sm` to `--ras-radius-pill`. Add a step to a scale only when a design needs one that doesn't exist.
 - **Dark only.** RAS ships one theme. Don't add light-mode tokens until a light theme is designed.
 - **Red means one thing:** something needs a person, or an action can't be undone (failed gate, rollback, the confirm on a production promote). Healthy states use silver. If a Figma design uses red for decoration, raise it before implementing.
 

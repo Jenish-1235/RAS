@@ -1,0 +1,14 @@
+.title {
+  font-size: var(--ras-text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  background: var(--ras-silver-sheen);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.lead {
+  color: var(--ras-silver-dim);
+  margin-top: var(--ras-space-1);
+}

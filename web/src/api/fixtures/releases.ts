@@ -72,7 +72,7 @@ export const releases: Release[] = [
     replaces: v.checkout221,
     mode: "push",
     trigger: { kind: "api", actor: pipeline },
-    status: "waiting",
+    status: "waiting-for-approval",
     startedAt: "2026-11-03T07:40:00Z",
     finishedAt: null,
     waves: [

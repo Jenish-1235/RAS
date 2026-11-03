@@ -39,6 +39,8 @@ export type TargetReadiness =
 /** A place RAS deploys to. In v0 every target is a Kubernetes cluster running Argo Rollouts. */
 export type Target = {
   id: string;
+  /** Short name people use for it: "eu-west-1", "internal". */
+  name: string;
   kind: "kubernetes";
   provider: Provider;
   region: string;
@@ -71,10 +73,11 @@ export type ReleaseTrigger =
   | { kind: "api"; actor: Actor }
   | { kind: "git"; commit: string; author: string };
 
+/** A soak counts as progressing: time is passing and nobody needs to act. */
 export type ReleaseStatus =
   | "planned"
   | "progressing"
-  | "waiting"
+  | "waiting-for-approval"
   | "completed"
   | "rolled-back"
   /** GitOps only: traffic is back on stable, but Git still declares the new version. */

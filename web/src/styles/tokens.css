@@ -21,7 +21,7 @@
 
   --border: #232327;
   --border-strong: #2f2f35;
-  /* Checkbox and switch edges: 3:1 against every surface. */
+  /* Control edges (inputs, checkboxes, switches): 3:1 against every surface. */
   --border-control: #6b6b74;
 
   --fg: #f1f1f3;
@@ -52,6 +52,8 @@
   --info-fg: #8ab4ff;
   --info-tint: #0f1a33;
 
+  /* Text selection: silver, never red. --fg on it is 9.3:1. */
+  --selection: #3f3f46;
   /* Silver, never red, so focus is never mistaken for an error. */
   --focus-ring: #d4d4d8;
   --overlay: rgba(0, 0, 0, 0.62);
@@ -108,6 +110,8 @@
   --radius-full: 999px;
 
   /* Control and icon sizes. */
+  /* The smallest hit target (WCAG 2.2): clear buttons, keycaps. */
+  --control-xs: 24px;
   --control-sm: 28px;
   --control-md: 32px;
   --control-lg: 40px;
@@ -128,6 +132,7 @@
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-slow: 320ms;
+  --duration-spin: 750ms;
   --duration-pulse: 1600ms;
   --duration-shimmer: 1400ms;
   /* Reduced motion: effectively instant, but transitionend still fires. */

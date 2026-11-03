@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Eyebrow } from "../ui/Eyebrow";
 import styles from "./Section.module.css";
 
 type SectionProps = {
@@ -15,12 +16,9 @@ export function Section({ id, number, title, rule, children }: SectionProps) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} className={styles.section}>
       <header className={styles.header}>
-        <p className={styles.eyebrow}>
-          <span className={styles.slash} aria-hidden="true">
-            /
-          </span>{" "}
+        <Eyebrow slash className={styles.eyebrow}>
           {String(number).padStart(2, "0")}
-        </p>
+        </Eyebrow>
         <h2 id={`${id}-title`} className={styles.title}>
           {title}
         </h2>

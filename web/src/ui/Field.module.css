@@ -1,0 +1,56 @@
+.field {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.labelRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.label {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+}
+
+/* A disabled control keeps a readable label: people still need to know what it is. */
+.field:has(:disabled) .label {
+  color: var(--fg-muted);
+}
+
+.aside {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-subtle);
+}
+
+.hint,
+.error {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.hint {
+  color: var(--fg-subtle);
+}
+
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  color: var(--accent-fg);
+}
+
+/* As tall as one line, so the icon centres on the first line of a wrapped message. */
+.error svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--leading-sm);
+}

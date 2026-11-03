@@ -1,0 +1,71 @@
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.md {
+  padding: var(--space-12) var(--space-6);
+}
+
+.sm {
+  padding: var(--space-4);
+}
+
+/* A quiet well behind the icon gives the message an anchor without adding color. */
+.icon {
+  display: grid;
+  place-items: center;
+  width: var(--control-lg);
+  height: var(--control-lg);
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  box-shadow: var(--gloss-edge);
+  color: var(--fg-subtle);
+}
+
+.sm .icon {
+  width: var(--control-md);
+  height: var(--control-md);
+  margin-bottom: var(--space-3);
+}
+
+.icon svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+
+.sm .icon svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.title {
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.body {
+  max-width: 44ch;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+  text-wrap: pretty;
+}
+
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+.sm .action {
+  margin-top: var(--space-3);
+}

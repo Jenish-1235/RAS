@@ -60,7 +60,7 @@ select {
 }
 
 ::selection {
-  background: var(--accent-tint-border);
+  background: var(--selection);
   color: var(--fg);
 }
 

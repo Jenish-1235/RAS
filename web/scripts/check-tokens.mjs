@@ -36,7 +36,11 @@ function walk(dir) {
 }
 
 function isTokenValue(value) {
-  return value.split(/\s+/).every((part) => /^(var\(|calc\(|-?0$|auto$|-?var\(|-?\d+(\.\d+)?%$)/.test(part) || part === "!important");
+  // calc() is fine when everything inside it is a token; check it as one part.
+  const withoutCalc = value.replace(/calc\(([^()]|\([^()]*\))*\)/g, (expr) =>
+    /\d+(px|rem|em)\b/.test(expr.replace(/var\([^)]*\)/g, "")) ? "LITERAL" : "var(calc)",
+  );
+  return withoutCalc.split(/\s+/).every((part) => /^(var\(|calc\(|-?0$|auto$|-?var\(|-?\d+(\.\d+)?%$)/.test(part) || part === "!important");
 }
 
 const problems = [];

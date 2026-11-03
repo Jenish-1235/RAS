@@ -1,4 +1,3 @@
-import { Slot } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cx } from "../lib/cx";
 import styles from "./Button.module.css";
@@ -18,38 +17,36 @@ type ButtonProps = ComponentProps<"button"> & {
   size?: ButtonSize;
   /** Square, for a lone icon. Needs an aria-label. */
   iconOnly?: boolean;
-  /** Shows a spinner in place of the label, keeps the width, and marks the button busy. */
+  /**
+   * Shows a spinner over the label, keeps the width and the accessible name, and
+   * marks the button busy. It stays focusable and ignores clicks until done.
+   */
   loading?: boolean;
-  /** Styles the single child element instead, such as a router Link. */
-  asChild?: boolean;
 };
 
+/** Any action that does something, as opposed to navigating. Name the consequence in the label. */
 export function Button({
   variant = "secondary",
   size = "md",
   iconOnly = false,
   loading = false,
-  asChild = false,
   className,
   children,
-  disabled,
   type = "button",
+  onClick,
   ...rest
 }: ButtonProps) {
-  const classes = cx(styles.button, styles[variant], styles[size], iconOnly && styles.iconOnly, className);
-
-  if (asChild) {
-    return (
-      <Slot.Root className={classes} {...rest}>
-        {children}
-      </Slot.Root>
-    );
-  }
-
   return (
-    <button type={type} className={classes} disabled={disabled || loading} aria-busy={loading || undefined} {...rest}>
+    <button
+      type={type}
+      className={cx(styles.button, styles[variant], styles[size], iconOnly && styles.iconOnly, className)}
+      aria-disabled={loading || undefined}
+      aria-busy={loading || undefined}
+      onClick={loading ? (e) => e.preventDefault() : onClick}
+      {...rest}
+    >
       <span className={cx(styles.content, loading && styles.hidden)}>{children}</span>
-      {loading && <span className={styles.spinner} aria-label="Loading" role="status" />}
+      {loading && <span className={styles.spinner} aria-hidden="true" />}
     </button>
   );
 }

@@ -22,17 +22,8 @@
 
 .eyebrow {
   margin-top: var(--space-8);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  color: var(--fg-subtle);
 }
 
-.slash {
-  color: var(--accent-fg);
-}
 
 .title {
   font-size: var(--text-3xl);

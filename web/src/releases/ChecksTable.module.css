@@ -1,0 +1,39 @@
+.checks {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ras-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.caption {
+  padding-bottom: var(--ras-space-2);
+  text-align: left;
+  font-size: var(--ras-text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ras-silver-dim);
+}
+
+.checks th,
+.checks td {
+  padding: var(--ras-space-1) var(--ras-space-3) var(--ras-space-1) 0;
+  text-align: left;
+  font-weight: 400;
+}
+
+.checks thead th {
+  color: var(--ras-silver-faint);
+}
+
+.pass {
+  color: var(--ras-silver);
+}
+
+.pending {
+  color: var(--ras-silver-dim);
+}
+
+.fail {
+  color: var(--ras-red);
+  font-weight: 600;
+}

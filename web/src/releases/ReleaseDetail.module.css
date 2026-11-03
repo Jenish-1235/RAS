@@ -96,3 +96,11 @@
   color: var(--ras-silver-dim);
   font-size: var(--ras-text-sm);
 }
+
+.waves {
+  display: grid;
+  gap: var(--ras-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

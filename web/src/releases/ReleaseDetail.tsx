@@ -1,11 +1,12 @@
 import { useCallback } from "react";
-import { getRelease, listReleaseEvents } from "../api/client";
-import type { Release, ReleaseAction, ReleaseEvent } from "../api/contract";
+import { getRelease, listReleaseEvents, listTargets } from "../api/client";
+import type { Release, ReleaseAction, ReleaseEvent, Target } from "../api/contract";
 import { useLoad } from "../api/useLoad";
 import { Loaded } from "../ui/Loaded";
 import { StatusBadge } from "../ui/StatusBadge";
 import { VersionTag } from "../ui/VersionTag";
 import { EventLog } from "./EventLog";
+import { WaveCard } from "./WaveCard";
 import { describeTrigger, formatTime } from "./format";
 import { releaseStatus } from "./status";
 import styles from "./ReleaseDetail.module.css";
@@ -23,7 +24,7 @@ type ReleaseDetailProps = {
 
 export function ReleaseDetail({ releaseId, onBack }: ReleaseDetailProps) {
   const load = useCallback(
-    () => Promise.all([getRelease(releaseId), listReleaseEvents(releaseId)]),
+    () => Promise.all([getRelease(releaseId), listReleaseEvents(releaseId), listTargets()]),
     [releaseId],
   );
   const state = useLoad(load);
@@ -34,9 +35,9 @@ export function ReleaseDetail({ releaseId, onBack }: ReleaseDetailProps) {
         ← All releases
       </button>
       <Loaded state={state} what="the release">
-        {([release, events]) =>
+        {([release, events, targets]) =>
           release ? (
-            <Detail release={release} events={events} />
+            <Detail release={release} events={events} targets={targets} />
           ) : (
             <p className={styles.note}>Release {releaseId} doesn't exist. Go back to all releases.</p>
           )
@@ -49,10 +50,12 @@ export function ReleaseDetail({ releaseId, onBack }: ReleaseDetailProps) {
 type DetailProps = {
   release: Release;
   events: ReleaseEvent[];
+  targets: Target[];
 };
 
-function Detail({ release, events }: DetailProps) {
+function Detail({ release, events, targets }: DetailProps) {
   const status = releaseStatus[release.status];
+  const targetName = (id: string) => targets.find((t) => t.id === id)?.name ?? id;
 
   return (
     <>
@@ -93,6 +96,14 @@ function Detail({ release, events }: DetailProps) {
           <span className={styles.note}>Actions aren't connected in the prototype.</span>
         </div>
       )}
+
+      <ol className={styles.waves} aria-label="Waves, in order">
+        {release.waves.map((w) => (
+          <li key={w.name}>
+            <WaveCard wave={w} targetName={targetName} />
+          </li>
+        ))}
+      </ol>
 
       <EventLog events={events} />
     </>

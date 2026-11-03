@@ -83,6 +83,9 @@ export type ReleaseStatus =
   /** GitOps only: traffic is back on stable, but Git still declares the new version. */
   | "revert-needed";
 
+/** Something the caller may do to a release right now. */
+export type ReleaseAction = "approve" | "pause" | "rollback";
+
 /** One version of one service moving through its waves, in order. */
 export type Release = {
   id: string;
@@ -93,6 +96,8 @@ export type Release = {
   trigger: ReleaseTrigger;
   status: ReleaseStatus;
   waves: Wave[];
+  /** Decided by the API for the caller, so no surface works out permissions itself. */
+  availableActions: ReleaseAction[];
   startedAt: string;
   finishedAt: string | null;
 };

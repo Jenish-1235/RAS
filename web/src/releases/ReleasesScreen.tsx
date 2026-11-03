@@ -1,16 +1,16 @@
 import { listReleases } from "../api/client";
-import type { Release, ReleaseTrigger } from "../api/contract";
+import type { Release } from "../api/contract";
 import { useLoad } from "../api/useLoad";
 import { Loaded } from "../ui/Loaded";
 import { PageHeader } from "../ui/PageHeader";
 import { StatusBadge } from "../ui/StatusBadge";
 import { VersionTag } from "../ui/VersionTag";
 import { VisuallyHidden } from "../ui/VisuallyHidden";
-import { formatTime } from "./format";
+import { describeTrigger, formatTime } from "./format";
 import { releaseStatus, waveStatus } from "./status";
 import styles from "./ReleasesScreen.module.css";
 
-export function ReleasesScreen() {
+export function ReleasesScreen({ onOpen }: { onOpen: (releaseId: string) => void }) {
   const state = useLoad(listReleases);
 
   return (
@@ -21,7 +21,7 @@ export function ReleasesScreen() {
           <ol className={styles.list}>
             {releases.map((r) => (
               <li key={r.id}>
-                <ReleaseRow release={r} />
+                <ReleaseRow release={r} onOpen={onOpen} />
               </li>
             ))}
           </ol>
@@ -31,13 +31,20 @@ export function ReleasesScreen() {
   );
 }
 
-function ReleaseRow({ release }: { release: Release }) {
+type ReleaseRowProps = {
+  release: Release;
+  onOpen: (releaseId: string) => void;
+};
+
+function ReleaseRow({ release, onOpen }: ReleaseRowProps) {
   const status = releaseStatus[release.status];
 
   return (
     <article className={`${styles.row} ${status.tone === "attention" ? styles.needsAttention : ""}`}>
       <div className={styles.what}>
-        <span className={styles.service}>{release.serviceId}</span>
+        <button type="button" className={styles.service} onClick={() => onOpen(release.id)}>
+          {release.serviceId}
+        </button>
         <span className={styles.versions}>
           <VersionTag version={release.replaces} /> → <VersionTag version={release.version} />
         </span>
@@ -63,11 +70,4 @@ function ReleaseRow({ release }: { release: Release }) {
       </div>
     </article>
   );
-}
-
-function describeTrigger(trigger: ReleaseTrigger): string {
-  if (trigger.kind === "git") {
-    return `Git ${trigger.commit} by ${trigger.author}`;
-  }
-  return `${trigger.actor.name} (${trigger.actor.kind})`;
 }

@@ -1,0 +1,31 @@
+.log {
+  display: grid;
+  gap: var(--ras-space-3);
+}
+
+.title {
+  font-size: var(--ras-text-lg);
+  color: var(--ras-white);
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: 150px 1fr auto;
+  gap: var(--ras-space-4);
+  padding: var(--ras-space-3) 0;
+  border-bottom: 1px solid var(--ras-line);
+  font-size: var(--ras-text-sm);
+}
+
+.time,
+.actor {
+  color: var(--ras-silver-dim);
+  font-variant-numeric: tabular-nums;
+}

@@ -33,6 +33,7 @@ export const releases: Release[] = [
     mode: "push",
     trigger: { kind: "api", actor: releaseAgent },
     status: "progressing",
+    availableActions: ["pause", "rollback"],
     startedAt: "2026-11-03T09:58:00Z",
     finishedAt: null,
     waves: [
@@ -73,6 +74,7 @@ export const releases: Release[] = [
     mode: "push",
     trigger: { kind: "api", actor: pipeline },
     status: "waiting-for-approval",
+    availableActions: ["approve", "rollback"],
     startedAt: "2026-11-03T07:40:00Z",
     finishedAt: null,
     waves: [
@@ -118,6 +120,7 @@ export const releases: Release[] = [
     mode: "gitops",
     trigger: { kind: "git", commit: "c9f1e2a", author: "sam.okafor" },
     status: "revert-needed",
+    availableActions: [],
     startedAt: "2026-11-03T07:05:00Z",
     finishedAt: null,
     waves: [
@@ -158,6 +161,7 @@ export const releases: Release[] = [
     mode: "gitops",
     trigger: { kind: "git", commit: "4b7d0e9", author: "priya" },
     status: "completed",
+    availableActions: [],
     startedAt: "2026-11-02T09:00:00Z",
     finishedAt: "2026-11-02T14:10:00Z",
     waves: [

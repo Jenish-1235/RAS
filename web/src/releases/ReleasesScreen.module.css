@@ -34,9 +34,18 @@
 }
 
 .service {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--ras-white);
   font-weight: 600;
   font-size: var(--ras-text-lg);
+  cursor: pointer;
+}
+
+.service:hover {
+  text-decoration: underline;
 }
 
 .versions {

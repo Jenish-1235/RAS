@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ReleaseDetail } from "./releases/ReleaseDetail";
 import { ReleasesScreen } from "./releases/ReleasesScreen";
 import { WorkloadsScreen } from "./workloads/WorkloadsScreen";
 import styles from "./App.module.css";
@@ -12,6 +13,12 @@ const screens: { id: Screen; label: string }[] = [
 
 export function App() {
   const [screen, setScreen] = useState<Screen>("workloads");
+  const [openReleaseId, setOpenReleaseId] = useState<string | null>(null);
+
+  function show(next: Screen) {
+    setScreen(next);
+    setOpenReleaseId(null);
+  }
 
   return (
     <div className={styles.app}>
@@ -25,7 +32,7 @@ export function App() {
                   type="button"
                   className={styles.tab}
                   aria-current={screen === s.id ? "page" : undefined}
-                  onClick={() => setScreen(s.id)}
+                  onClick={() => show(s.id)}
                 >
                   {s.label}
                 </button>
@@ -35,7 +42,13 @@ export function App() {
         </nav>
         <span className={styles.sample}>Prototype · sample data</span>
       </header>
-      <main className={styles.main}>{screen === "workloads" ? <WorkloadsScreen /> : <ReleasesScreen />}</main>
+      <main className={styles.main}>
+        {screen === "workloads" && <WorkloadsScreen />}
+        {screen === "releases" && openReleaseId === null && <ReleasesScreen onOpen={setOpenReleaseId} />}
+        {screen === "releases" && openReleaseId !== null && (
+          <ReleaseDetail releaseId={openReleaseId} onBack={() => setOpenReleaseId(null)} />
+        )}
+      </main>
     </div>
   );
 }

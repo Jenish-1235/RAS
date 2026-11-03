@@ -1,3 +1,4 @@
+import { Slot } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cx } from "../lib/cx";
 import styles from "./Button.module.css";
@@ -22,24 +23,40 @@ type ButtonProps = ComponentProps<"button"> & {
    * marks the button busy. It stays focusable and ignores clicks until done.
    */
   loading?: boolean;
+  /**
+   * Styles the single child element instead, for navigation that should look like
+   * a button: <Button asChild><Link to="/">Go to the overview</Link></Button>.
+   */
+  asChild?: boolean;
 };
 
-/** Any action that does something, as opposed to navigating. Name the consequence in the label. */
+/** An action, named for its consequence. For navigation styled as a button, pass asChild with a link. */
 export function Button({
   variant = "secondary",
   size = "md",
   iconOnly = false,
   loading = false,
+  asChild = false,
   className,
   children,
   type = "button",
   onClick,
   ...rest
 }: ButtonProps) {
+  const classes = cx(styles.button, styles[variant], styles[size], iconOnly && styles.iconOnly, className);
+
+  if (asChild) {
+    return (
+      <Slot.Root className={classes} onClick={onClick} {...rest}>
+        {children}
+      </Slot.Root>
+    );
+  }
+
   return (
     <button
       type={type}
-      className={cx(styles.button, styles[variant], styles[size], iconOnly && styles.iconOnly, className)}
+      className={classes}
       aria-disabled={loading || undefined}
       aria-busy={loading || undefined}
       onClick={loading ? (e) => e.preventDefault() : onClick}

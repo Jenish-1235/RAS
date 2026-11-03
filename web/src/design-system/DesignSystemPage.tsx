@@ -5,6 +5,7 @@ import { FeedbackSection } from "./sections/FeedbackSection";
 import { InputSection } from "./sections/InputSection";
 import { MenuSection } from "./sections/MenuSection";
 import { NavigationSection } from "./sections/NavigationSection";
+import { PageSection } from "./sections/PageSection";
 import { ShapeSection } from "./sections/ShapeSection";
 import { StatesSection } from "./sections/StatesSection";
 import { StatusSection } from "./sections/StatusSection";
@@ -40,6 +41,7 @@ export function DesignSystemPage() {
       <DialogSection />
       <FeedbackSection />
       <StatesSection />
+      <PageSection />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { RotateCcw, ShieldCheck, Settings } from "lucide-react";
+import { ArrowRight, RotateCcw, ShieldCheck, Settings } from "lucide-react";
 import { Button, type ButtonVariant } from "../../ui/Button";
 import { Section, Specimen } from "../Section";
 
@@ -46,6 +46,13 @@ export function ButtonSection() {
         </Button>
         <Button variant="secondary" iconOnly size="sm" aria-label="Settings">
           <Settings aria-hidden="true" />
+        </Button>
+      </Specimen>
+      <Specimen label="As a link · navigation">
+        <Button asChild variant="secondary">
+          <a href="#buttons">
+            Review evidence <ArrowRight aria-hidden="true" />
+          </a>
         </Button>
       </Specimen>
     </Section>

@@ -1,5 +1,6 @@
+import type { ReactNode } from "react";
 import { Card } from "../ui/Card";
-import { Page } from "../ui/Page";
+import { Page, PageHeader } from "../ui/Page";
 import { Skeleton } from "../ui/Skeleton";
 import layout from "./ReleaseScreen.module.css";
 import styles from "./ReleaseSkeleton.module.css";
@@ -8,24 +9,22 @@ const waves = [1, 2, 3];
 const events = [1, 2, 3, 4];
 
 /** The release page while it loads, shaped like the page: header, rail, wave cards and the aside. */
-export function ReleaseSkeleton({ releaseId }: { releaseId: string }) {
+export function ReleaseSkeleton({ releaseId, back }: { releaseId: string; back: ReactNode }) {
   return (
     <Page>
       <div aria-busy="true" aria-label={`Loading release ${releaseId}`}>
-        <div className={styles.header}>
-          <Skeleton width="112px" height="28px" radius="md" />
-          <div className={styles.headerRow}>
-            <div className={styles.heading}>
-              <Skeleton width="160px" height="12px" />
-              <Skeleton width="260px" height="30px" />
-              <Skeleton width="min(420px, 100%)" height="14px" />
-            </div>
-            <div className={styles.actions}>
+        <PageHeader
+          back={back}
+          eyebrow={`Release ${releaseId}`}
+          title={<Skeleton width="260px" height="30px" />}
+          meta={<Skeleton width="min(420px, 100%)" height="14px" />}
+          actions={
+            <>
               <Skeleton width="104px" height="32px" radius="md" />
               <Skeleton width="132px" height="32px" radius="md" />
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        />
 
         <div className={layout.stack}>
           <Card padding="lg" className={layout.rail}>

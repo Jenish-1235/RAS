@@ -1,6 +1,6 @@
 import { ArrowLeft, SearchX } from "lucide-react";
 import { Link, useParams } from "react-router";
-import { useRelease, useReleaseEvents, useTargets } from "../api/queries";
+import { useRelease, useTargets } from "../api/queries";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Button } from "../ui/Button";
@@ -9,12 +9,12 @@ import { EmptyState } from "../ui/EmptyState";
 import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
 import { Status } from "../ui/Status";
-import { ActorLabel } from "./ActorLabel";
 import { DecisionPanel } from "./DecisionPanel";
 import { EventLog } from "./EventLog";
 import { ReleaseActions } from "./ReleaseActions";
 import { ReleaseSkeleton } from "./ReleaseSkeleton";
 import { statusOf, waitingApproval } from "./release";
+import { TriggerLabel } from "./TriggerLabel";
 import { VersionTag } from "./VersionTag";
 import { WaveRail } from "./WaveRail";
 import { WaveSection } from "./WaveSection";
@@ -39,22 +39,24 @@ export function ReleaseScreen() {
   const { releaseId = "" } = useParams();
   const query = useRelease(releaseId);
   const targetsQuery = useTargets();
-  // Also read by EventLog; the query is shared. Here it only dates approvals.
-  const events = useReleaseEvents(releaseId);
   const now = useNow();
 
-  if (query.isPending) return <ReleaseSkeleton releaseId={releaseId} />;
+  if (query.isPending) return <ReleaseSkeleton releaseId={releaseId} back={back} />;
 
   if (query.isError) {
     return (
       <Page>
-        <div className={styles.back}>{back}</div>
+        <PageHeader back={back} eyebrow="Release" title={releaseId} />
         <Notice
           tone="danger"
-          title={`Couldn't load release ${releaseId}`}
-          action={<Button onClick={() => void query.refetch()}>Try again</Button>}
+          title="Couldn't load release"
+          action={
+            <Button loading={query.isFetching} onClick={() => void query.refetch()}>
+              Try again
+            </Button>
+          }
         >
-          {query.error.message} Nothing about the release changed; only this page failed to read it.
+          {query.error.message}
         </Notice>
       </Page>
     );
@@ -64,17 +66,12 @@ export function ReleaseScreen() {
   if (release === null) {
     return (
       <Page>
-        <EmptyState
-          icon={<SearchX />}
-          title={`Release ${releaseId} doesn't exist`}
-          action={
-            <Button asChild variant="secondary">
-              <Link to="/releases">All releases</Link>
-            </Button>
-          }
-        >
-          Check the ID in the link, or find the release in the list of all releases.
-        </EmptyState>
+        <PageHeader back={back} eyebrow="Release" title={releaseId} documentTitle="Release not found" />
+        <Card padding="none">
+          <EmptyState icon={<SearchX />} title={`Release ${releaseId} doesn't exist`}>
+            Check the ID in the link, or find it in the list of all releases.
+          </EmptyState>
+        </Card>
       </Page>
     );
   }
@@ -89,6 +86,7 @@ export function ReleaseScreen() {
     <Page>
       <PageHeader
         back={back}
+        documentTitle={`${release.serviceId} ${release.version.tag} · Releases`}
         eyebrow={`Release ${release.id} · ${release.mode === "push" ? "Push" : "GitOps"}`}
         title={
           <>
@@ -97,26 +95,17 @@ export function ReleaseScreen() {
         }
         meta={
           <span className={styles.meta}>
-            <span>
-              Replaces <span className={styles.mono}>{release.replaces.tag}</span>
+            <VersionTag tag={release.version.tag} from={release.replaces.tag} digest={release.version.digest} />
+            <span className={styles.item}>
+              {dot}
+              Started by <TriggerLabel trigger={trigger} />
             </span>
-            {dot}
-            <span className={styles.startedBy}>
-              started by{" "}
-              {trigger.kind === "api" ? (
-                <ActorLabel actor={trigger.actor} size="sm" />
-              ) : (
-                <>
-                  Git commit <span className={styles.mono}>{trigger.commit}</span> from {trigger.author}
-                </>
-              )}
+            <span className={styles.item}>
+              {dot}
+              <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)}>
+                {formatRelative(release.startedAt, now)}
+              </time>
             </span>
-            {dot}
-            <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)}>
-              {formatRelative(release.startedAt, now)}
-            </time>
-            {dot}
-            <VersionTag tag={release.version.tag} digest={release.version.digest} />
           </span>
         }
         actions={
@@ -155,12 +144,15 @@ export function ReleaseScreen() {
                   position={i + 1}
                   count={release.waves.length}
                   targets={targets}
-                  events={events.data}
                 />
               ))}
             </div>
             <aside className={styles.aside} aria-label="Decision and events">
-              {waiting && <DecisionPanel release={release} wave={waiting.wave} gate={waiting.gate} targets={targets} />}
+              {waiting && (
+                <div className={styles.decision}>
+                  <DecisionPanel release={release} wave={waiting.wave} gate={waiting.gate} targets={targets} />
+                </div>
+              )}
               <EventLog releaseId={release.id} />
             </aside>
           </div>

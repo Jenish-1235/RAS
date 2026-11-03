@@ -1,4 +1,5 @@
 import { ToggleGroup } from "radix-ui";
+import { useEffect, useRef } from "react";
 import { cx } from "../lib/cx";
 import styles from "./SegmentedControl.module.css";
 
@@ -31,8 +32,27 @@ export function SegmentedControl({
   "aria-label": ariaLabel,
   size = "md",
 }: SegmentedControlProps) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+
+  // Marks the scroller while options are hidden past its right edge, so CSS can fade that edge.
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const update = () =>
+      scroller.toggleAttribute("data-more", scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1);
+
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+    scroller.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener("scroll", update);
+    };
+  }, []);
+
   return (
-    <div className={styles.scroller}>
+    <div ref={scrollerRef} className={styles.scroller}>
       <ToggleGroup.Root
         type="single"
         value={value}

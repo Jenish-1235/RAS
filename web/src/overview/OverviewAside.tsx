@@ -1,10 +1,10 @@
 import { Bot, Server } from "lucide-react";
 import { Link } from "react-router";
 import type { Target } from "../api/contract";
-import { useAgentActions, useAgents, useTargets } from "../api/queries";
+import { useAgentActions, useTargets } from "../api/queries";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { ActorLabel } from "../releases/ActorLabel";
-import { Badge } from "../ui/Badge";
+import { readinessStatus } from "../targets/target";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { EmptyState } from "../ui/EmptyState";
@@ -12,7 +12,6 @@ import { Eyebrow } from "../ui/Eyebrow";
 import { Notice } from "../ui/Notice";
 import { Skeleton } from "../ui/Skeleton";
 import { Status } from "../ui/Status";
-import type { StatusDotState } from "../ui/StatusDot";
 import styles from "./OverviewScreen.module.css";
 
 const latestCount = 5;
@@ -29,7 +28,6 @@ export function OverviewAside({ now }: { now: number }) {
 
 function AgentActivity({ now }: { now: number }) {
   const actions = useAgentActions();
-  const agents = useAgents();
 
   return (
     <section aria-labelledby="overview-agent-activity" className={styles.section}>
@@ -73,38 +71,27 @@ function AgentActivity({ now }: { now: number }) {
       ) : (
         <Card padding="none">
           <ul className={styles.list}>
-            {actions.data.slice(0, latestCount).map((record) => {
-              const name = agents.data?.find((a) => a.id === record.agentId)?.name ?? record.agentId;
-              return (
-                <li key={record.id} className={styles.activity}>
-                  <div className={styles.activityHead}>
-                    <ActorLabel actor={{ kind: "agent", id: record.agentId, name }} size="sm" />
-                    {record.outcome === "allowed" ? <Badge>Allowed</Badge> : <Badge tone="warning">Denied</Badge>}
-                    <time dateTime={record.at} title={formatDayAndClock(record.at)} className={styles.activityTime}>
-                      {formatRelative(record.at, now)}
-                    </time>
-                  </div>
-                  <p className={styles.activitySummary}>{record.summary}</p>
-                  {record.deniedReason && <p className={styles.activityDetail}>{record.deniedReason}</p>}
-                </li>
-              );
-            })}
+            {actions.data.slice(0, latestCount).map((record) => (
+              <li key={record.id} className={styles.activity}>
+                <div className={styles.activityHead}>
+                  <ActorLabel actor={record.agent} size="sm" />
+                  <time dateTime={record.at} title={formatDayAndClock(record.at)} className={styles.activityTime}>
+                    {formatRelative(record.at, now)}
+                  </time>
+                </div>
+                <p className={styles.activitySummary}>{record.summary}</p>
+                {record.outcome === "allowed" ? (
+                  <Status size="sm" state="success" label="Allowed" />
+                ) : (
+                  <Status size="sm" state="warning" label="Denied" detail={record.deniedReason ?? undefined} />
+                )}
+              </li>
+            ))}
           </ul>
         </Card>
       )}
     </section>
   );
-}
-
-function readinessOf(target: Target): { state: StatusDotState; label: string; detail?: string } {
-  switch (target.readiness.status) {
-    case "ready":
-      return { state: "success", label: `${target.name} · ready` };
-    case "argo-rollouts-missing":
-      return { state: "warning", label: `${target.name} · Argo Rollouts missing` };
-    case "unreachable":
-      return { state: "danger", label: `${target.name} · unreachable`, detail: target.readiness.reason };
-  }
 }
 
 function TargetReadiness() {
@@ -166,8 +153,13 @@ function TargetSummary({ targets }: { targets: Target[] }) {
       ) : (
         <ul className={styles.notReady}>
           {notReady.map((target) => (
-            <li key={target.id}>
-              <Status size="sm" {...readinessOf(target)} />
+            <li key={target.id} className={styles.notReadyRow}>
+              <span className={styles.targetName}>{target.name}</span>
+              <Status
+                size="sm"
+                {...readinessStatus[target.readiness.status]}
+                detail={target.readiness.status === "unreachable" ? target.readiness.reason : undefined}
+              />
             </li>
           ))}
         </ul>

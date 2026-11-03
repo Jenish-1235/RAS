@@ -123,8 +123,8 @@
 }
 
 .danger {
-  background: var(--accent-tint);
-  border-color: var(--accent-tint-border);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
   color: var(--accent-fg);
 }
 

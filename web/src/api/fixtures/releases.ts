@@ -12,6 +12,10 @@ function latency(stable: number, candidate: number | null, result: Check["result
 }
 
 const healthy = [errorRate(0.29, 0.31, "pass"), latency(310, 322, "pass")];
+// Each service has its own baseline, so evidence never reads as copied between releases.
+const webHealthy = [errorRate(0.11, 0.12, "pass"), latency(180, 184, "pass")];
+const searchHealthy = [errorRate(0.3, 0.33, "pass"), latency(240, 246, "pass")];
+const paymentsHealthy = [errorRate(0.05, 0.05, "pass"), latency(95, 98, "pass")];
 
 function step(weight: number, holdSeconds: number, status: StepStatus, checks: Check[] = []): Step {
   return { weight, holdSeconds, status, checks };
@@ -47,10 +51,10 @@ export const releases: Release[] = [
       {
         name: "ring-1",
         status: "progressing",
-        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: healthy }],
+        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: webHealthy }],
         rollouts: [
           rollout("k8s/eu-west-1", "canary", "progressing", [
-            step(10, 600, "passed", healthy),
+            step(10, 600, "passed", webHealthy),
             step(50, 600, "active", [errorRate(0.11, 0.12, "pending"), latency(180, 184, "pending")]),
             step(100, 600, "pending"),
           ]),
@@ -134,10 +138,10 @@ export const releases: Release[] = [
       {
         name: "ring-1",
         status: "rolled-back",
-        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: healthy }],
+        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: searchHealthy }],
         rollouts: [
           rollout("k8s/eu-west-1", "canary", "rolled-back", [
-            step(10, 600, "passed", healthy),
+            step(10, 600, "passed", searchHealthy),
             step(25, 600, "failed", [errorRate(0.3, 3.2, "fail"), latency(240, 251, "pass")]),
             step(100, 600, "pending"),
           ]),
@@ -175,7 +179,7 @@ export const releases: Release[] = [
       {
         name: "ring-1",
         status: "completed",
-        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: healthy }],
+        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: paymentsHealthy }],
         rollouts: [rollout("k8s/eu-west-1", "canary", "completed", canaryDone(1800))],
       },
       {

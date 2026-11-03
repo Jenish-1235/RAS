@@ -193,6 +193,8 @@ export type Workspace = {
   environment: string;
   /** Set while every agent is frozen. Agents can still read; they can't change anything. */
   agentsFrozen: { by: Actor; at: string } | null;
+  /** Decided by the API for the caller, so no surface works out permissions itself. */
+  availableActions: ("freeze" | "unfreeze")[];
 };
 
 /** What a grant lets an agent do. Rolling back and narrowing a release never need a grant. */
@@ -226,6 +228,8 @@ export type Agent = {
   status: "active" | "paused";
   grants: Grant[];
   lastActiveAt: string | null;
+  /** Decided by the API for the caller, so no surface works out permissions itself. */
+  availableActions: ("pause" | "resume")[];
 };
 
 /**
@@ -234,7 +238,8 @@ export type Agent = {
  */
 export type AgentActionRecord = {
   id: string;
-  agentId: string;
+  /** The agent that acted, as an Actor of kind "agent". */
+  agent: Actor;
   at: string;
   releaseId: string | null;
   action: GrantAction | "rollback";

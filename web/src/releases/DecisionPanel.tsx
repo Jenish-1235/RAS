@@ -117,8 +117,10 @@ export function DecisionPanel({ release, wave, gate, targets }: DecisionPanelPro
         </div>
       </dl>
 
-      <section className={styles.section} aria-labelledby={`${id}-evidence`}>
-        <Eyebrow id={`${id}-evidence`}>Evidence</Eyebrow>
+      <div className={styles.section}>
+        <Eyebrow role="heading" aria-level={3}>
+          Evidence
+        </Eyebrow>
         <ul className={styles.lines}>
           {evidenceFor(release, wave, gate, targets).map(({ key, ...line }) => (
             <li key={key}>
@@ -126,12 +128,14 @@ export function DecisionPanel({ release, wave, gate, targets }: DecisionPanelPro
             </li>
           ))}
         </ul>
-      </section>
+      </div>
 
-      <section className={styles.section} aria-labelledby={`${id}-agents`}>
-        <Eyebrow id={`${id}-agents`}>Agent attempts</Eyebrow>
+      <div className={styles.section}>
+        <Eyebrow role="heading" aria-level={3}>
+          Agent attempts
+        </Eyebrow>
         <AgentAttempts releaseId={release.id} />
-      </section>
+      </div>
     </Card>
   );
 }
@@ -160,7 +164,7 @@ function AgentAttempts({ releaseId }: { releaseId: string }) {
         tone="danger"
         title="Couldn't load agent attempts"
         action={
-          <Button size="sm" onClick={() => void actions.refetch()}>
+          <Button size="sm" loading={actions.isFetching} onClick={() => void actions.refetch()}>
             Try again
           </Button>
         }
@@ -184,16 +188,16 @@ function AgentAttempts({ releaseId }: { releaseId: string }) {
       {attempts.map((attempt) => (
         <li key={attempt.id} className={styles.attempt}>
           <div className={styles.attemptHead}>
-            <ActorLabel actor={{ kind: "agent", id: attempt.agentId, name: attempt.agentId }} size="sm" />
+            <ActorLabel actor={attempt.agent} size="sm" />
             <time className={styles.time} dateTime={attempt.at} title={formatDayAndClock(attempt.at)}>
               {formatRelative(attempt.at, now)}
             </time>
           </div>
           <p className={styles.summary}>{attempt.summary}</p>
           {attempt.outcome === "denied" ? (
-            <Status size="sm" state="warning" label="Denied by policy" detail={attempt.deniedReason ?? undefined} />
+            <Status size="sm" state="warning" label="Denied" detail={attempt.deniedReason ?? undefined} />
           ) : (
-            <Status size="sm" state="success" label="Allowed by policy" />
+            <Status size="sm" state="success" label="Allowed" />
           )}
         </li>
       ))}

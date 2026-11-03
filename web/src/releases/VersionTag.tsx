@@ -2,6 +2,7 @@ import { Copy } from "lucide-react";
 import { Button } from "../ui/Button";
 import { toast } from "../ui/Toast";
 import { Tooltip } from "../ui/Tooltip";
+import { VisuallyHidden } from "../ui/VisuallyHidden";
 import styles from "./VersionTag.module.css";
 
 type VersionTagProps = {
@@ -45,7 +46,7 @@ export function VersionTag({ tag, from, digest }: VersionTagProps) {
           <span className={styles.arrow} aria-hidden="true">
             →
           </span>
-          <span className={styles.srOnly}>to</span>
+          <VisuallyHidden>to</VisuallyHidden>
         </>
       )}
       <span className={styles.version}>{tag}</span>

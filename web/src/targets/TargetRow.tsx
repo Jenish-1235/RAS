@@ -1,41 +1,56 @@
-import type { Provider, Target } from "../api/contract";
-import { formatDayAndClock, formatRelative } from "../lib/format";
+import type { Target } from "../api/contract";
+import { cx } from "../lib/cx";
+import { formatDayAndClock, formatRelative, providerName } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Badge } from "../ui/Badge";
 import { Status } from "../ui/Status";
+import { readinessStatus } from "./target";
 // The rows share their column grid with the screen's header and loading rows, so they share its stylesheet.
 import styles from "./TargetsScreen.module.css";
-
-export const providerNames: Record<Provider, string> = {
-  aws: "AWS",
-  gcp: "GCP",
-  azure: "Azure",
-  "on-prem": "On-prem",
-};
 
 const connectionNames: Record<Target["connection"], string> = {
   "in-cluster": "In-cluster service account",
   kubeconfig: "Kubeconfig secret",
 };
 
-const readinessStatus = {
-  ready: { state: "success", label: "Ready" },
-  "argo-rollouts-missing": { state: "danger", label: "Argo Rollouts missing" },
-  unreachable: { state: "danger", label: "Unreachable" },
-} as const;
-
 type TargetRowProps = {
   target: Target;
-  workloadCount: number;
+  /** Undefined when the workloads couldn't be read. */
+  workloadCount?: number;
 };
 
 /** One target as a divided row: who it is, where it runs, how RAS reaches it, and when RAS last heard from it. */
 export function TargetRow({ target, workloadCount }: TargetRowProps) {
   const now = useNow();
   const labels = Object.entries(target.labels);
+  const ready = target.readiness.status === "ready";
+  const lastSeen = (
+    <time className={styles.mono} dateTime={target.lastSeenAt} title={formatDayAndClock(target.lastSeenAt)}>
+      {formatRelative(target.lastSeenAt, now)}
+    </time>
+  );
 
   return (
-    <li className={styles.row}>
+    <li className={cx(styles.row, ready && styles.ready)}>
+      {/* A ready target needs nothing from anyone, so on narrow widths it shrinks to this block in place of the full facts. */}
+      {ready && (
+        <div className={styles.compact}>
+          <div className={styles.compactHead}>
+            <span className={styles.name}>{target.name}</span>
+            <Status size="sm" {...readinessStatus.ready} />
+          </div>
+          <p className={styles.compactFacts}>
+            {providerName(target.provider)} · <span className={styles.mono}>{target.region}</span>
+            {target.argoRolloutsVersion && (
+              <>
+                {" "}
+                · Argo Rollouts <span className={styles.mono}>{target.argoRolloutsVersion}</span>
+              </>
+            )}{" "}
+            · seen {lastSeen}
+          </p>
+        </div>
+      )}
       <div className={styles.identity}>
         <span className={styles.name}>{target.name}</span>
         <Status size="sm" {...readinessStatus[target.readiness.status]} />
@@ -44,7 +59,7 @@ export function TargetRow({ target, workloadCount }: TargetRowProps) {
         <div className={styles.location}>
           <dt className={styles.term}>Location</dt>
           <dd>
-            {providerNames[target.provider]} · <span className={styles.mono}>{target.region}</span>
+            {providerName(target.provider)} · <span className={styles.mono}>{target.region}</span>
             {target.zone && (
               <>
                 {" "}
@@ -78,15 +93,11 @@ export function TargetRow({ target, workloadCount }: TargetRowProps) {
         </div>
         <div>
           <dt className={styles.term}>Workloads</dt>
-          <dd className={styles.mono}>{workloadCount}</dd>
+          <dd className={styles.mono}>{workloadCount ?? "—"}</dd>
         </div>
         <div>
           <dt className={styles.term}>Last seen</dt>
-          <dd>
-            <time className={styles.mono} dateTime={target.lastSeenAt} title={formatDayAndClock(target.lastSeenAt)}>
-              {formatRelative(target.lastSeenAt, now)}
-            </time>
-          </dd>
+          <dd>{lastSeen}</dd>
         </div>
       </dl>
     </li>

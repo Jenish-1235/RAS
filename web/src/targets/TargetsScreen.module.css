@@ -65,24 +65,25 @@
 
 .command {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
+  min-width: 0;
   padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--surface-2);
 }
 
-/* Wraps rather than scrolls, so the whole command is readable on a phone; the copy button takes it exactly. */
+/* Scrolls inside the block rather than wrapping, so no flag or URL breaks mid-token; the copy button takes it exactly. */
 .code {
   flex: 1;
   min-width: 0;
   padding: var(--space-1) 0;
+  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-sm);
   color: var(--fg);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
 }
 
 /* All targets */
@@ -117,6 +118,30 @@
 
 .row:last-child {
   border-bottom: 0;
+}
+
+/* Shown in place of the identity and facts for a ready target on narrow widths. */
+.compact {
+  display: none;
+}
+
+.compactHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.compactFacts {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.compactFacts .mono {
+  color: var(--fg);
 }
 
 .identity {
@@ -197,6 +222,15 @@
 
   .location {
     grid-column: 1 / -1;
+  }
+
+  .ready .compact {
+    display: block;
+  }
+
+  .ready .identity,
+  .ready .facts {
+    display: none;
   }
 
   .term {

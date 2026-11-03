@@ -2,6 +2,7 @@ import { Rocket, SearchX } from "lucide-react";
 import { useSearchParams } from "react-router";
 import type { Release } from "../api/contract";
 import { useReleases, useWorkspace } from "../api/queries";
+import { formatDay, utcDay } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
@@ -12,20 +13,19 @@ import { Page, PageHeader } from "../ui/Page";
 import { SearchInput } from "../ui/SearchInput";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Skeleton } from "../ui/Skeleton";
-import { needsYou } from "./release";
+import { VisuallyHidden } from "../ui/VisuallyHidden";
+import { isActive, isRolledBack, needsYou } from "./release";
 import { ReleaseRow, ReleaseRowSkeleton } from "./ReleaseRow";
 import styles from "./ReleasesScreen.module.css";
 
 const views = ["all", "needs-you", "active", "rolled-back", "finished"] as const;
 type View = (typeof views)[number];
 
-const isActive = (r: Release) => r.status === "progressing" || r.status === "waiting-for-approval";
-
 const inView: Record<View, (r: Release) => boolean> = {
   all: () => true,
   "needs-you": needsYou,
   active: isActive,
-  "rolled-back": (r) => r.status === "rolled-back" || r.status === "revert-needed",
+  "rolled-back": isRolledBack,
   finished: (r) => r.status === "completed",
 };
 
@@ -51,21 +51,6 @@ function isView(value: string | null): value is View {
 
 function matches(release: Release, query: string): boolean {
   return [release.serviceId, release.version.tag, release.id].some((field) => field.toLowerCase().includes(query));
-}
-
-/** Times are shown in UTC everywhere, so days are UTC days too. */
-function utcDay(time: number | string): string {
-  return new Date(time).toISOString().slice(0, 10);
-}
-
-const dayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const dayWithYearFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-
-function dayLabel(day: string, now: number): string {
-  if (day === utcDay(now)) return "Today";
-  if (day === utcDay(now - 86_400_000)) return "Yesterday";
-  const format = day.slice(0, 4) === utcDay(now).slice(0, 4) ? dayFormat : dayWithYearFormat;
-  return format.format(new Date(day));
 }
 
 /** Consecutive releases on the same UTC day; the API lists newest first. */
@@ -126,7 +111,7 @@ export function ReleasesScreen() {
 
   return (
     <Page>
-      <PageHeader eyebrow={workspace.data?.environment ?? ""} title="Releases" meta={meta} />
+      <PageHeader eyebrow={workspace.data?.environment ?? ""} title="Releases" meta={meta} documentTitle="Releases" />
 
       <div className={styles.toolbar}>
         <SegmentedControl
@@ -143,6 +128,9 @@ export function ReleasesScreen() {
           onValueChange={(next) => setParam("q", next, "")}
         />
       </div>
+      <VisuallyHidden aria-live="polite">
+        {shown ? `${shown.length} ${shown.length === 1 ? "release" : "releases"}` : ""}
+      </VisuallyHidden>
 
       {all && shown ? (
         all.length === 0 ? (
@@ -168,20 +156,20 @@ export function ReleasesScreen() {
             </EmptyState>
           </Card>
         ) : (
-          <div className={styles.days}>
+          <Card padding="none" className={styles.days}>
             {groupByDay(shown).map((group) => (
               <section key={group.day} aria-labelledby={`day-${group.day}`} className={styles.day}>
-                <Eyebrow id={`day-${group.day}`}>{dayLabel(group.day, now)}</Eyebrow>
-                <Card padding="none">
-                  <ul className={styles.list}>
-                    {group.releases.map((release) => (
-                      <ReleaseRow key={release.id} release={release} />
-                    ))}
-                  </ul>
-                </Card>
+                <Eyebrow id={`day-${group.day}`} role="heading" aria-level={2} className={styles.dayHead}>
+                  {formatDay(group.day, now)}
+                </Eyebrow>
+                <ul className={styles.list}>
+                  {group.releases.map((release) => (
+                    <ReleaseRow key={release.id} release={release} />
+                  ))}
+                </ul>
               </section>
             ))}
-          </div>
+          </Card>
         )
       ) : releases.isError ? (
         <Notice
@@ -196,20 +184,20 @@ export function ReleasesScreen() {
           {releases.error.message.replace(/\.$/, "")}. Check that the RAS server is running and reachable, then try again.
         </Notice>
       ) : (
-        <div className={styles.days} aria-busy="true" aria-label="Loading releases" role="group">
+        <Card padding="none" className={styles.days} aria-busy="true" aria-label="Loading releases" role="group">
           {[3, 2].map((rows, i) => (
             <div key={i} className={styles.day}>
-              <Skeleton width="72px" height="10px" />
-              <Card padding="none">
-                <ul className={styles.list}>
-                  {Array.from({ length: rows }, (_, row) => (
-                    <ReleaseRowSkeleton key={row} />
-                  ))}
-                </ul>
-              </Card>
+              <div className={styles.dayHead}>
+                <Skeleton width="72px" height="10px" />
+              </div>
+              <ul className={styles.list}>
+                {Array.from({ length: rows }, (_, row) => (
+                  <ReleaseRowSkeleton key={row} />
+                ))}
+              </ul>
             </div>
           ))}
-        </div>
+        </Card>
       )}
     </Page>
   );

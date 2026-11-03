@@ -87,6 +87,16 @@ export function needsYou(release: Release): boolean {
   return release.availableActions.includes("approve") || release.status === "revert-needed";
 }
 
+/** True while the release is under way: moving, or holding for an approval. */
+export function isActive(release: Release): boolean {
+  return release.status === "progressing" || release.status === "waiting-for-approval";
+}
+
+/** True when traffic went back to stable, whether or not Git still needs a revert. */
+export function isRolledBack(release: Release): boolean {
+  return release.status === "rolled-back" || release.status === "revert-needed";
+}
+
 export function statusOf(release: Release): StatusSummary {
   const rolledBack = release.waves.find((w) => w.status === "rolled-back");
 

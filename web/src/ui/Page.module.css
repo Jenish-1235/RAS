@@ -1,16 +1,8 @@
-.page,
-.wide {
+.page {
   width: 100%;
+  max-width: var(--content-max);
   margin: 0 auto;
   padding: var(--space-10) var(--space-8) var(--space-16);
-}
-
-.page {
-  max-width: var(--content-max);
-}
-
-.wide {
-  max-width: calc(var(--content-max) + var(--aside-width));
 }
 
 .header {
@@ -24,6 +16,11 @@
 
 .back {
   flex-basis: 100%;
+}
+
+/* Cancels the ghost button's inline padding so its arrow lines up with the eyebrow. */
+.back > * {
+  margin-inline-start: calc(-1 * var(--space-3));
 }
 
 .heading {
@@ -56,8 +53,7 @@
 }
 
 @media (max-width: 720px) {
-  .page,
-  .wide {
+  .page {
     padding: var(--space-6) var(--space-4) var(--space-12);
   }
 }

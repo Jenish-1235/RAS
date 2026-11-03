@@ -2,6 +2,7 @@ import type { Check } from "../api/contract";
 import { Eyebrow } from "../ui/Eyebrow";
 import { Status } from "../ui/Status";
 import type { StatusDotState } from "../ui/StatusDot";
+import { VisuallyHidden } from "../ui/VisuallyHidden";
 import { formatIncrease, formatLimit, formatMeasure } from "./release";
 import styles from "./ChecksTable.module.css";
 
@@ -24,17 +25,17 @@ function Measure({ value, unit }: { value: number | null; unit: string }) {
     return (
       <>
         <span aria-hidden="true">—</span>
-        <span className={styles.srOnly}>not measured yet</span>
+        <VisuallyHidden>not measured yet</VisuallyHidden>
       </>
     );
   }
   return <>{formatMeasure(value, unit)}</>;
 }
 
-/** The evidence for a step or gate: each check's stable and new values against its limit. */
+/** The evidence for a step or gate: each check's stable and new values against its limit. Narrow, each check stacks into two lines. */
 export function ChecksTable({ checks, caption }: ChecksTableProps) {
   return (
-    <div className={styles.scroller}>
+    <div className={styles.checks}>
       <table className={styles.table}>
         {caption && <caption className={styles.caption}>{caption}</caption>}
         <thead>
@@ -70,7 +71,7 @@ export function ChecksTable({ checks, caption }: ChecksTableProps) {
                   {increase && <span className={styles.increase}> {increase}</span>}
                 </td>
                 <td className={styles.limit}>{formatLimit(check)}</td>
-                <td>
+                <td className={styles.result}>
                   <Status size="sm" state={result.state} label={result.label} className={styles.resultStatus} />
                 </td>
               </tr>

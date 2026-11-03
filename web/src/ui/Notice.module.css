@@ -1,5 +1,6 @@
 .notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
@@ -17,7 +18,7 @@
 
 .content {
   display: grid;
-  flex: 1;
+  flex: 1 1 240px;
   gap: var(--space-0-5);
   min-width: 0;
 }
@@ -35,9 +36,11 @@
   color: var(--fg-muted);
 }
 
+/* Wraps under the text on narrow widths, lined up with the title. */
 .action {
   flex: none;
   align-self: center;
+  margin-inline-start: calc(var(--icon-md) + var(--space-3));
 }
 
 /* Tones */

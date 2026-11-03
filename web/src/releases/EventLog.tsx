@@ -21,7 +21,9 @@ export function EventLog({ releaseId }: { releaseId: string }) {
   return (
     <Card as="article" padding="none" aria-labelledby={id}>
       <div className={styles.header}>
-        <Eyebrow id={id}>Events</Eyebrow>
+        <Eyebrow id={id} role="heading" aria-level={2}>
+          Events
+        </Eyebrow>
         {events.data && <span className={styles.count}>{events.data.length}</span>}
       </div>
 
@@ -45,7 +47,7 @@ export function EventLog({ releaseId }: { releaseId: string }) {
             tone="danger"
             title="Couldn't load the events"
             action={
-              <Button size="sm" onClick={() => void events.refetch()}>
+              <Button size="sm" loading={events.isFetching} onClick={() => void events.refetch()}>
                 Try again
               </Button>
             }

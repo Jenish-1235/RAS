@@ -1,5 +1,6 @@
 import { Boxes, Bot, LayoutGrid, Palette, Rocket, Server } from "lucide-react";
-import { NavLink, Outlet } from "react-router";
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { useWorkspace } from "../api/queries";
 import { Badge } from "../ui/Badge";
 import { cx } from "../lib/cx";
@@ -15,12 +16,46 @@ const nav = [
 
 /** The frame around every screen: the sidebar on wide screens, a top bar on phones. */
 export function AppShell() {
+  const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const shownPath = useRef(pathname);
+
+  // After a route change, move focus to the new page and keep the current tab in view on phones.
+  useEffect(() => {
+    navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    if (shownPath.current === pathname) return;
+    shownPath.current = pathname;
+    mainRef.current?.focus({ preventScroll: true });
+  }, [pathname]);
+
+  // On phones the nav scrolls sideways: mark which edges hide tabs, so CSS can fade them.
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const update = () => {
+      nav.toggleAttribute("data-more-before", nav.scrollLeft > 1);
+      nav.toggleAttribute("data-more-after", nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1);
+    };
+
+    const observer = new ResizeObserver(update);
+    observer.observe(nav);
+    nav.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      nav.removeEventListener("scroll", update);
+    };
+  }, []);
+
   return (
     <div className={styles.shell}>
+      <a href="#main" className={styles.skip}>
+        Skip to content
+      </a>
       <aside className={styles.sidebar}>
         <span className={styles.wordmark}>RAS</span>
         <WorkspaceChip />
-        <nav aria-label="Main" className={styles.nav}>
+        <nav ref={navRef} aria-label="Main" className={styles.nav}>
           {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => cx(styles.link, isActive && styles.active)}>
               <Icon aria-hidden="true" />
@@ -35,7 +70,7 @@ export function AppShell() {
           </NavLink>
         </div>
       </aside>
-      <main className={styles.main}>
+      <main ref={mainRef} id="main" tabIndex={-1} className={styles.main}>
         <Outlet />
       </main>
     </div>

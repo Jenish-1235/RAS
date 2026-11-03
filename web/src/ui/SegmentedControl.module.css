@@ -10,6 +10,11 @@
   scrollbar-color: var(--border-strong) transparent;
 }
 
+/* More options past the right edge: fade it until scrolled to the end. */
+.scroller[data-more] {
+  mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent);
+}
+
 .track {
   display: inline-flex;
   flex: none;

@@ -34,11 +34,6 @@
   border-top-style: dashed;
 }
 
-/* Into a rolled-back wave: the line the release failed on. */
-.intoFailed {
-  color: var(--accent);
-}
-
 .gate {
   display: flex;
   flex: none;
@@ -132,11 +127,11 @@
   color: var(--fg-muted);
 }
 
-/* Full: scrolls inside itself on narrow screens. The padding, cancelled by the margin, keeps the halo unclipped. */
-/* inline-size containment stops the rail's full width from widening a grid or flex parent. */
+/* Full: scrolls inside itself when the row of waves is wider than its card. The padding, cancelled by the margin, keeps the halo and focus ring unclipped. */
+/* As a size container it can't widen a grid or flex parent, and it switches to the vertical list below. */
 .scroller {
   overflow-x: auto;
-  contain: inline-size;
+  container: rail / inline-size;
   padding: var(--space-3);
   margin: calc(-1 * var(--space-3));
 }
@@ -252,11 +247,70 @@
   color: var(--fg-subtle);
 }
 
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/* Narrow (a phone): a vertical list, so every wave and the gates between them show without scrolling sideways. */
+@container rail (max-width: 480px) {
+  .full,
+  .waves {
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+  }
+
+  .item {
+    display: grid;
+    grid-template-columns: var(--space-3) minmax(0, 1fr);
+    column-gap: var(--space-3);
+  }
+
+  .full .track {
+    display: contents;
+  }
+
+  /* Centered on the wave name's first line. */
+  .full .nodeBox {
+    grid-area: 1 / 1;
+    margin-top: calc(var(--leading-sm) / 2 - var(--space-3) / 2);
+  }
+
+  .text {
+    grid-area: 1 / 2;
+    max-width: none;
+    padding-inline-end: 0;
+  }
+
+  .full .connector {
+    grid-column: 1 / -1;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: var(--space-1) 0;
+  }
+
+  .full .segment {
+    flex: none;
+    width: var(--space-3);
+    min-width: 0;
+    height: var(--space-5);
+  }
+
+  .full .segment::before {
+    inset: 0 auto 0 50%;
+    border-top: 0;
+    border-left: 2px solid currentColor;
+    transform: translateX(-50%);
+  }
+
+  .full .intoAhead .segment::before {
+    border-left-style: dashed;
+  }
+
+  /* The gate's name beside its diamond instead of above it. */
+  .full .gate {
+    flex-direction: row-reverse;
+    gap: var(--space-2);
+  }
+
+  .full .caption {
+    max-width: none;
+    white-space: normal;
+  }
 }

@@ -8,6 +8,7 @@ import { Page } from "../ui/Page";
 export function NotFound() {
   return (
     <Page>
+      <title>Page not found · RAS</title>
       <EmptyState
         icon={<SearchX />}
         title="This page doesn't exist"

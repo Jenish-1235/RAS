@@ -7,7 +7,7 @@ const variants: { variant: ButtonVariant; label: string; use: string }[] = [
   { variant: "neutral", label: "Promote to EU", use: "Neutral · confirm" },
   { variant: "secondary", label: "View evidence", use: "Secondary · default" },
   { variant: "ghost", label: "Cancel", use: "Ghost · utility" },
-  { variant: "danger", label: "Roll back", use: "Danger · destructive" },
+  { variant: "danger", label: "Roll back", use: "Danger · destructive, red text until hover" },
 ];
 
 export function ButtonSection() {
@@ -16,7 +16,7 @@ export function ButtonSection() {
       id="buttons"
       number={4}
       title="Buttons"
-      rule="Name the consequence: “Roll back eu-west-1”, never “Submit”. One primary per view. Destructive actions stay tinted until hover and always confirm."
+      rule="Name the consequence: “Roll back eu-west-1”, never “Submit”. One primary per view. Destructive actions stay quiet, with only their label in red, until hover and always confirm."
     >
       {variants.map((v) => (
         <Specimen key={v.variant} label={v.use}>

@@ -3,7 +3,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-section + section .day {
+.group + .group .day {
   border-top: 1px solid var(--border);
 }
 
@@ -72,7 +72,11 @@ section + section .day {
   line-height: var(--leading-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--fg-subtle);
-  overflow-wrap: anywhere;
+}
+
+/* Each value wraps as a whole, so a model name like claude-opus-5-5 never splits mid-token. */
+.token {
+  white-space: nowrap;
 }
 
 .outcome {

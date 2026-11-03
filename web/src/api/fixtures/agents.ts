@@ -1,5 +1,5 @@
 import type { Agent, AgentActionRecord } from "../contract";
-import { priya } from "./actors";
+import { hermesOps, priya, releaseAgent } from "./actors";
 import { at } from "./clock";
 
 export const agents: Agent[] = [
@@ -10,6 +10,7 @@ export const agents: Agent[] = [
     owner: "@platform-team",
     status: "active",
     lastActiveAt: at("2026-11-03T10:42:00Z"),
+    availableActions: ["pause"],
     grants: [
       {
         id: "g-01",
@@ -31,6 +32,7 @@ export const agents: Agent[] = [
     owner: "@sre-oncall",
     status: "active",
     lastActiveAt: at("2026-11-03T09:58:00Z"),
+    availableActions: ["pause"],
     grants: [
       {
         id: "g-02",
@@ -52,6 +54,7 @@ export const agents: Agent[] = [
     owner: "@payments-team",
     status: "paused",
     lastActiveAt: at("2026-11-01T15:20:00Z"),
+    availableActions: ["resume"],
     grants: [
       {
         id: "g-03",
@@ -73,9 +76,9 @@ const releaseSkill = { name: "ras-release", digest: "sha256:91ab37d0c4e5" };
 
 /** Newest first. */
 export const agentActions: AgentActionRecord[] = [
-  { id: "a-0901", agentId: "release-agent", at: at("2026-11-03T10:42:00Z"), releaseId: "r-0143", action: "promote", outcome: "allowed", summary: "Moved the web-frontend EU canary to 50%.", deniedReason: null, skill: promoteSkill, model: "claude-opus-5-5" },
-  { id: "a-0900", agentId: "release-agent", at: at("2026-11-03T10:31:00Z"), releaseId: "r-0143", action: "release", outcome: "allowed", summary: "Started ring-1 for web-frontend 4.12.0.", deniedReason: null, skill: releaseSkill, model: "claude-opus-5-5" },
-  { id: "a-0899", agentId: "hermes-ops", at: at("2026-11-03T09:58:00Z"), releaseId: "r-0142", action: "approve", outcome: "denied", summary: "Tried to approve ring-2 for checkout-api.", deniedReason: "Its grant reaches ring-0 only, and doesn't include approve.", skill: promoteSkill, model: "hermes-4" },
-  { id: "a-0898", agentId: "release-agent", at: at("2026-11-03T09:58:00Z"), releaseId: "r-0143", action: "plan", outcome: "allowed", summary: "Planned web-frontend 4.12.0 in 3 waves.", deniedReason: null, skill: releaseSkill, model: "claude-opus-5-5" },
-  { id: "a-0897", agentId: "hermes-ops", at: at("2026-11-03T09:22:00Z"), releaseId: "r-0139", action: "pause", outcome: "allowed", summary: "Paused search-api before ring-2 after the EU rollback.", deniedReason: null, skill: promoteSkill, model: "hermes-4" },
+  { id: "a-0901", agent: releaseAgent, at: at("2026-11-03T10:42:00Z"), releaseId: "r-0143", action: "promote", outcome: "allowed", summary: "Moved the web-frontend EU canary to 50%.", deniedReason: null, skill: promoteSkill, model: "claude-opus-5-5" },
+  { id: "a-0900", agent: releaseAgent, at: at("2026-11-03T10:31:00Z"), releaseId: "r-0143", action: "release", outcome: "allowed", summary: "Started ring-1 for web-frontend 4.12.0.", deniedReason: null, skill: releaseSkill, model: "claude-opus-5-5" },
+  { id: "a-0899", agent: hermesOps, at: at("2026-11-03T09:58:00Z"), releaseId: "r-0142", action: "approve", outcome: "denied", summary: "Tried to approve ring-2 for checkout-api.", deniedReason: "Its grant reaches ring-0 only, and doesn't include approve.", skill: promoteSkill, model: "hermes-4" },
+  { id: "a-0898", agent: releaseAgent, at: at("2026-11-03T09:58:00Z"), releaseId: "r-0143", action: "plan", outcome: "allowed", summary: "Planned web-frontend 4.12.0 in 3 waves.", deniedReason: null, skill: releaseSkill, model: "claude-opus-5-5" },
+  { id: "a-0897", agent: hermesOps, at: at("2026-11-03T09:22:00Z"), releaseId: null, action: "plan", outcome: "allowed", summary: "Drafted a ring-0 plan for payments 5.8.3.", deniedReason: null, skill: releaseSkill, model: "hermes-4" },
 ];

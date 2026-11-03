@@ -1,12 +1,12 @@
-/* Scrolls inside itself on narrow screens. inline-size containment stops the table's width from widening a grid or flex parent. */
-.scroller {
-  overflow-x: auto;
-  contain: inline-size;
+/* A size container, so the table can't widen a grid or flex parent and stacks when its card is narrow. */
+.checks {
+  container: checks / inline-size;
 }
 
+/* Fixed layout with fixed value columns, so two tables in one wave line up. */
 .table {
   width: 100%;
-  min-width: 480px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -42,6 +42,19 @@
   padding-top: 0;
 }
 
+.table thead .stable {
+  width: 88px;
+}
+
+.table thead .new {
+  width: 120px;
+}
+
+.table thead .limit,
+.table thead .result {
+  width: 104px;
+}
+
 .table tbody tr {
   border-top: 1px solid var(--border);
 }
@@ -49,6 +62,11 @@
 .check {
   font-weight: var(--weight-medium);
   color: var(--fg);
+}
+
+.table .check {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Numbers right-aligned in mono, so digits line up down each column. */
@@ -100,11 +118,68 @@
   color: var(--fg-subtle);
 }
 
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/* Narrow (a phone): each check is two lines, its name and result, then stable → new and the limit. */
+@container checks (max-width: 560px) {
+  .table,
+  .table tbody,
+  .caption {
+    display: block;
+  }
+
+  /* The headers stay for screen readers; the arrow and the order carry them on screen. */
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table tbody tr {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "check check check result"
+      "stable new limit limit";
+    align-items: baseline;
+    column-gap: var(--space-3);
+    row-gap: var(--space-0-5);
+    padding-block: var(--space-2);
+  }
+
+  .table tbody th,
+  .table tbody td {
+    padding: 0;
+    text-align: start;
+  }
+
+  .check {
+    grid-area: check;
+  }
+
+  .stable {
+    grid-area: stable;
+  }
+
+  .new {
+    grid-area: new;
+  }
+
+  .new::before {
+    content: "→" / "";
+    margin-inline-end: var(--space-3);
+    color: var(--fg-subtle);
+  }
+
+  .limit {
+    grid-area: limit;
+  }
+
+  .result {
+    grid-area: result;
+  }
+
+  .table .none {
+    grid-column: 1 / -1;
+  }
 }

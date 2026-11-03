@@ -1,12 +1,12 @@
-import { ChevronRight, GitCommitHorizontal } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import type { Release } from "../api/contract";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Skeleton } from "../ui/Skeleton";
 import { Status } from "../ui/Status";
-import { ActorLabel } from "./ActorLabel";
 import { statusOf } from "./release";
+import { TriggerLabel } from "./TriggerLabel";
 import { VersionTag } from "./VersionTag";
 import { WaveRail } from "./WaveRail";
 import styles from "./ReleaseRow.module.css";
@@ -14,7 +14,6 @@ import styles from "./ReleaseRow.module.css";
 /** One release in a list: its state, what it ships, how far it got, who started it and when. The whole row opens the release. */
 export function ReleaseRow({ release }: { release: Release }) {
   const now = useNow();
-  const { trigger } = release;
 
   return (
     <li className={styles.item}>
@@ -29,21 +28,13 @@ export function ReleaseRow({ release }: { release: Release }) {
         <span className={styles.rail}>
           <WaveRail variant="compact" waves={release.waves} />
         </span>
-        <span className={styles.trigger}>
-          {trigger.kind === "api" ? (
-            <ActorLabel actor={trigger.actor} size="sm" />
-          ) : (
-            <span className={styles.git}>
-              <GitCommitHorizontal className={styles.gitIcon} aria-hidden="true" />
-              <span className={styles.gitText}>
-                Git <span className={styles.commit}>{trigger.commit}</span> · {trigger.author}
-              </span>
-            </span>
-          )}
+        <span className={styles.meta}>
+          <TriggerLabel trigger={release.trigger} />
+          {/* The list groups rows by start day, so the row says when it started. */}
+          <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)} className={styles.time}>
+            started {formatRelative(release.startedAt, now)}
+          </time>
         </span>
-        <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)} className={styles.time}>
-          {formatRelative(release.startedAt, now)}
-        </time>
         <ChevronRight className={styles.chevron} aria-hidden="true" />
       </Link>
     </li>
@@ -71,11 +62,9 @@ export function ReleaseRowSkeleton() {
         <span className={styles.rail}>
           <Skeleton width="168px" height="10px" />
         </span>
-        <span className={styles.trigger}>
-          <Skeleton width="104px" height="10px" />
-        </span>
-        <span className={styles.time}>
-          <Skeleton width="56px" height="10px" />
+        <span className={styles.meta}>
+          <Skeleton width="104px" height="12px" />
+          <Skeleton width="112px" height="10px" />
         </span>
       </div>
     </li>

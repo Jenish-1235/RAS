@@ -2,13 +2,14 @@ import { Fragment } from "react";
 import type { Gate, GateStatus, Target, Wave } from "../api/contract";
 import { cx } from "../lib/cx";
 import { StatusDot } from "../ui/StatusDot";
+import { VisuallyHidden } from "../ui/VisuallyHidden";
 import { gateStatusOf, waveStatusOf } from "./release";
 import styles from "./WaveRail.module.css";
 
 type WaveRailProps =
   /** One line for a list row: wave names may truncate. */
   | { variant: "compact"; waves: Wave[] }
-  /** The release detail rail: each wave's state, step and targets, scrolling inside itself when narrow. */
+  /** The release detail rail: each wave's state, step and targets. Below 480 px it becomes a vertical list. */
   | { variant: "full"; waves: Wave[]; targets: Target[] };
 
 const gateClass: Record<GateStatus, string> = {
@@ -19,9 +20,9 @@ const gateClass: Record<GateStatus, string> = {
   failed: styles.gateFailed,
 };
 
+// The line stays silver into a rolled-back wave: the wave was reached, and its red node carries the failure.
 function connectorClass(into: Wave): string {
-  if (into.status === "rolled-back") return styles.intoFailed;
-  if (into.status === "completed" || into.status === "progressing") return styles.intoReached;
+  if (into.status === "completed" || into.status === "progressing" || into.status === "rolled-back") return styles.intoReached;
   return styles.intoAhead;
 }
 
@@ -83,7 +84,7 @@ export function WaveRail(props: WaveRailProps) {
   const hasGates = waves.some((w) => w.gates.length > 0);
 
   return (
-    <div className={styles.scroller}>
+    <div className={styles.scroller} tabIndex={0} role="region" aria-label="Wave rail">
       <div className={cx(styles.full, hasGates && styles.withGates)}>
         {first && first.gates.length > 0 && (
           <div className={styles.track} aria-hidden="true">
@@ -115,10 +116,10 @@ export function WaveRail(props: WaveRailProps) {
                     ))}
                   </span>
                 </div>
-                <span className={styles.srOnly}>
+                <VisuallyHidden>
                   {wave.gates.map(describeGate).join(" ")} Wave {i + 1} of {waves.length}, {wave.name}:{" "}
                   {sentence(status.label, status.detail)}. Targets: {targetNames.join(", ")}.
-                </span>
+                </VisuallyHidden>
               </li>
             );
           })}

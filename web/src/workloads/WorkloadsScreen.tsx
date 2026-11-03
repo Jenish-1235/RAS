@@ -1,7 +1,15 @@
 import { Boxes, Server } from "lucide-react";
 import { Link } from "react-router";
 import type { Target } from "../api/contract";
-import { useServices, useTargets, useWorkloads, useWorkspace } from "../api/queries";
+import {
+  useServices,
+  useTargets,
+  useWorkloads,
+  useWorkspace,
+} from "../api/queries";
+import { cx } from "../lib/cx";
+import { providerName } from "../lib/format";
+import { readinessStatus } from "../targets/target";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { EmptyState } from "../ui/EmptyState";
@@ -16,15 +24,14 @@ import styles from "./WorkloadsScreen.module.css";
 
 const modes = { push: "Push", gitops: "GitOps" } as const;
 
-const notReady = { "argo-rollouts-missing": "Argo Rollouts missing", unreachable: "Unreachable" } as const;
-
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /** Ring 0 first, so columns read in the order a release reaches them. Targets without a ring go last. */
 function byRingThenName(a: Target, b: Target): number {
-  const ring = (t: Target) => (t.labels.ring === undefined ? Infinity : Number(t.labels.ring));
+  const ring = (t: Target) =>
+    t.labels.ring === undefined ? Infinity : Number(t.labels.ring);
   return ring(a) - ring(b) || a.name.localeCompare(b.name);
 }
 
@@ -41,18 +48,22 @@ export function WorkloadsScreen() {
   const failed = [services, targets, workloads].filter((q) => q.isError);
   if (failed.length > 0) {
     return (
-      <Page width="wide">
-        <PageHeader eyebrow={eyebrow} title={title} />
+      <Page>
+        <PageHeader eyebrow={eyebrow} title={title} documentTitle="Workloads" />
         <Notice
           tone="danger"
           title="Couldn't load what's live where"
           action={
-            <Button variant="secondary" onClick={() => failed.forEach((q) => void q.refetch())}>
+            <Button
+              variant="secondary"
+              onClick={() => failed.forEach((q) => void q.refetch())}
+            >
               Try again
             </Button>
           }
         >
-          {failed[0].error?.message} Check that ras server is reachable, then try again.
+          {failed[0].error?.message} Check that ras server is reachable, then
+          try again.
         </Notice>
       </Page>
     );
@@ -60,26 +71,43 @@ export function WorkloadsScreen() {
 
   if (!services.data || !targets.data || !workloads.data) {
     return (
-      <Page width="wide">
-        <PageHeader eyebrow={eyebrow} title={title} meta={<Skeleton width="240px" height="12px" />} />
+      <Page>
+        <PageHeader
+          eyebrow={eyebrow}
+          title={title}
+          meta={<Skeleton width="240px" height="12px" />}
+          documentTitle="Workloads"
+        />
         <GridSkeleton />
       </Page>
     );
   }
 
   const columns = [...targets.data].sort(byRingThenName);
-  const cells = new Map(workloads.data.map((w) => [`${w.serviceId} ${w.targetId}`, w]));
-  const rolling = workloads.data.filter((w) => w.state === "progressing" || w.state === "paused").length;
+  const cells = new Map(
+    workloads.data.map((w) => [`${w.serviceId} ${w.targetId}`, w]),
+  );
+  const modeOf = new Map(
+    workloads.data.map((w) => [w.serviceId, modes[w.mode]]),
+  );
+  const rolling = workloads.data.filter(
+    (w) => w.state === "progressing" || w.state === "paused",
+  ).length;
   const meta = `${plural(services.data.length, "service")} · ${plural(columns.length, "target")} · ${rolling} rolling out`;
 
   return (
-    <Page width="wide">
-      <PageHeader eyebrow={eyebrow} title={title} meta={meta} />
+    <Page>
+      <PageHeader
+        eyebrow={eyebrow}
+        title={title}
+        meta={meta}
+        documentTitle="Workloads"
+      />
       {services.data.length === 0 ? (
         <Card padding="none">
           <EmptyState icon={<Boxes />} title="No services yet">
-            Add a release.ras.yaml to a repo and run ras apply. Each service shows up here with the version it runs on
-            every target.
+            Add a release.ras.yaml to a repo and run ras apply. Each service
+            shows up here with the version it runs on every target.
           </EmptyState>
         </Card>
       ) : columns.length === 0 ? (
@@ -93,16 +121,19 @@ export function WorkloadsScreen() {
               </Button>
             }
           >
-            Connect a Kubernetes cluster running Argo Rollouts. Its column appears here with what each service runs on
-            it.
+            Connect a Kubernetes cluster running Argo Rollouts. Its column
+            appears here with what each service runs on it.
           </EmptyState>
         </Card>
       ) : (
         <>
-          <Card padding="none" className={styles.card}>
+          {/* Both layouts render; CSS shows the matrix on wide screens and one card per service on narrow ones. */}
+          <Card padding="none" className={cx(styles.card, styles.matrix)}>
             <div className={styles.scroller}>
               <table className={styles.grid}>
-                <caption className={styles.srOnly}>The version each service runs on each target</caption>
+                <caption className={styles.srOnly}>
+                  The version each service runs on each target
+                </caption>
                 <thead>
                   <tr>
                     <th scope="col" className={styles.corner}>
@@ -114,24 +145,51 @@ export function WorkloadsScreen() {
                   </tr>
                 </thead>
                 <tbody>
-                  {services.data.map((service) => {
-                    const row = workloads.data.filter((w) => w.serviceId === service.id);
-                    return (
-                      <tr key={service.id}>
-                        <th scope="row" className={styles.service}>
-                          <span className={styles.serviceId}>{service.id}</span>
-                          {row[0] && <span className={styles.mode}>{modes[row[0].mode]}</span>}
-                        </th>
-                        {columns.map((target) => (
-                          <WorkloadCell key={target.id} workload={cells.get(`${service.id} ${target.id}`)} />
-                        ))}
-                      </tr>
-                    );
-                  })}
+                  {services.data.map((service) => (
+                    <tr key={service.id}>
+                      <th scope="row" className={styles.service}>
+                        <span className={styles.serviceId}>{service.id}</span>
+                        <span className={styles.mode}>
+                          {modeOf.get(service.id)}
+                        </span>
+                      </th>
+                      {columns.map((target) => (
+                        <WorkloadCell
+                          key={target.id}
+                          workload={cells.get(`${service.id} ${target.id}`)}
+                        />
+                      ))}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           </Card>
+          <ul className={styles.serviceCards}>
+            {services.data.map((service) => (
+              <li key={service.id}>
+                <Card as="article" padding="none" className={styles.card}>
+                  <header className={styles.cardHeader}>
+                    <h2 className={styles.serviceId}>{service.id}</h2>
+                    <span className={styles.mode}>
+                      {modeOf.get(service.id)}
+                    </span>
+                  </header>
+                  <ul className={styles.cardTargets}>
+                    {columns.map((target) => (
+                      <li key={target.id}>
+                        <WorkloadCell
+                          as="div"
+                          label={<TargetLabel target={target} />}
+                          workload={cells.get(`${service.id} ${target.id}`)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              </li>
+            ))}
+          </ul>
           <Legend />
         </>
       )}
@@ -146,13 +204,13 @@ function TargetHeader({ target }: { target: Target }) {
       {labels.ring !== undefined && <Eyebrow>Ring {labels.ring}</Eyebrow>}
       <span className={styles.targetName}>{target.name}</span>
       <span className={styles.provider}>
-        {target.provider.toUpperCase()} · {target.region}
+        {providerName(target.provider)} · {target.region}
       </span>
       {readiness.status !== "ready" && (
         <Status
           size="sm"
-          state="danger"
-          label={notReady[readiness.status]}
+          state={readinessStatus[readiness.status].state}
+          label={readinessStatus[readiness.status].label}
           detail={
             <Link to="/targets" className={styles.fix}>
               How to fix
@@ -165,14 +223,28 @@ function TargetHeader({ target }: { target: Target }) {
   );
 }
 
+/** The target's name and ring, heading a cell in a service card. */
+function TargetLabel({ target }: { target: Target }) {
+  return (
+    <div className={styles.cellTarget}>
+      <span className={styles.targetName}>{target.name}</span>
+      {target.labels.ring !== undefined && (
+        <Eyebrow>Ring {target.labels.ring}</Eyebrow>
+      )}
+      {target.readiness.status !== "ready" && (
+        <Status size="sm" {...readinessStatus[target.readiness.status]} />
+      )}
+    </div>
+  );
+}
+
 function Legend() {
   return (
     <ul className={styles.legend} aria-label="What the cells show">
+      <li>Version only: steady</li>
       <li>
-        Version only: steady
-      </li>
-      <li>
-        <StatusDot state="active" /> Rolling out, bar shows traffic on the new version
+        <StatusDot state="active" /> Rolling out, bar shows traffic on the new
+        version
       </li>
       <li>
         <StatusDot state="warning" /> Paused
@@ -198,7 +270,13 @@ const skeletonRows = [1, 2, 3, 4];
 
 function GridSkeleton() {
   return (
-    <Card padding="none" className={styles.card} role="group" aria-busy="true" aria-label="Loading workloads">
+    <Card
+      padding="none"
+      className={styles.card}
+      role="group"
+      aria-busy="true"
+      aria-label="Loading workloads"
+    >
       <div className={styles.scroller}>
         <table className={styles.grid} aria-hidden="true">
           <thead>

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Bot, Pause } from "lucide-react";
-import { pauseAgent } from "../api/client";
+import { Bot, Pause, Play } from "lucide-react";
+import { pauseAgent, resumeAgent } from "../api/client";
 import type { Agent } from "../api/contract";
 import { queryKeys } from "../api/queries";
 import { formatDayAndClock, formatRelative } from "../lib/format";
@@ -10,6 +10,7 @@ import { Card } from "../ui/Card";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Eyebrow } from "../ui/Eyebrow";
 import { Status } from "../ui/Status";
+import { toast } from "../ui/Toast";
 import styles from "./AgentCard.module.css";
 import { GrantSummary } from "./GrantSummary";
 
@@ -24,11 +25,11 @@ export function AgentCard({ agent, frozen }: AgentCardProps) {
   const now = useNow();
   const queryClient = useQueryClient();
 
-  async function pause() {
-    const paused = await pauseAgent(agent.id);
-    queryClient.setQueryData<Agent[]>(queryKeys.agents, (agents) =>
-      agents?.map((a) => (a.id === paused.id ? paused : a)),
-    );
+  async function update(change: (agentId: string) => Promise<Agent>, done: string) {
+    const next = await change(agent.id);
+    queryClient.setQueryData<Agent[]>(queryKeys.agents, (agents) => agents?.map((a) => (a.id === next.id ? next : a)));
+    // The button goes away with the dialog it opened, so say what happened.
+    toast({ title: `${agent.name} ${done}`, tone: "success" });
   }
 
   const lastActed =
@@ -65,7 +66,7 @@ export function AgentCard({ agent, frozen }: AgentCardProps) {
           </p>
         </div>
         <Status {...status} detail={lastActed} className={styles.status} />
-        {agent.status === "active" && (
+        {agent.availableActions.includes("pause") && (
           <ConfirmDialog
             trigger={
               <Button variant="secondary" size="sm" className={styles.action}>
@@ -76,7 +77,21 @@ export function AgentCard({ agent, frozen }: AgentCardProps) {
             description="It can't change anything until someone resumes it. What it already started keeps running under RAS."
             confirmLabel={`Pause ${agent.name}`}
             tone="neutral"
-            onConfirm={pause}
+            onConfirm={() => update(pauseAgent, "paused")}
+          />
+        )}
+        {agent.availableActions.includes("resume") && (
+          <ConfirmDialog
+            trigger={
+              <Button variant="secondary" size="sm" className={styles.action}>
+                <Play aria-hidden="true" /> Resume {agent.name}
+              </Button>
+            }
+            title={`Resume ${agent.name}?`}
+            description="It can act again within its grants."
+            confirmLabel={`Resume ${agent.name}`}
+            tone="neutral"
+            onConfirm={() => update(resumeAgent, "resumed")}
           />
         )}
       </header>

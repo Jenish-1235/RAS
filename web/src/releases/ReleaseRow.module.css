@@ -9,24 +9,14 @@
 
 .row {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr) minmax(0, 1.6fr) 168px 76px var(--icon-md);
-  grid-template-areas: "status main rail trigger time chevron";
+  grid-template-columns: 248px minmax(0, 1fr) minmax(0, 2fr) 168px var(--icon-md);
+  grid-template-areas: "status main rail meta chevron";
   align-items: center;
   column-gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
   color: var(--fg);
   text-decoration: none;
   transition: background-color var(--duration-fast) var(--ease-out);
-}
-
-.item:first-child .row {
-  border-start-start-radius: var(--radius-lg);
-  border-start-end-radius: var(--radius-lg);
-}
-
-.item:last-child .row {
-  border-end-start-radius: var(--radius-lg);
-  border-end-end-radius: var(--radius-lg);
 }
 
 a.row:hover {
@@ -68,44 +58,16 @@ a.row:hover {
   min-width: 0;
 }
 
-.trigger {
-  grid-area: trigger;
-  display: flex;
+/* Who started it, then when. */
+.meta {
+  grid-area: meta;
+  display: grid;
+  justify-items: end;
+  gap: var(--space-0-5);
   min-width: 0;
-}
-
-.git {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-}
-
-.gitIcon {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  color: var(--fg-subtle);
-}
-
-.gitText {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.commit {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-muted);
 }
 
 .time {
-  grid-area: time;
-  justify-self: end;
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -142,15 +104,15 @@ a.row:hover .chevron {
 }
 
 /*
- * Two lines: what ships and when, then its state and who started it.
+ * What ships beside who and when, then its state across the full width.
  * The wave rail drops out; the status detail already names the wave that matters.
  */
 @container (max-width: 760px) {
   .row {
     grid-template-columns: minmax(0, 1fr) minmax(0, max-content) var(--icon-md);
     grid-template-areas:
-      "main time chevron"
-      "status trigger chevron";
+      "main meta chevron"
+      "status status chevron";
     align-items: start;
     row-gap: var(--space-2);
     padding: var(--space-3) var(--space-4);
@@ -158,22 +120,6 @@ a.row:hover .chevron {
 
   .rail {
     display: none;
-  }
-
-  /* Service and version share a line, and the version wraps under a long service name. */
-  .main {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: var(--space-2);
-  }
-
-  .service {
-    max-width: 100%;
-  }
-
-  .trigger {
-    justify-content: flex-end;
   }
 
   .chevron {

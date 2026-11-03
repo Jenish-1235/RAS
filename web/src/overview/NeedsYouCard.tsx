@@ -1,9 +1,9 @@
 import { Link } from "react-router";
-import type { Actor, Check, Release, Step, Target, Wave } from "../api/contract";
+import type { Check, Release, Step, Target, Wave } from "../api/contract";
 import { formatDayAndClock, formatRelative } from "../lib/format";
-import { ActorLabel } from "../releases/ActorLabel";
 import { ChecksTable } from "../releases/ChecksTable";
 import { gateStatusOf, stepLabel, statusOf, waitingApproval } from "../releases/release";
+import { TriggerLabel } from "../releases/TriggerLabel";
 import { VersionTag } from "../releases/VersionTag";
 import { WaveRail } from "../releases/WaveRail";
 import { Button } from "../ui/Button";
@@ -12,12 +12,6 @@ import { Eyebrow } from "../ui/Eyebrow";
 import { Notice } from "../ui/Notice";
 import { Status } from "../ui/Status";
 import styles from "./OverviewScreen.module.css";
-
-/** Who started the release. A Git trigger names its commit author, who is a person. */
-export function startedBy(release: Release): Actor {
-  const { trigger } = release;
-  return trigger.kind === "api" ? trigger.actor : { kind: "person", id: trigger.author, name: trigger.author };
-}
 
 type Evidence = { caption: string; checks: Check[] };
 
@@ -55,7 +49,7 @@ function evidenceOf(release: Release, names: Map<string, string>): Evidence | un
 type NeedsYouCardProps = {
   release: Release;
   targets: Target[];
-  /** The first card carries the view's one red moment; later ones stay quiet. */
+  /** The first card's approval button is the view's one red primary; later ones stay secondary. */
   first: boolean;
   now: number;
 };
@@ -82,7 +76,7 @@ export function NeedsYouCard({ release, targets, first, now }: NeedsYouCardProps
             </span>
           </div>
           <p className={styles.needsMeta}>
-            Started by <ActorLabel actor={startedBy(release)} size="sm" />
+            Started by <TriggerLabel trigger={release.trigger} />
             <span aria-hidden="true">·</span>
             <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)} className={styles.time}>
               {formatRelative(release.startedAt, now)}
@@ -129,31 +123,22 @@ export function NeedsYouCard({ release, targets, first, now }: NeedsYouCardProps
             </Button>
           </>
         ) : (
-          <RevertNotice release={release} first={first} href={href} />
+          <div className={styles.notice}>
+            <Notice
+              tone="warning"
+              title={release.trigger.kind === "git" ? `Revert ${release.trigger.commit} in Git` : "Revert the change in Git"}
+              action={
+                <Button asChild variant="secondary">
+                  <Link to={href}>Open release</Link>
+                </Button>
+              }
+            >
+              Traffic is back on {release.replaces.tag}, but Git still declares {release.version.tag}. RAS doesn't change
+              Git: revert the commit so Git matches what's running.
+            </Notice>
+          </div>
         )}
       </footer>
     </Card>
-  );
-}
-
-function RevertNotice({ release, first, href }: { release: Release; first: boolean; href: string }) {
-  const commit = release.trigger.kind === "git" ? release.trigger : null;
-
-  return (
-    <div className={styles.notice}>
-      <Notice
-        tone={first ? "danger" : "warning"}
-        title={commit ? `Revert ${commit.commit} in Git` : "Revert the change in Git"}
-        action={
-          <Button variant="secondary" asChild>
-            <Link to={href}>Open release</Link>
-          </Button>
-        }
-      >
-        Traffic is back on {release.replaces.tag}, but Git still declares {release.version.tag}
-        {commit && `, from ${commit.author}'s commit`}. RAS won't change Git for you: revert it so Git matches what's
-        running.
-      </Notice>
-    </div>
   );
 }

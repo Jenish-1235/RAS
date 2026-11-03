@@ -6,11 +6,14 @@
 /*
  * The grid scrolls inside its card; inline-size containment keeps it from widening the page.
  * Positioned so the visually hidden labels in far cells are clipped here too, instead of widening the page.
+ * The scroll padding keeps a focused cell clear of the sticky service column.
  */
 .scroller {
+  --service-col: 184px;
   position: relative;
   overflow-x: auto;
   contain: inline-size;
+  scroll-padding-inline-start: var(--service-col);
 }
 
 /* Separate borders: collapsed borders don't travel with a sticky cell. */
@@ -41,14 +44,10 @@
   position: sticky;
   left: 0;
   z-index: 1;
-  width: 184px;
-  min-width: 184px;
+  width: var(--service-col);
+  min-width: var(--service-col);
   background: var(--surface);
   border-right: 1px solid var(--border);
-}
-
-.corner {
-  vertical-align: bottom;
 }
 
 .service {
@@ -63,8 +62,10 @@
 }
 
 .serviceId {
-  font-family: var(--font-mono);
-  font-weight: var(--weight-medium);
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: var(--weight-semibold);
   color: var(--fg);
 }
 
@@ -242,6 +243,53 @@
   color: var(--fg-subtle);
 }
 
+/* Narrow layout: one card per service, its targets stacked. Hidden until the matrix stops fitting. */
+.serviceCards {
+  display: none;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cardHeader {
+  padding: var(--space-3) var(--space-4);
+}
+
+.cardTargets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cardTargets > li {
+  border-top: 1px solid var(--border);
+}
+
+/* The cells keep their matrix look, with the target named above the content. */
+.cardTargets .cell,
+.cardTargets .linked {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.cardTargets .cell {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1-5);
+}
+
+.cardTargets .linked {
+  padding-inline-end: var(--space-8);
+}
+
+.cellTarget {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
 .srOnly {
   position: absolute;
   width: 1px;
@@ -251,11 +299,19 @@
   white-space: nowrap;
 }
 
+@media (max-width: 640px) {
+  .matrix {
+    display: none;
+  }
+
+  .serviceCards {
+    display: grid;
+  }
+}
+
 @media (max-width: 720px) {
-  .corner,
-  .service {
-    width: 136px;
-    min-width: 136px;
+  .scroller {
+    --service-col: 136px;
   }
 
   .grid th,

@@ -1,6 +1,7 @@
 import { Copy, Server } from "lucide-react";
 import type { Target } from "../api/contract";
 import { useTargets, useWorkloads, useWorkspace } from "../api/queries";
+import { providerName } from "../lib/format";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { EmptyState } from "../ui/EmptyState";
@@ -11,11 +12,13 @@ import { Skeleton } from "../ui/Skeleton";
 import { Status } from "../ui/Status";
 import { toast } from "../ui/Toast";
 import { Tooltip } from "../ui/Tooltip";
-import { providerNames, TargetRow } from "./TargetRow";
+import { readinessStatus } from "./target";
+import { TargetRow } from "./TargetRow";
 import styles from "./TargetsScreen.module.css";
 
-const installArgoRollouts =
-  "kubectl create namespace argo-rollouts && kubectl apply -n argo-rollouts -f https://github.com/argoproj/argo-rollouts/releases/latest/download/install.yaml";
+// Pinned to the version RAS is checked against, so the fix never installs an untested controller.
+const argoRolloutsVersion = "v1.8.3";
+const installArgoRollouts = `kubectl create namespace argo-rollouts && kubectl apply -n argo-rollouts -f https://github.com/argoproj/argo-rollouts/releases/download/${argoRolloutsVersion}/install.yaml`;
 
 const loadingRows = [1, 2, 3, 4, 5];
 
@@ -27,37 +30,34 @@ export function TargetsScreen() {
 
   const eyebrow = workspace.data?.environment ?? "";
 
-  if (targets.isError || workloads.isError) {
+  if (targets.isError) {
     return (
       <Page>
-        <PageHeader eyebrow={eyebrow} title="Targets" />
+        <PageHeader eyebrow={eyebrow} title="Targets" documentTitle="Targets" />
         <Notice
           tone="danger"
-          title={targets.isError ? "Couldn't load targets" : "Couldn't load workloads for each target"}
-          action={
-            <Button
-              onClick={() => {
-                if (targets.isError) void targets.refetch();
-                if (workloads.isError) void workloads.refetch();
-              }}
-            >
-              Try again
-            </Button>
-          }
+          title="Couldn't load targets"
+          action={<Button onClick={() => void targets.refetch()}>Try again</Button>}
         >
-          {(targets.error ?? workloads.error)?.message} Nothing changed on any cluster. If it keeps failing, check that
-          the RAS server is running.
+          {targets.error.message} Nothing changed on any cluster. If it keeps failing, check that the RAS server is
+          running.
         </Notice>
       </Page>
     );
   }
 
-  if (targets.isPending || workloads.isPending) {
+  if (targets.isPending) {
     return (
       <Page>
-        <PageHeader eyebrow={eyebrow} title="Targets" meta={<Skeleton width="200px" height="12px" />} />
-        <section className={styles.section}>
-          <Eyebrow>All targets</Eyebrow>
+        <PageHeader
+          eyebrow={eyebrow}
+          title="Targets"
+          documentTitle="Targets"
+          meta={<Skeleton width="200px" height="12px" />} />
+        <section className={styles.section} aria-labelledby="targets-all">
+          <Eyebrow id="targets-all" role="heading" aria-level={2}>
+            All targets
+          </Eyebrow>
           <Card padding="none" className={styles.targets} role="group" aria-busy="true" aria-label="Loading targets">
             <ListHead />
             {loadingRows.map((row) => (
@@ -86,13 +86,14 @@ export function TargetsScreen() {
   const all = targets.data;
   const needAttention = all.filter((t) => t.readiness.status !== "ready");
   const ready = all.length - needAttention.length;
-  const providers = [...new Set(all.map((t) => providerNames[t.provider]))].join(", ");
+  const providers = [...new Set(all.map((t) => providerName(t.provider)))].join(", ");
 
   return (
     <Page>
       <PageHeader
         eyebrow={eyebrow}
         title="Targets"
+        documentTitle="Targets"
         meta={
           all.length > 0 && (
             <>
@@ -112,14 +113,27 @@ export function TargetsScreen() {
         <div className={styles.sections}>
           {needAttention.length > 0 && (
             <section className={styles.section} aria-labelledby="targets-attention">
-              <Eyebrow id="targets-attention">Needs attention</Eyebrow>
+              <Eyebrow id="targets-attention" role="heading" aria-level={2}>
+                Needs attention
+              </Eyebrow>
               {needAttention.map((target) => (
                 <AttentionCard key={target.id} target={target} />
               ))}
             </section>
           )}
           <section className={styles.section} aria-labelledby="targets-all">
-            <Eyebrow id="targets-all">All targets</Eyebrow>
+            <Eyebrow id="targets-all" role="heading" aria-level={2}>
+              All targets
+            </Eyebrow>
+            {workloads.isError && (
+              <Notice
+                tone="warning"
+                title="Couldn't load workload counts"
+                action={<Button onClick={() => void workloads.refetch()}>Try again</Button>}
+              >
+                {workloads.error.message} Readiness below is unaffected.
+              </Notice>
+            )}
             <Card padding="none" className={styles.targets}>
               <ListHead />
               <ul className={styles.list}>
@@ -127,7 +141,7 @@ export function TargetsScreen() {
                   <TargetRow
                     key={target.id}
                     target={target}
-                    workloadCount={workloads.data.filter((w) => w.targetId === target.id).length}
+                    workloadCount={workloads.data?.filter((w) => w.targetId === target.id).length}
                   />
                 ))}
               </ul>
@@ -178,21 +192,24 @@ function AttentionCard({ target }: { target: Target }) {
   return (
     <Card as="article" className={styles.attention} aria-labelledby={headingId}>
       <div className={styles.attentionHead}>
-        <h2 id={headingId} className={styles.attentionName}>
+        <h3 id={headingId} className={styles.attentionName}>
           {target.name}
-        </h2>
+        </h3>
         <span className={styles.where}>
-          {providerNames[target.provider]} · <span className={styles.mono}>{target.region}</span>
+          {providerName(target.provider)} · <span className={styles.mono}>{target.region}</span>
         </span>
       </div>
       {readiness.status === "argo-rollouts-missing" ? (
         <>
-          <Status state="danger" label="Argo Rollouts isn't installed" />
+          <Status state={readinessStatus[readiness.status].state} label="Argo Rollouts isn't installed" />
           <p className={styles.why}>RAS can't release here until it is. Releases skip this target.</p>
           <div className={styles.fix}>
             <Eyebrow>Fix</Eyebrow>
             <div className={styles.command}>
-              <code className={styles.code}>{installArgoRollouts}</code>
+              {/* Scrolls inside the block rather than wrapping, so no flag or URL is ever broken mid-token. */}
+              <code className={styles.code} tabIndex={0}>
+                {installArgoRollouts}
+              </code>
               <Tooltip content="Copy command">
                 <Button
                   variant="ghost"
@@ -209,7 +226,11 @@ function AttentionCard({ target }: { target: Target }) {
         </>
       ) : (
         <>
-          <Status state="danger" label="RAS can't reach this cluster" detail={readiness.reason} />
+          <Status
+            state={readinessStatus[readiness.status].state}
+            label="RAS can't reach this cluster"
+            detail={readiness.reason}
+          />
           <p className={styles.why}>RAS can't release here until it can. Releases skip this target.</p>
           <div className={styles.fix}>
             <Eyebrow>Fix</Eyebrow>

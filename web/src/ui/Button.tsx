@@ -8,7 +8,7 @@ import styles from "./Button.module.css";
  * neutral: strong but quiet; most confirm actions.
  * secondary: the default.
  * ghost: low emphasis and utility actions.
- * danger: destructive intent. Tinted until hover; pair it with a confirmation.
+ * danger: destructive intent. Quiet until hover, with only the label in red; pair it with a confirmation.
  */
 export type ButtonVariant = "primary" | "neutral" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";

@@ -1,6 +1,7 @@
 import { Badge, type BadgeTone } from "../../ui/Badge";
 import { Status } from "../../ui/Status";
 import { StatusDot, type StatusDotState } from "../../ui/StatusDot";
+import { VisuallyHidden } from "../../ui/VisuallyHidden";
 import { Section, Specimen } from "../Section";
 import styles from "./StatusSection.module.css";
 
@@ -46,6 +47,13 @@ export function StatusSection() {
             </span>
           </span>
         ))}
+      </Specimen>
+      <Specimen label="Dot alone · named with VisuallyHidden">
+        <span className={styles.dotSample}>
+          <StatusDot state="danger" />
+          <VisuallyHidden>Rolled back</VisuallyHidden>
+        </span>
+        <span className={styles.note}>Screen readers hear “Rolled back”; nothing extra is shown.</span>
       </Specimen>
       <Specimen label="Status · two lines">
         <div className={styles.grid}>

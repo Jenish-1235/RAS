@@ -4,6 +4,27 @@
   min-height: 100vh;
 }
 
+/* Off-screen until a keyboard user tabs to it. */
+.skip {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--z-toast);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
+  box-shadow: var(--elev-md);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
 .sidebar {
   position: sticky;
   top: 0;
@@ -123,6 +144,11 @@
   min-width: 0;
 }
 
+/* Focused by code after a route change, so it shows no ring. */
+.main:focus {
+  outline: none;
+}
+
 /* Phones: the sidebar becomes a top bar, and the nav scrolls sideways. */
 @media (max-width: 900px) {
   /* The bar takes its own height; the page gets the rest. */
@@ -161,6 +187,19 @@
     display: flex;
     flex-basis: 100%;
     overflow-x: auto;
+  }
+
+  /* Tabs hidden past an edge: fade that edge so people know to scroll. */
+  .nav[data-more-after] {
+    mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent);
+  }
+
+  .nav[data-more-before] {
+    mask-image: linear-gradient(to right, transparent, black var(--space-8));
+  }
+
+  .nav[data-more-before][data-more-after] {
+    mask-image: linear-gradient(to right, transparent, black var(--space-8), black calc(100% - var(--space-8)), transparent);
   }
 
   .link {

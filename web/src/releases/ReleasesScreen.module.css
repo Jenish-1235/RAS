@@ -16,20 +16,34 @@
   flex: 0 1 320px;
 }
 
+/* One card for every day; clipping keeps the row hover inside its rounded corners. */
 .days {
-  display: grid;
-  gap: var(--space-6);
+  overflow: hidden;
 }
 
+/* Queries the same width the rows do, so the heading lines up with them at every size. */
 .day {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
+  container-type: inline-size;
+}
+
+.dayHead {
+  padding: var(--space-3) var(--space-5) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.day + .day .dayHead {
+  border-top: 1px solid var(--border);
 }
 
 .list {
   padding: 0;
   list-style: none;
+}
+
+@container (max-width: 760px) {
+  .dayHead {
+    padding-inline: var(--space-4);
+  }
 }
 
 @media (max-width: 720px) {

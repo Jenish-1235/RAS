@@ -1,9 +1,9 @@
 import { CircleAlert } from "lucide-react";
-import { VisuallyHidden } from "radix-ui";
 import { useState, type ReactElement, type ReactNode } from "react";
 import { Button } from "./Button";
 import styles from "./ConfirmDialog.module.css";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from "./Dialog";
+import { VisuallyHidden } from "./VisuallyHidden";
 
 type ConfirmDialogProps = {
   /** The element that opens the confirmation, usually a Button. */
@@ -69,7 +69,7 @@ export function ConfirmDialog({
           </p>
         )}
         {/* The busy button keeps its name; this tells screen readers the action started. */}
-        <VisuallyHidden.Root aria-live="polite">{pending ? `${confirmLabel}…` : ""}</VisuallyHidden.Root>
+        <VisuallyHidden aria-live="polite">{pending ? `${confirmLabel}…` : ""}</VisuallyHidden>
         <DialogFooter>
           <DialogClose>
             <Button variant="secondary" disabled={pending}>

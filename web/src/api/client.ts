@@ -84,6 +84,14 @@ export function pauseAgent(_agentId: string): Promise<Agent> {
   return notConnected();
 }
 
+export function resumeAgent(_agentId: string): Promise<Agent> {
+  return notConnected();
+}
+
 export function freezeAgents(): Promise<Workspace> {
+  return notConnected();
+}
+
+export function unfreezeAgents(): Promise<Workspace> {
   return notConnected();
 }

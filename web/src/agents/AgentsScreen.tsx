@@ -1,14 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Activity, Bot, Snowflake } from "lucide-react";
-import { freezeAgents } from "../api/client";
+import { freezeAgents, unfreezeAgents } from "../api/client";
 import type { Workspace } from "../api/contract";
 import { queryKeys, useAgentActions, useAgents, useWorkspace } from "../api/queries";
-import { formatDayAndClock, formatRelative } from "../lib/format";
+import { formatDayAndClock, formatRelative, utcDay } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { EmptyState } from "../ui/EmptyState";
+import { Eyebrow } from "../ui/Eyebrow";
 import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
 import { Skeleton } from "../ui/Skeleton";
@@ -24,13 +25,14 @@ export function AgentsScreen() {
   const now = useNow();
   const queryClient = useQueryClient();
 
-  if (workspace.isPending || agents.isPending) return <AgentsSkeleton />;
+  if (workspace.isPending || agents.isPending)
+    return <AgentsSkeleton eyebrow={workspace.data?.environment ?? "Agents"} />;
 
   if (workspace.isError || agents.isError) {
     const error = workspace.error ?? agents.error;
     return (
       <Page>
-        <PageHeader eyebrow={workspace.data?.environment ?? "Workspace"} title="Agents" />
+        <PageHeader eyebrow={workspace.data?.environment ?? "Agents"} title="Agents" documentTitle="Agents" />
         <Notice
           tone="danger"
           title="Couldn't load agents"
@@ -54,14 +56,12 @@ export function AgentsScreen() {
   const frozen = workspace.data.agentsFrozen;
   const active = agents.data.filter((a) => a.status === "active").length;
   const paused = agents.data.length - active;
-  const today = new Date(now).toISOString().slice(0, 10);
-  const deniedToday = actions.data?.filter(
-    (r) => r.outcome === "denied" && new Date(r.at).toISOString().slice(0, 10) === today,
-  ).length;
+  const today = utcDay(now);
+  const deniedToday = actions.data?.filter((r) => r.outcome === "denied" && utcDay(r.at) === today).length;
+  const can = workspace.data.availableActions;
 
-  async function freeze() {
-    const next = await freezeAgents();
-    queryClient.setQueryData<Workspace>(queryKeys.workspace, next);
+  async function update(change: () => Promise<Workspace>) {
+    queryClient.setQueryData<Workspace>(queryKeys.workspace, await change());
   }
 
   return (
@@ -69,6 +69,7 @@ export function AgentsScreen() {
       <PageHeader
         eyebrow={workspace.data.environment}
         title="Agents"
+        documentTitle="Agents"
         meta={
           <>
             <span className={styles.count}>{active}</span> active · <span className={styles.count}>{paused}</span>{" "}
@@ -82,7 +83,7 @@ export function AgentsScreen() {
           </>
         }
         actions={
-          frozen === null &&
+          can.includes("freeze") &&
           agents.data.length > 0 && (
             <ConfirmDialog
               trigger={
@@ -94,7 +95,7 @@ export function AgentsScreen() {
               description="Agents keep reading, but can't start, promote, approve or pause anything until someone unfreezes them. Releases already running keep going under RAS, and rollbacks still work."
               confirmLabel="Freeze all agents"
               tone="danger"
-              onConfirm={freeze}
+              onConfirm={() => update(freezeAgents)}
             />
           )
         }
@@ -102,7 +103,22 @@ export function AgentsScreen() {
 
       <div className={styles.stack}>
         {frozen !== null && (
-          <Notice tone="danger" title="Every agent is frozen">
+          <Notice
+            tone="danger"
+            title="Every agent is frozen"
+            action={
+              can.includes("unfreeze") && (
+                <ConfirmDialog
+                  trigger={<Button>Unfreeze agents</Button>}
+                  title="Unfreeze every agent?"
+                  description="Agents can act again within their grants."
+                  confirmLabel="Unfreeze agents"
+                  tone="neutral"
+                  onConfirm={() => update(unfreezeAgents)}
+                />
+              )
+            }
+          >
             {frozen.by.name} froze them{" "}
             <time dateTime={frozen.at} title={formatDayAndClock(frozen.at)}>
               {formatRelative(frozen.at, now)}
@@ -136,9 +152,9 @@ export function AgentsScreen() {
         {/* With no agents there is nothing to have acted, so the page stays one clear "no agents yet". */}
         {(agents.data.length > 0 || (actions.data?.length ?? 0) > 0) && (
           <section className={styles.section} aria-labelledby="recent-actions">
-            <h2 id="recent-actions" className={styles.heading}>
+            <Eyebrow id="recent-actions" role="heading" aria-level={2}>
               Recent actions
-            </h2>
+            </Eyebrow>
             {actions.isPending ? (
               <ActivitySkeleton />
             ) : actions.isError ? (
@@ -157,7 +173,7 @@ export function AgentsScreen() {
                 </EmptyState>
               </Card>
             ) : (
-              <AgentActivity records={actions.data} agents={agents.data} />
+              <AgentActivity records={actions.data} />
             )}
           </section>
         )}
@@ -169,15 +185,16 @@ export function AgentsScreen() {
 const skeletonCards = [1, 2];
 const skeletonRows = [1, 2, 3];
 
-function AgentsSkeleton() {
+function AgentsSkeleton({ eyebrow }: { eyebrow: string }) {
   return (
     <Page>
+      <PageHeader
+        eyebrow={eyebrow}
+        title="Agents"
+        documentTitle="Agents"
+        meta={<Skeleton width="240px" height="12px" />}
+      />
       <div className={styles.stack} role="group" aria-busy="true" aria-label="Loading agents">
-        <div className={styles.skeletonHeader}>
-          <Skeleton width="88px" height="10px" />
-          <Skeleton width="140px" height="28px" />
-          <Skeleton width="240px" height="12px" />
-        </div>
         <Skeleton width="min(100%, 560px)" height="12px" />
         <div className={styles.agents}>
           {skeletonCards.map((card) => (

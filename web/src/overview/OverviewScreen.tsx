@@ -3,10 +3,10 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Agent, Release, Workspace } from "../api/contract";
 import { useAgents, useReleases, useTargets, useWorkspace } from "../api/queries";
-import { formatDayAndClock, formatRelative } from "../lib/format";
+import { formatDay, formatDayAndClock, formatRelative, utcDay } from "../lib/format";
 import { useNow } from "../lib/useNow";
-import { ActorLabel } from "../releases/ActorLabel";
-import { needsYou, statusOf } from "../releases/release";
+import { isActive, isRolledBack, needsYou, statusOf } from "../releases/release";
+import { TriggerLabel } from "../releases/TriggerLabel";
 import { VersionTag } from "../releases/VersionTag";
 import { WaveRail } from "../releases/WaveRail";
 import { Button } from "../ui/Button";
@@ -17,26 +17,12 @@ import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
 import { Skeleton } from "../ui/Skeleton";
 import { Status } from "../ui/Status";
-import { NeedsYouCard, startedBy } from "./NeedsYouCard";
+import { NeedsYouCard } from "./NeedsYouCard";
 import { OverviewAside } from "./OverviewAside";
 import styles from "./OverviewScreen.module.css";
 
 const dayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const dayMs = 86_400_000;
 const recentCount = 5;
-
-/** The UTC calendar day, "2026-11-03", so every viewer groups the same moment into the same day. */
-function utcDay(time: string | number): string {
-  return new Date(time).toISOString().slice(0, 10);
-}
-
-/** "Today", "Yesterday", "Mon 2 Nov" */
-function dayLabel(iso: string, now: number): string {
-  const day = utcDay(iso);
-  if (day === utcDay(now)) return "Today";
-  if (day === utcDay(now - dayMs)) return "Yesterday";
-  return dayFormat.format(new Date(iso));
-}
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -55,9 +41,9 @@ function agentsFact(agents: Agent[], workspace: Workspace | undefined): string {
 
 function summaryMeta(releases: Release[], agents: Agent[] | undefined, workspace: Workspace | undefined, now: number) {
   const today = utcDay(now);
-  const inProgress = releases.filter((r) => r.status === "progressing" || r.status === "waiting-for-approval").length;
+  const inProgress = releases.filter(isActive).length;
   const rolledBackToday = releases.filter(
-    (r) => (r.status === "rolled-back" || r.status === "revert-needed") && utcDay(r.finishedAt ?? r.startedAt) === today,
+    (r) => isRolledBack(r) && r.finishedAt !== null && utcDay(r.finishedAt) === today,
   ).length;
   return [
     `${inProgress} in progress`,
@@ -89,7 +75,7 @@ export function OverviewScreen() {
 
   return (
     <Page>
-      <PageHeader eyebrow={eyebrow} title={title} meta={meta} />
+      <PageHeader eyebrow={eyebrow} title={title} meta={meta} documentTitle="Overview" />
       <div className={styles.overview}>
         <div className={styles.layout}>
           {releases.isPending ? (
@@ -144,7 +130,8 @@ function Section({ id, title, action, children }: { id: string; title: string; a
 function Releases({ releases, now }: { releases: Release[]; now: number }) {
   const targets = useTargets();
   const waiting = releases.filter(needsYou);
-  const moving = releases.filter((r) => !needsYou(r) && r.finishedAt === null);
+  // Releases waiting on a person are already in their own card above.
+  const moving = releases.filter((r) => isActive(r) && !needsYou(r));
   const finished = releases
     .filter((r): r is Release & { finishedAt: string } => r.finishedAt !== null)
     .sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt))
@@ -152,8 +139,8 @@ function Releases({ releases, now }: { releases: Release[]; now: number }) {
 
   const days = new Map<string, Array<Release & { finishedAt: string }>>();
   for (const release of finished) {
-    const label = dayLabel(release.finishedAt, now);
-    days.set(label, [...(days.get(label) ?? []), release]);
+    const day = utcDay(release.finishedAt);
+    days.set(day, [...(days.get(day) ?? []), release]);
   }
 
   return (
@@ -204,10 +191,10 @@ function Releases({ releases, now }: { releases: Release[]; now: number }) {
             </EmptyState>
           ) : (
             <ul className={styles.days}>
-              {[...days].map(([label, group]) => (
-                <li key={label}>
+              {[...days].map(([day, group]) => (
+                <li key={day}>
                   <Eyebrow role="heading" aria-level={3} className={styles.dayHead}>
-                    {label}
+                    {formatDay(day, now)}
                   </Eyebrow>
                   <ul className={styles.rows}>
                     {group.map((release) => (
@@ -252,7 +239,7 @@ function ReleaseRow({ release, verb, time, now }: ReleaseRowProps) {
           <WaveRail variant="compact" waves={release.waves} />
         </span>
         <span className={styles.rowMeta}>
-          <ActorLabel actor={startedBy(release)} size="sm" />
+          <TriggerLabel trigger={release.trigger} />
           <time dateTime={time} title={formatDayAndClock(time)} className={styles.time}>
             {verb} {formatRelative(time, now)}
           </time>

@@ -10,15 +10,18 @@ The dashboard is a surface: it shows what the core decided and sends people's ac
 ## Structure
 
 - React with TypeScript in strict mode, built by Vite and embedded in the Go binary. No server-side rendering.
-- Folders by feature, named for what the person sees (`releases/`, `grants/`, `workloads/`), not by kind (`components/`, `hooks/`).
+- `src/ui/` holds the design-system primitives (see the `design-system` skill). Everything else is folders by feature, named for what the person sees (`releases/`, `agents/`, `workloads/`), not by kind (`components/`, `hooks/`).
 - One component per file, named for the file. Keep components small enough to read in one screen.
-- Keep state as close to where it's used as possible. Add a state library only when two distant features need the same state and props become painful.
+- Styling is CSS Modules over the tokens in `src/styles/tokens.css`. `make lint` fails on literal values.
+- Routing is React Router (`src/router.tsx`). Every screen people link to has its own URL, so a release can be shared from chat, an alert or an agent.
+- Keep state as close to where it's used as possible. URL state (filters, tabs) lives in the search params so links reproduce the view.
 
 ## Talking to the API
 
-- All calls go through `web/src/api/client.ts`, and every request and response type comes from the contract. Until API v1 exists in `api/`, the contract is the hand-written `web/src/api/contract.ts` and the client returns fixtures from `web/src/api/fixtures/`. Afterwards, generated types replace the contract and only the client's function bodies change.
-- Every request handles three states on screen: loading, failed (with what to do next) and loaded.
-- The dashboard never decides whether an action is allowed. It shows what the API says the person may do.
+- All calls go through `src/api/client.ts`, and every request and response type comes from the contract. Until API v1 exists in `api/`, the contract is the hand-written `src/api/contract.ts` and the client returns fixtures from `src/api/fixtures/`. Afterwards, generated types replace the contract and only the client's function bodies change.
+- Screens read data through TanStack Query hooks, one per read, with keys from one shared key map. Mutations write the resource the API returns back into the cache.
+- Every request handles three states on screen: loading (a skeleton shaped like the content), failed (what went wrong and what to do next) and loaded.
+- The dashboard never decides whether an action is allowed. It shows what the API says the person may do (`availableActions` and similar fields).
 
 ## Simplicity
 
@@ -35,9 +38,9 @@ The dashboard is a surface: it shows what the core decided and sends people's ac
 
 ## Look and feel
 
-- Black and silver carry the interface. Red means one thing: something needs attention, or an action can't be undone. Never use red for decoration or ordinary brand accents.
-- Use the design tokens in `src/styles.css`. Never write a literal color, size or font in a component.
-- Every state is readable without color alone: pair color with a label or an icon.
+- Follow the `design-system` skill. Black and silver carry the interface; at most one red moment per view.
+- Build screens from `src/ui/` primitives. If one is missing, add it there, with its `/design-system` section, before using it.
+- Every state is readable without color alone: pair color with a label, a shape or an icon.
 - Every control works with the keyboard and shows visible focus. Respect `prefers-reduced-motion`.
 
 ## Words

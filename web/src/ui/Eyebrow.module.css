@@ -1,0 +1,15 @@
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+/* Silver-grey, never red: the slash is structure, not attention. */
+.slash {
+  margin-inline-end: var(--space-1-5);
+  color: var(--fg-disabled);
+}

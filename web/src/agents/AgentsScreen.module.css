@@ -1,0 +1,87 @@
+.stack {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.intro {
+  max-width: var(--measure);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--fg);
+}
+
+.agents {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.section {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.heading {
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  color: var(--fg);
+}
+
+.skeletonHeader {
+  display: grid;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+}
+
+.skeletonCardHeader,
+.skeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+
+.skeletonCardHeader {
+  border-bottom: 1px solid var(--border);
+}
+
+.skeletonRow + .skeletonRow {
+  border-top: 1px solid var(--border);
+}
+
+.skeletonLines {
+  display: grid;
+  flex: 1;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.skeletonGrant {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+@media (max-width: 640px) {
+  .skeletonCardHeader,
+  .skeletonRow,
+  .skeletonGrant {
+    padding-inline: var(--space-4);
+  }
+}

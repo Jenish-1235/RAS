@@ -1,0 +1,87 @@
+.back {
+  margin-bottom: var(--space-4);
+}
+
+.titleVersion,
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.titleVersion {
+  font-weight: var(--weight-semibold);
+}
+
+.mono {
+  color: var(--fg);
+}
+
+/* The header's meta line wraps between facts, never inside one. */
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.startedBy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.meta time {
+  cursor: default;
+}
+
+.dot {
+  color: var(--fg-disabled);
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.rail {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+/* Sized by the space it gets, not the window: the shell's sidebar comes and goes. */
+.layout {
+  container-type: inline-size;
+}
+
+.columns {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.main,
+.aside {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+@container (min-width: 880px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) var(--aside-width);
+    align-items: start;
+  }
+
+  /* A long ledger scrolls inside the aside, so the decision stays in view. The padding keeps card shadows and focus rings unclipped. */
+  .aside {
+    position: sticky;
+    top: var(--space-6);
+    max-height: calc(100vh - var(--space-12));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-1);
+    margin: calc(-1 * var(--space-1));
+  }
+}

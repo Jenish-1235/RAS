@@ -1,0 +1,39 @@
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+}
+
+/* Lets the segmented control scroll inside itself instead of widening the page. */
+.toolbar > * {
+  min-width: 0;
+}
+
+.search {
+  flex: 0 1 320px;
+}
+
+.days {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.day {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.list {
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 720px) {
+  .search {
+    flex-basis: 100%;
+  }
+}

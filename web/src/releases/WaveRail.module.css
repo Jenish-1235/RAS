@@ -1,0 +1,262 @@
+/* Shared: the line into a wave and the gate diamonds on it. */
+.connector {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  padding-inline: var(--space-1-5);
+}
+
+/* Each piece of line sits in a box as tall as a node, so lines, diamonds and nodes share one center. */
+.segment {
+  position: relative;
+  flex: 1 1 0;
+  height: var(--space-3);
+}
+
+.segment::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  border-top: 2px solid currentColor;
+  transform: translateY(-50%);
+}
+
+.intoReached {
+  color: var(--fg-subtle);
+}
+
+.intoAhead {
+  color: var(--border-strong);
+}
+
+.intoAhead .segment::before {
+  border-top-style: dashed;
+}
+
+/* Into a rolled-back wave: the line the release failed on. */
+.intoFailed {
+  color: var(--accent);
+}
+
+.gate {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.diamondBox {
+  display: grid;
+  place-items: center;
+  width: var(--space-3);
+  height: var(--space-3);
+}
+
+.diamond {
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+}
+
+.gatePending .diamond {
+  border: 1.5px solid var(--border-control);
+}
+
+.gateEvaluating .diamond {
+  background: var(--info);
+}
+
+.gatePassed .diamond {
+  background: var(--fg-muted);
+}
+
+.gateFailed .diamond {
+  background: var(--accent);
+}
+
+/* The one red moment of a waiting release. The ring tells it apart from a failed gate. */
+.gateWaiting .diamond {
+  background: var(--accent);
+  outline: 2px solid var(--accent-tint-border);
+  outline-offset: 2px;
+}
+
+/* Compact: one line inside a list row. The padding, cancelled by the margin, leaves room for the live halo. */
+.compact {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  padding: var(--space-2);
+  margin: calc(-1 * var(--space-2));
+}
+
+.compact .connector {
+  flex: 1 1 var(--space-8);
+  align-items: center;
+  min-width: var(--space-4);
+}
+
+.compact .segment {
+  min-width: var(--space-1);
+}
+
+.compact .segment::before {
+  border-top-width: 1px;
+}
+
+.compact .diamond {
+  width: 6px;
+  height: 6px;
+}
+
+.wave {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--fg-muted);
+}
+
+/* Full: scrolls inside itself on narrow screens. The padding, cancelled by the margin, keeps the halo unclipped. */
+/* inline-size containment stops the rail's full width from widening a grid or flex parent. */
+.scroller {
+  overflow-x: auto;
+  contain: inline-size;
+  padding: var(--space-3);
+  margin: calc(-1 * var(--space-3));
+}
+
+.full {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  min-width: max-content;
+}
+
+.waves {
+  display: flex;
+  flex: 1 0 auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.item:last-child {
+  flex-grow: 0;
+}
+
+.track {
+  display: flex;
+  align-items: flex-end;
+}
+
+/* Room for the gate names above the line, on every wave, so the text under each node lines up. */
+.withGates .track {
+  height: calc(var(--leading-2xs) + var(--space-1) + var(--space-3));
+}
+
+.full .connector {
+  flex: 1 1 auto;
+}
+
+.full .segment {
+  min-width: var(--space-10);
+}
+
+.caption {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  color: var(--fg-subtle);
+}
+
+.gateWaiting .caption,
+.gateFailed .caption {
+  color: var(--fg);
+}
+
+.nodeBox {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-3);
+  height: var(--space-3);
+}
+
+.full .node {
+  width: 12px;
+  height: 12px;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  max-width: 200px;
+  padding-inline-end: var(--space-6);
+}
+
+.waveName {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+}
+
+.state {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--fg-muted);
+}
+
+.detail {
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  color: var(--fg-subtle);
+}
+
+.targets {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-1-5);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  color: var(--fg-subtle);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -1,0 +1,127 @@
+.day {
+  padding: var(--space-3) var(--space-5) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+section + section .day {
+  border-top: 1px solid var(--border);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > li + li {
+  border-top: 1px solid var(--border);
+}
+
+/* Fixed time, outcome and chevron columns keep rows with and without a release link aligned. */
+.row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 220px var(--icon-md);
+  align-items: start;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  color: inherit;
+  text-decoration: none;
+}
+
+.link {
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.link:hover {
+  background: var(--surface-2);
+}
+
+.link:focus-visible {
+  outline-offset: -2px;
+}
+
+.time {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.body {
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.who {
+  display: flex;
+  min-width: 0;
+}
+
+.summary {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg);
+}
+
+.provenance {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-subtle);
+  overflow-wrap: anywhere;
+}
+
+.outcome {
+  grid-column: 3;
+}
+
+.chevron {
+  grid-column: 4;
+  align-self: center;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--fg-subtle);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.link:hover .chevron {
+  transform: translateX(var(--space-0-5));
+  color: var(--fg-muted);
+}
+
+@media (max-width: 640px) {
+  .day {
+    padding-inline: var(--space-4);
+  }
+
+  /* Time and outcome share the first line; what happened takes the full width beneath. */
+  .row {
+    grid-template-columns: auto minmax(0, 1fr) var(--icon-md);
+    gap: var(--space-1-5) var(--space-3);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .time {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .outcome {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .body {
+    grid-row: 2;
+    grid-column: 1 / 3;
+  }
+
+  .chevron {
+    grid-row: 1 / 3;
+    grid-column: 3;
+  }
+}

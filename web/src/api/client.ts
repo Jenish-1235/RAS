@@ -56,3 +56,34 @@ export function listAgents(): Promise<Agent[]> {
 export function listAgentActions(): Promise<AgentActionRecord[]> {
   return respond(agentActions);
 }
+
+/**
+ * Actions. The prototype has no engine behind it, so each one fails the way a
+ * real outage would, after the same delay, and changes nothing. Screens get to
+ * show their error states honestly until the API exists.
+ */
+function notConnected(): Promise<never> {
+  return new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("This prototype isn't connected to an engine yet. Nothing changed.")), fixtureLatencyMs),
+  );
+}
+
+export function approveRelease(_releaseId: string): Promise<Release> {
+  return notConnected();
+}
+
+export function pauseRelease(_releaseId: string): Promise<Release> {
+  return notConnected();
+}
+
+export function rollBackRelease(_releaseId: string): Promise<Release> {
+  return notConnected();
+}
+
+export function pauseAgent(_agentId: string): Promise<Agent> {
+  return notConnected();
+}
+
+export function freezeAgents(): Promise<Workspace> {
+  return notConnected();
+}

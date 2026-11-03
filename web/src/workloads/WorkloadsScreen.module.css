@@ -1,0 +1,265 @@
+/* Rounded corners clip the hover fills of the corner cells. */
+.card {
+  overflow: hidden;
+}
+
+/*
+ * The grid scrolls inside its card; inline-size containment keeps it from widening the page.
+ * Positioned so the visually hidden labels in far cells are clipped here too, instead of widening the page.
+ */
+.scroller {
+  position: relative;
+  overflow-x: auto;
+  contain: inline-size;
+}
+
+/* Separate borders: collapsed borders don't travel with a sticky cell. */
+.grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.grid th,
+.grid td {
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.grid tbody th,
+.grid tbody td {
+  border-top: 1px solid var(--border);
+}
+
+/* The service column stays put while the targets scroll under it. */
+.corner,
+.service {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 184px;
+  min-width: 184px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.corner {
+  vertical-align: bottom;
+}
+
+.service {
+  font-weight: var(--weight-regular);
+}
+
+.serviceId,
+.mode,
+.targetName,
+.provider {
+  display: block;
+}
+
+.serviceId {
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+}
+
+.mode {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--fg-subtle);
+}
+
+.target {
+  min-width: 176px;
+  font-weight: var(--weight-regular);
+}
+
+.targetName {
+  font-family: var(--font-mono);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.provider {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  color: var(--fg-subtle);
+}
+
+.targetStatus {
+  width: max-content;
+  margin-top: var(--space-2);
+}
+
+.fix {
+  color: var(--fg-muted);
+  text-underline-offset: var(--space-0-5);
+}
+
+.fix:hover {
+  color: var(--fg);
+}
+
+/* Skeleton blocks stack like the lines they stand in for. */
+.stack {
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.cell,
+.linked {
+  min-width: 176px;
+}
+
+.linked {
+  position: relative;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+/* Room for the chevron. Scoped to the grid so it outranks the shared cell padding. */
+.grid .linked {
+  padding-inline-end: var(--space-8);
+}
+
+.linked:hover {
+  background: var(--surface-2);
+}
+
+.cellLink {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1-5);
+  color: inherit;
+  text-decoration: none;
+}
+
+/* The whole cell is the link's hit area and focus ring. */
+.cellLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.cellLink:focus-visible {
+  outline: none;
+}
+
+.cellLink:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.chevron {
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--fg-subtle);
+  transform: translateY(-50%);
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.linked:hover .chevron {
+  color: var(--fg);
+  transform: translate(var(--space-0-5), -50%);
+}
+
+/* Traffic on the new version, in the same hue as the dot under it. */
+.track {
+  display: block;
+  width: 112px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.fill,
+.pausedFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.fill {
+  background: var(--info);
+}
+
+.pausedFill {
+  background: var(--warning);
+}
+
+/* ui/Status lets its label shrink to nothing; in a grid cell it must keep its words. */
+.cellStatus {
+  width: max-content;
+}
+
+.steady {
+  display: inline-flex;
+  border-radius: var(--radius-xs);
+  cursor: default;
+}
+
+.digest {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.none {
+  color: var(--fg-subtle);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--fg-muted);
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.legendNone {
+  color: var(--fg-subtle);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .corner,
+  .service {
+    width: 136px;
+    min-width: 136px;
+  }
+
+  .grid th,
+  .grid td {
+    padding: var(--space-3);
+  }
+}

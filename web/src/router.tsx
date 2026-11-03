@@ -1,16 +1,24 @@
 import { createBrowserRouter } from "react-router";
+import { AgentsScreen } from "./agents/AgentsScreen";
 import { AppShell } from "./app/AppShell";
 import { NotFound } from "./app/NotFound";
 import { DesignSystemPage } from "./design-system/DesignSystemPage";
+import { OverviewScreen } from "./overview/OverviewScreen";
 import { ReleaseScreen } from "./releases/ReleaseScreen";
 import { ReleasesScreen } from "./releases/ReleasesScreen";
+import { TargetsScreen } from "./targets/TargetsScreen";
+import { WorkloadsScreen } from "./workloads/WorkloadsScreen";
 
 export const router = createBrowserRouter([
   {
     element: <AppShell />,
     children: [
+      { index: true, element: <OverviewScreen /> },
       { path: "/releases", element: <ReleasesScreen /> },
       { path: "/releases/:releaseId", element: <ReleaseScreen /> },
+      { path: "/workloads", element: <WorkloadsScreen /> },
+      { path: "/targets", element: <TargetsScreen /> },
+      { path: "/agents", element: <AgentsScreen /> },
       { path: "/design-system", element: <DesignSystemPage /> },
       { path: "*", element: <NotFound /> },
     ],

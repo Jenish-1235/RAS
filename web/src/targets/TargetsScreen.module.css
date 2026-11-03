@@ -1,0 +1,245 @@
+.sections {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.section {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Needs attention */
+
+.attention {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.attentionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.attentionName {
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.where {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+}
+
+.why,
+.fixText {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+  max-width: var(--measure);
+}
+
+.fixText {
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.fix {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+/* Scrolls inside the block rather than wrapping, so no flag or URL breaks mid-token; the copy button takes it exactly. */
+.code {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  color: var(--fg);
+  white-space: pre;
+}
+
+/* All targets */
+
+/* The list reflows on its own width, so it works beside the sidebar and on a phone alike. */
+.targets {
+  container-type: inline-size;
+}
+
+.list {
+  padding: 0;
+  list-style: none;
+}
+
+.head,
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 4.4fr);
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+
+.head {
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.row {
+  align-items: start;
+  border-bottom: 1px solid var(--border);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+/* Shown in place of the identity and facts for a ready target on narrow widths. */
+.compact {
+  display: none;
+}
+
+.compactHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.compactFacts {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.compactFacts .mono {
+  color: var(--fg);
+}
+
+.identity {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.name {
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 0.7fr) minmax(0, 0.9fr);
+  gap: var(--space-4);
+  align-items: start;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+}
+
+.facts .mono {
+  color: var(--fg);
+}
+
+.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1-5);
+}
+
+.label {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+}
+
+/* Read by screen readers on every width; shown on phones, where the column labels are hidden. */
+.term {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+@container (max-width: 640px) {
+  .head {
+    display: none;
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+  }
+
+  .location {
+    grid-column: 1 / -1;
+  }
+
+  .ready .compact {
+    display: block;
+  }
+
+  .ready .identity,
+  .ready .facts {
+    display: none;
+  }
+
+  .term {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    margin-bottom: var(--space-0-5);
+  }
+}

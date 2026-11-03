@@ -16,7 +16,7 @@ The dashboard is a surface: it shows what the core decided and sends people's ac
 
 ## Talking to the API
 
-- All calls go through the client generated from `api/`. Never hand-write request or response types.
+- All calls go through `web/src/api/client.ts`, and every request and response type comes from the contract. Until API v1 exists in `api/`, the contract is the hand-written `web/src/api/contract.ts` and the client returns fixtures from `web/src/api/fixtures/`. Afterwards, generated types replace the contract and only the client's function bodies change.
 - Every request handles three states on screen: loading, failed (with what to do next) and loaded.
 - The dashboard never decides whether an action is allowed. It shows what the API says the person may do.
 

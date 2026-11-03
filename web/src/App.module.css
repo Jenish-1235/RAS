@@ -25,6 +25,34 @@
   color: transparent;
 }
 
+.tabs {
+  display: flex;
+  gap: var(--ras-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tab {
+  padding: var(--ras-space-2) var(--ras-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--ras-radius-pill);
+  background: transparent;
+  color: var(--ras-silver-dim);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--ras-white);
+}
+
+.tab[aria-current="page"] {
+  border-color: var(--ras-line-strong);
+  background: var(--ras-graphite-raised);
+  box-shadow: var(--ras-gloss-highlight);
+  color: var(--ras-white);
+}
+
 .sample {
   margin-left: auto;
   font-size: var(--ras-text-xs);

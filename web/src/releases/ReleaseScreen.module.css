@@ -1,0 +1,109 @@
+.titleVersion,
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.titleVersion {
+  font-weight: var(--weight-semibold);
+}
+
+.mono {
+  color: var(--fg);
+}
+
+/* The header's meta line wraps between facts, never inside one. */
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+/* Each fact keeps its leading separator on its own line, so no dot is left dangling where the line wraps. */
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.meta time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.dot {
+  color: var(--fg-disabled);
+}
+
+/* Phones: one fact per line, so no separator is left dangling at a line start. */
+@media (max-width: 600px) {
+  .meta {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .dot {
+    display: none;
+  }
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.rail {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+/* Sized by the space it gets, not the window: the shell's sidebar comes and goes. */
+.layout {
+  container-type: inline-size;
+}
+
+.columns {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.main,
+.aside {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+@container (min-width: 880px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) var(--aside-width);
+    align-items: start;
+  }
+
+  /* The aside runs the full height of the waves, so the decision stays in view while they scroll. The ledger flows below it. */
+  .aside {
+    align-self: stretch;
+  }
+
+  .decision {
+    position: sticky;
+    top: var(--space-6);
+    z-index: 1;
+  }
+}
+
+/* In one column the evidence comes before the waves, next to the approve button it backs; the ledger stays last. */
+@container (max-width: 879.98px) {
+  .aside {
+    display: contents;
+  }
+
+  .decision {
+    order: -1;
+  }
+}

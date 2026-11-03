@@ -1,0 +1,53 @@
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+}
+
+/* Lets the segmented control scroll inside itself instead of widening the page. */
+.toolbar > * {
+  min-width: 0;
+}
+
+.search {
+  flex: 0 1 320px;
+}
+
+/* One card for every day; clipping keeps the row hover inside its rounded corners. */
+.days {
+  overflow: hidden;
+}
+
+/* Queries the same width the rows do, so the heading lines up with them at every size. */
+.day {
+  container-type: inline-size;
+}
+
+.dayHead {
+  padding: var(--space-3) var(--space-5) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.day + .day .dayHead {
+  border-top: 1px solid var(--border);
+}
+
+.list {
+  padding: 0;
+  list-style: none;
+}
+
+@container (max-width: 760px) {
+  .dayHead {
+    padding-inline: var(--space-4);
+  }
+}
+
+@media (max-width: 720px) {
+  .search {
+    flex-basis: 100%;
+  }
+}

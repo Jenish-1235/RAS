@@ -1,0 +1,88 @@
+/* Scrolls instead of wrapping. The padding, cancelled by the margin, keeps the focus ring from being clipped. */
+.scroller {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: var(--space-0-5);
+  margin: calc(var(--space-0-5)*-1);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* More options past the right edge: fade it until scrolled to the end. */
+.scroller[data-more] {
+  mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent);
+}
+
+.track {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  gap: var(--space-0-5);
+  padding: var(--space-0-5);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+/* Heights include the track's padding, so the control lines up with buttons of the same size. */
+.sm {
+  height: var(--control-sm);
+}
+
+.md {
+  height: var(--control-md);
+}
+
+.segment {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  border: 0;
+  /* Track radius minus its padding, so the corners nest. */
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.sm .segment {
+  padding: 0 var(--space-2);
+}
+
+.md .segment {
+  padding: 0 var(--space-3);
+}
+
+.segment:hover {
+  color: var(--fg);
+}
+
+.segment:active {
+  transform: scale(0.98);
+}
+
+/* Selected is lifted and silver, never red. The inset ring is the shape cue, so selection never rests on lightness alone. */
+.segment[data-state="on"] {
+  background: var(--surface-3);
+  color: var(--fg);
+  box-shadow: var(--elev-sm), inset 0 0 0 1px var(--border-control);
+}
+
+.count {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-subtle);
+}

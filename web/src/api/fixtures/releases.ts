@@ -1,6 +1,7 @@
 import type { Check, Release, Step, StepStatus, Strategy, WaveRollout, WaveStatus } from "../contract";
 import { pipeline, priya, releaseAgent } from "./actors";
 import * as v from "./versions";
+import { at } from "./clock";
 
 function errorRate(stable: number, candidate: number | null, result: Check["result"]): Check {
   return { name: "5xx rate", unit: "%", stable, candidate, limit: { kind: "max", value: 1 }, result };
@@ -33,7 +34,8 @@ export const releases: Release[] = [
     mode: "push",
     trigger: { kind: "api", actor: releaseAgent },
     status: "progressing",
-    startedAt: "2026-11-03T09:58:00Z",
+    availableActions: ["pause", "rollback"],
+    startedAt: at("2026-11-03T09:58:00Z"),
     finishedAt: null,
     waves: [
       {
@@ -72,8 +74,9 @@ export const releases: Release[] = [
     replaces: v.checkout221,
     mode: "push",
     trigger: { kind: "api", actor: pipeline },
-    status: "waiting",
-    startedAt: "2026-11-03T07:40:00Z",
+    status: "waiting-for-approval",
+    availableActions: ["approve", "rollback"],
+    startedAt: at("2026-11-03T07:40:00Z"),
     finishedAt: null,
     waves: [
       {
@@ -118,7 +121,8 @@ export const releases: Release[] = [
     mode: "gitops",
     trigger: { kind: "git", commit: "c9f1e2a", author: "sam.okafor" },
     status: "revert-needed",
-    startedAt: "2026-11-03T07:05:00Z",
+    availableActions: [],
+    startedAt: at("2026-11-03T07:05:00Z"),
     finishedAt: null,
     waves: [
       {
@@ -158,8 +162,9 @@ export const releases: Release[] = [
     mode: "gitops",
     trigger: { kind: "git", commit: "4b7d0e9", author: "priya" },
     status: "completed",
-    startedAt: "2026-11-02T09:00:00Z",
-    finishedAt: "2026-11-02T14:10:00Z",
+    availableActions: [],
+    startedAt: at("2026-11-02T09:00:00Z"),
+    finishedAt: at("2026-11-02T14:10:00Z"),
     waves: [
       {
         name: "ring-0",

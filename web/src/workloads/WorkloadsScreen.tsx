@@ -1,0 +1,161 @@
+import { Link } from "react-router";
+import type { Release, Target, Workload } from "../api/contract";
+import { useReleases, useServices, useTargets, useWorkloads } from "../api/queries";
+import { cx } from "../lib/cx";
+import { isRolledBack } from "../releases/release";
+import { KindIcon } from "../targets/KindIcon";
+import { Button } from "../ui/Button";
+import { Card } from "../ui/Card";
+import { Notice } from "../ui/Notice";
+import { Page, PageHeader } from "../ui/Page";
+import { Skeleton } from "../ui/Skeleton";
+import { StatusDot } from "../ui/StatusDot";
+import styles from "./WorkloadsScreen.module.css";
+
+/** The newest version each service is meant to run: its latest release that wasn't rolled back. */
+function newestVersions(releases: Release[]): Map<string, string> {
+  const newest = new Map<string, string>();
+  for (const release of releases) {
+    if (!newest.has(release.serviceId) && !isRolledBack(release)) newest.set(release.serviceId, release.version.tag);
+  }
+  return newest;
+}
+
+function byRing(targets: Target[]): Target[] {
+  return [...targets].sort((a, b) => (a.labels.ring ?? "9").localeCompare(b.labels.ring ?? "9") || a.name.localeCompare(b.name));
+}
+
+/** Which version of each service runs on each target. Anything behind the newest release is dimmed. */
+export function WorkloadsScreen() {
+  const services = useServices();
+  const targets = useTargets();
+  const workloads = useWorkloads();
+  const releases = useReleases();
+
+  const failed = [services, targets, workloads].find((q) => q.isError);
+  if (failed) {
+    return (
+      <Page width="wide">
+        <PageHeader title="Workloads" documentTitle="Workloads" />
+        <Notice tone="danger" title="Couldn't load workloads" action={<Button onClick={() => void failed.refetch()}>Try again</Button>}>
+          {failed.error?.message}
+        </Notice>
+      </Page>
+    );
+  }
+
+  if (!services.data || !targets.data || !workloads.data) {
+    return (
+      <Page width="wide">
+        <PageHeader title="Workloads" documentTitle="Workloads" />
+        <Skeleton height="var(--space-16)" radius="md" />
+      </Page>
+    );
+  }
+
+  const columns = byRing(targets.data);
+  const cells = new Map(workloads.data.map((w) => [`${w.serviceId} ${w.targetId}`, w]));
+  const newest = newestVersions(releases.data ?? []);
+  const rings = [...new Set(columns.map((t) => t.labels.ring ?? ""))];
+
+  return (
+    <Page width="wide">
+      <PageHeader title="Workloads" meta="Which version runs where. Dimmed versions are behind the newest release." documentTitle="Workloads" />
+
+      <Card padding="none" className={styles.grid}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th scope="col" rowSpan={2} className={styles.corner}>
+                Service
+              </th>
+              {rings.map((ring) => (
+                <th key={ring} scope="colgroup" colSpan={columns.filter((t) => (t.labels.ring ?? "") === ring).length} className={styles.ring}>
+                  {ring ? `Ring ${ring}` : "No ring"}
+                </th>
+              ))}
+            </tr>
+            <tr>
+              {columns.map((target) => (
+                <th key={target.id} scope="col" className={styles.target} title={target.location}>
+                  <span className={styles.targetName}>
+                    <KindIcon kind={target.kind} className={styles.kind} />
+                    {target.name}
+                    {target.readiness.status !== "ready" && <StatusDot state="warning" />}
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {services.data.map((service) => (
+              <tr key={service.id}>
+                <th scope="row" className={styles.service}>
+                  {service.id}
+                </th>
+                {columns.map((target) => (
+                  <td key={target.id}>
+                    <Cell workload={cells.get(`${service.id} ${target.id}`)} newest={newest.get(service.id)} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+
+      <div className={styles.phone}>
+        {services.data.map((service) => (
+          <Card key={service.id} padding="none">
+            <p className={styles.phoneService}>{service.id}</p>
+            {columns
+              .filter((t) => cells.has(`${service.id} ${t.id}`))
+              .map((target) => (
+                <p key={target.id} className={styles.phoneRow}>
+                  <span className={styles.targetName}>
+                    <KindIcon kind={target.kind} className={styles.kind} />
+                    {target.name}
+                  </span>
+                  <Cell workload={cells.get(`${service.id} ${target.id}`)} newest={newest.get(service.id)} />
+                </p>
+              ))}
+          </Card>
+        ))}
+      </div>
+    </Page>
+  );
+}
+
+/** One version in one place. Rolling and aborted cells link to their release. */
+function Cell({ workload, newest }: { workload: Workload | undefined; newest: string | undefined }) {
+  if (!workload) {
+    return (
+      <span className={styles.none} aria-label="Not deployed">
+        —
+      </span>
+    );
+  }
+
+  const { stable, candidate, state } = workload;
+  if (candidate && (state === "progressing" || state === "paused")) {
+    return (
+      <Link to={`/releases/${candidate.releaseId}`} className={styles.version}>
+        {candidate.version.tag}
+        <span className={styles.weight}>{state === "paused" ? "paused" : `${candidate.weight}%`}</span>
+      </Link>
+    );
+  }
+  if (candidate && state === "aborted") {
+    return (
+      <Link to={`/releases/${candidate.releaseId}`} className={styles.version} title={`${candidate.version.tag} was rolled back`}>
+        <StatusDot state="danger" />
+        {stable.tag}
+      </Link>
+    );
+  }
+  return (
+    <span className={cx(styles.version, newest !== undefined && stable.tag !== newest && styles.behind)} title={stable.digest}>
+      {stable.tag}
+    </span>
+  );
+}

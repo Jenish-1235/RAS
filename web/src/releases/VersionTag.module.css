@@ -1,0 +1,45 @@
+/* Inherits its size, so the same tag reads in a dense row or a page title. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: var(--space-1-5);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.version {
+  color: var(--fg);
+}
+
+.from {
+  color: var(--fg-subtle);
+}
+
+.arrow {
+  color: var(--fg-disabled);
+}
+
+.digest {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  margin-inline-start: var(--space-1);
+}
+
+.short {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--fg-muted);
+  border-radius: var(--radius-xs);
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* The full digest is one unbroken word, so it may break anywhere inside the tooltip. */
+.fullDigest {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

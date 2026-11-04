@@ -1,6 +1,7 @@
 import { Link } from "react-router";
-import type { Release, Target } from "../api/contract";
-import { useReleases, useTargets, useWorkspace } from "../api/queries";
+import type { Environment, Release, Target } from "../api/contract";
+import { useEnvironments, useReleases, useTargets } from "../api/queries";
+import { frozenUntil } from "../environments/environment";
 import { utcDay } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { isActive, isRolledBack, needsYou, waitingApproval } from "../releases/release";
@@ -18,7 +19,7 @@ import styles from "./OverviewScreen.module.css";
 export function OverviewScreen() {
   const releases = useReleases();
   const targets = useTargets();
-  const workspace = useWorkspace();
+  const environments = useEnvironments();
   const now = useNow();
 
   if (releases.isError) {
@@ -42,13 +43,15 @@ export function OverviewScreen() {
     .sort((a, b) => Date.parse(b.finishedAt ?? b.startedAt) - Date.parse(a.finishedAt ?? a.startedAt));
   const rolledBackToday = all.filter((r) => isRolledBack(r) && utcDay(r.startedAt) === utcDay(now)).length;
   const blocked = (targets.data ?? []).filter(needsAttention);
+  // Frozen environments, and changes someone else asked for that you can approve.
+  const frozen = (environments.data ?? []).filter((e) => e.status === "frozen");
+  const toApprove = (environments.data ?? []).filter((e) => e.pendingChange?.availableActions.includes("approve"));
 
   const title =
     attention.length === 0
       ? "Nothing needs you"
       : `${attention.length} ${attention.length === 1 ? "release needs" : "releases need"} you`;
   const facts = [
-    workspace.data && workspace.data.environment.charAt(0).toUpperCase() + workspace.data.environment.slice(1),
     `${rolling.length} rolling out`,
     rolledBackToday > 0 ? `${rolledBackToday} rolled back today` : null,
   ].filter(Boolean);
@@ -68,6 +71,12 @@ export function OverviewScreen() {
           </Card>
         )}
 
+        {frozen.map((environment) => (
+          <FrozenIssue key={`frozen-${environment.name}`} environment={environment} />
+        ))}
+        {toApprove.map((environment) => (
+          <ChangeIssue key={`change-${environment.name}`} environment={environment} />
+        ))}
         {blocked.map((target) => (
           <TargetIssue key={target.id} target={target} />
         ))}
@@ -149,11 +158,46 @@ function AttentionItem({ release, primary }: { release: Release; primary: boolea
   );
 }
 
+/** An environment releases can't enter right now, and why. */
+function FrozenIssue({ environment }: { environment: Environment }) {
+  const freeze = environment.freeze;
+  const why = freeze?.kind === "manual" ? `${freeze.reason}, frozen by ${freeze.by.name}` : freeze?.window;
+  return (
+    <p className={styles.issue}>
+      <StatusDot state="idle" />
+      <span>
+        <strong className={styles.name}>{environment.name}</strong> is frozen {frozenUntil(environment)}
+        {why && `: ${why}`}.
+      </span>
+      <Link to={`/environments/${environment.name}`} className={styles.more}>
+        Open
+      </Link>
+    </p>
+  );
+}
+
+/** A change to an environment's rules waiting for a second person: you. */
+function ChangeIssue({ environment }: { environment: Environment }) {
+  const change = environment.pendingChange;
+  if (!change) return null;
+  return (
+    <p className={styles.issue}>
+      <StatusDot state="warning" />
+      <span>
+        <strong className={styles.name}>{change.requestedBy.name}</strong> asks to {change.kind === "delete" ? "delete" : "change"}{" "}
+        {environment.name}: {change.loosens.join(" · ")}.
+      </span>
+      <Link to={`/environments/${environment.name}`} className={styles.more}>
+        Review
+      </Link>
+    </p>
+  );
+}
+
 /** A target that can't take releases, in one line. Only shown when something is wrong. */
 function TargetIssue({ target }: { target: Target }) {
-
   return (
-    <p className={styles.targetIssue}>
+    <p className={styles.issue}>
       <StatusDot state={target.status === "unreachable" ? "danger" : "warning"} />
       <span>
         <strong className={styles.name}>{target.name}</strong> {target.statusReason}

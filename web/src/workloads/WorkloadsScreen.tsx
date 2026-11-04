@@ -1,6 +1,6 @@
 import { Link } from "react-router";
-import type { Release, Target, Workload } from "../api/contract";
-import { useReleases, useServices, useTargets, useWorkloads } from "../api/queries";
+import type { Environment, Release, Target, Workload } from "../api/contract";
+import { useEnvironments, useReleases, useServices, useTargets, useWorkloads } from "../api/queries";
 import { cx } from "../lib/cx";
 import { isRolledBack } from "../releases/release";
 import { KindIcon } from "../targets/KindIcon";
@@ -22,18 +22,33 @@ function newestVersions(releases: Release[]): Map<string, string> {
   return newest;
 }
 
-function byRing(targets: Target[]): Target[] {
-  return [...targets].sort((a, b) => (a.labels.ring ?? "9").localeCompare(b.labels.ring ?? "9") || a.name.localeCompare(b.name));
+/**
+ * Columns in promotion order: each environment's rings, then targets that run
+ * something but aren't in an environment yet.
+ */
+function columnGroups(environments: Environment[], targets: Target[], workloads: Workload[]): { label: string; targets: Target[] }[] {
+  const byId = new Map(targets.map((t) => [t.id, t]));
+  const groups = environments.flatMap((env) =>
+    env.groups.map((g) => ({
+      label: env.groups.length > 1 ? `${env.name} · ${g.name}` : env.name,
+      targets: g.targetIds.map((id) => byId.get(id)).filter((t): t is Target => t !== undefined),
+    })),
+  );
+  const placed = new Set(groups.flatMap((g) => g.targets.map((t) => t.id)));
+  const running = new Set(workloads.map((w) => w.targetId));
+  const loose = targets.filter((t) => !placed.has(t.id) && running.has(t.id));
+  return [...groups, { label: "Not in an environment", targets: loose }].filter((g) => g.targets.length > 0);
 }
 
 /** Which version of each service runs on each target. Anything behind the newest release is dimmed. */
 export function WorkloadsScreen() {
   const services = useServices();
   const targets = useTargets();
+  const environments = useEnvironments();
   const workloads = useWorkloads();
   const releases = useReleases();
 
-  const failed = [services, targets, workloads].find((q) => q.isError);
+  const failed = [services, targets, environments, workloads].find((q) => q.isError);
   if (failed) {
     return (
       <Page width="wide">
@@ -45,7 +60,7 @@ export function WorkloadsScreen() {
     );
   }
 
-  if (!services.data || !targets.data || !workloads.data) {
+  if (!services.data || !targets.data || !environments.data || !workloads.data) {
     return (
       <Page width="wide">
         <PageHeader title="Workloads" documentTitle="Workloads" />
@@ -54,10 +69,10 @@ export function WorkloadsScreen() {
     );
   }
 
-  const columns = byRing(targets.data);
+  const groups = columnGroups(environments.data, targets.data, workloads.data);
+  const columns = groups.flatMap((g) => g.targets);
   const cells = new Map(workloads.data.map((w) => [`${w.serviceId} ${w.targetId}`, w]));
   const newest = newestVersions(releases.data ?? []);
-  const rings = [...new Set(columns.map((t) => t.labels.ring ?? ""))];
   const kinds = [...new Set(columns.map((t) => t.kind))];
 
   return (
@@ -71,9 +86,9 @@ export function WorkloadsScreen() {
               <th scope="col" rowSpan={2} className={styles.corner}>
                 Service
               </th>
-              {rings.map((ring) => (
-                <th key={ring} scope="colgroup" colSpan={columns.filter((t) => (t.labels.ring ?? "") === ring).length} className={styles.ring}>
-                  {ring ? `Ring ${ring}` : "No ring"}
+              {groups.map((group) => (
+                <th key={group.label} scope="colgroup" colSpan={group.targets.length} className={styles.group}>
+                  {group.label}
                 </th>
               ))}
             </tr>

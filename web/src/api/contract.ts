@@ -313,7 +313,6 @@ export type ReleaseEvent = {
 /** The workspace the dashboard is looking at. */
 export type Workspace = {
   name: string;
-  environment: string;
   /** Set while every agent is frozen. Agents can still read; they can't change anything. */
   agentsFrozen: { by: Actor; at: string } | null;
   /** Decided by the API for the caller, so no surface works out permissions itself. */

@@ -87,10 +87,7 @@ function WorkspaceChip() {
       <span className={styles.initial} aria-hidden="true">
         {workspace.name.charAt(0).toUpperCase()}
       </span>
-      <span className={styles.workspaceText}>
-        <span className={styles.workspaceName}>{workspace.name}</span>
-        <span className={styles.environment}>{workspace.environment}</span>
-      </span>
+      <span className={styles.workspaceName}>{workspace.name}</span>
       {workspace.agentsFrozen && <Badge tone="accent">Agents frozen</Badge>}
     </div>
   );

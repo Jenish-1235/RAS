@@ -20,13 +20,13 @@
 }
 
 .corner,
-.ring {
+.group {
   font-weight: var(--weight-medium);
   color: var(--fg-subtle);
   vertical-align: bottom;
 }
 
-.ring {
+.group {
   padding-bottom: 0;
 }
 

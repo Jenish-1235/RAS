@@ -71,25 +71,13 @@
   color: var(--fg);
 }
 
-.workspaceText {
-  display: grid;
-  min-width: 0;
-}
-
 .workspaceName {
+  min-width: 0;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   font-weight: var(--weight-semibold);
 }
 
-.environment {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-2xs);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  color: var(--fg-subtle);
-}
 
 .nav {
   display: grid;
@@ -169,10 +157,6 @@
     padding: var(--space-3) var(--space-4);
     border-right: 0;
     border-bottom: 1px solid var(--border);
-  }
-
-  .environment {
-    display: none;
   }
 
   .workspace {

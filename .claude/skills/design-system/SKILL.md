@@ -1,145 +1,73 @@
 ---
 name: design-system
-description: The RAS dashboard's design system and how to turn Figma designs into code for it. Use when implementing a Figma design, adding tokens, components, icons or assets under web/, or reading Figma output through the Figma MCP server.
+description: The RAS dashboard's design system - tokens, the ui/ primitives, the /design-system page and the visual rules. Use when adding or changing tokens, ui/ components, icons or assets under web/, or when building a screen that needs a component that doesn't exist yet.
 ---
 
-# RAS design system and Figma integration
+# RAS design system
 
-Read `web-code` first. Its rules (no business logic in the dashboard, tokens only, red means attention) apply here. Before calling the Figma MCP `get_design_context` tool, load the `figma:figma-design-to-code` skill. Its output is a reference to adapt, never code to paste.
+Read `web-code` first. The dark black, silver and glossy-red theme is designed in code. `/design-system` in the running app is the living reference: every token and every `ui/` component is shown there with all its states.
 
-## Where things stand
+## Principles
 
-The dashboard is a placeholder: one page (`web/src/App.tsx`) and one stylesheet. This skill describes what exists and the rules for what gets added. Add each piece the first time a real screen needs it, not before.
-
-| Area | Today | Rule when it's first needed |
-| --- | --- | --- |
-| Tokens | CSS custom properties in `web/src/styles.css` | Stay there. Add tokens in the PR that first uses them. |
-| Components | None besides `App` | One per file, inside the feature folder that uses it |
-| Styling | One global stylesheet | Global: tokens, reset, base. Components: CSS Modules |
-| Icons | None | Inline SVG React components in `web/src/ui/icons/` |
-| Assets | None | Imported from `web/src/<feature>/assets/` and bundled |
-| Storybook / docs | None | Not planned. Ask before adding. |
-
-## Frameworks and build
-
-- React 19, TypeScript 5.8 in strict mode, built by Vite 6 with pnpm (`web/package.json`).
-- `pnpm build` writes `web/dist/`. `web/embed.go` embeds it in the Go binary, which serves it. There is no Node server in production.
-- In development, `make dev-web` serves the dashboard on :5173 and proxies `/api` and `/healthz` to `ras server` on :8080 (`web/vite.config.ts`).
-- No CSS framework, no component library, no CSS-in-JS. Figma's generated code is often Tailwind or inline styles: translate it, don't install it.
+- **Glanceable at 2 a.m.** Whatever an on-call engineer needs to decide reads in a second, on a laptop or a phone.
+- **Quiet by default.** Red is punctuation: at most one red moment per view, for the action that matters or the state that needs a person. Selected, checked and focus states are silver, never red.
+- **Evidence before action.** Nothing asks for a decision without showing what it's based on.
+- **Who did it is always visible.** A person, an agent, a pipeline or RAS itself, labelled.
+- **Never color alone.** Every state also has a shape, an icon or words.
 
 ## Tokens
 
-All tokens are CSS custom properties on `:root` in `web/src/styles.css`, prefixed `--ras-`. There is no token build step. Add one (for example, Style Dictionary) only if tokens must sync automatically from Figma, and ask first.
+`web/src/styles/tokens.css` is the only file where a literal color, font, size, spacing, radius, shadow, duration or z-index may appear. Everything else uses `var(--token)`, and `make lint` (`scripts/check-tokens.mjs`) fails otherwise. Fixed component dimensions (`width: 180px`) are allowed.
 
-```css
-:root {
-  --ras-black: #0a0a0b;        /* page background */
-  --ras-graphite: #141416;     /* raised surfaces */
-  --ras-line: #2a2b2f;         /* borders and dividers */
-  --ras-silver: #d4d7dc;       /* primary text, healthy state */
-  --ras-silver-dim: #8c9098;   /* secondary text, idle state */
-  --ras-red: #e10600;          /* attention and irreversible actions only */
-  --ras-red-gloss: linear-gradient(180deg, #ff3b30 0%, #e10600 55%, #a30400 100%);
-  --ras-silver-sheen: linear-gradient(180deg, #ffffff 0%, #d4d7dc 45%, #8c9098 100%);
-  --ras-font: system-ui, -apple-system, "Segoe UI", sans-serif;
-  color-scheme: dark;
-}
-```
+| Group | Tokens | Rule |
+| --- | --- | --- |
+| Surfaces | `--canvas`, `--surface`, `--surface-2`, `--surface-3`, `--surface-inverse` | Cards on canvas, wells and hovers inside cards, inverse for tooltips |
+| Lines | `--border`, `--border-strong`, `--border-control` | Hairlines divide inside a surface. Cards are lifted with shadows, not outlined |
+| Text | `--fg`, `--fg-muted`, `--fg-subtle`, `--fg-disabled` | All pass WCAG AA on every surface except `--fg-disabled` |
+| Red | `--accent`, `--accent-hover`, `--accent-active`, `--accent-tint`, `--accent-tint-border`, `--accent-fg`, `--accent-gloss` | The one red moment |
+| Status | `--success`, `--warning`, `--info`, each with `-fg` (text) and `-tint` (background) | Base color for dots and fills only |
+| Type | `--font-sans` (Geist), `--font-mono` (Geist Mono), `--text-2xs` to `--text-3xl` with matching `--leading-*`, `--weight-*` | Mono for versions, digests, IDs, times, counts and labels |
+| Space | `--space-0-5` to `--space-16` | 4 px grid |
+| Shape | `--radius-xs` to `--radius-full`, `--control-sm/md/lg`, `--icon-sm/md/lg` | |
+| Depth | `--elev-sm` (cards), `--elev-md` (menus), `--elev-lg` (dialogs), `--elev-accent`, `--gloss-edge` | |
+| Motion | `--ease-out`, `--duration-fast/base/slow` | One curve, short durations. Pulse only for genuinely live things |
+| Layers | `--z-sticky`, `--z-dropdown`, `--z-overlay`, `--z-modal`, `--z-toast`, `--z-tooltip` | Never a literal z-index |
 
-- **Mapping Figma variables.** Match a Figma variable to the token with the same meaning: `color/silver` is `--ras-silver`. If the design uses a value with no matching token, don't paste the literal into a component. Propose a new token in the PR and say which Figma variable it comes from.
-- **Spacing, type scale and radius have no tokens yet.** The first real component adds them as `--ras-space-*`, `--ras-text-*` and `--ras-radius-*`, taken from the Figma file's variables. The literal sizes in the placeholder page predate this rule and go when the page is replaced.
-- **Dark only.** RAS ships one theme. Don't add light-mode tokens until a light theme is designed.
-- **Red means one thing:** something needs a person, or an action can't be undone (failed gate, rollback, the confirm on a production promote). Healthy states use silver. If a Figma design uses red for decoration, raise it before implementing.
+v1 is dark only. Every token is a role, so a light theme is a second block of values in `tokens.css` and no component changes. Add a token only when a design needs a role that doesn't exist; check its contrast and list the ratio in the PR.
 
 ## Components
 
-- Folders by feature, named for what the person sees: `web/src/releases/ReleaseRow.tsx`, `web/src/grants/GrantCard.tsx`.
-- A component moves to `web/src/ui/` (for example `web/src/ui/Button.tsx`) only once a second feature uses it.
-- Map a Figma component to an existing RAS component before creating a new one. Use Figma variants as props, not as separate components.
-- Components receive data and callbacks through props. They never call the API directly except at the feature's top-level screen.
+`web/src/ui/` holds the primitives. They know nothing about releases: no contract types, no domain words in props.
 
-```tsx
-// web/src/releases/ReleaseRow.tsx
-import styles from "./ReleaseRow.module.css";
+- One component (or a tight family, like `Dialog` and `DialogFooter`) per file, with its CSS Module next to it.
+- A doc comment on each export says when to use it.
+- Variants are typed props mapped to module classes, joined with `cx()`. Follow `ui/Button.tsx`.
+- Radix (the `radix-ui` package) provides behavior and accessibility for dialogs, menus, tooltips, tabs, toggle groups and toasts. Wrap it once in `ui/`; screens never import Radix directly.
+- Icons come from `lucide-react`, sized by the parent component. Decorative icons are `aria-hidden`; an icon without visible text gets an `aria-label`.
+- Every new or changed primitive updates its section on `/design-system` in the same PR, showing every variant and state, including disabled, loading and error.
 
-type ReleaseRowProps = {
-  service: string;
-  version: string;
-  needsApproval: boolean;
-  onReview: () => void;
-};
+Domain components shared by several screens (a version tag, a wave rail, a checks table) live in the feature folder that owns the concept, and move to a shared feature folder only when a second feature needs them.
 
-export function ReleaseRow({ service, version, needsApproval, onReview }: ReleaseRowProps) {
-  return (
-    <div className={styles.row}>
-      <strong>{service}</strong>
-      <span className={styles.version}>{version}</span>
-      {needsApproval && (
-        <button type="button" className={styles.review} onClick={onReview}>
-          Review evidence
-        </button>
-      )}
-    </div>
-  );
-}
-```
+## Answer first, detail on demand
 
-## Styling
+- Each screen answers one question, and the answer is the first thing on it: "2 releases need you", "ring-2 is waiting for approval", "6 of 7 ready".
+- A release, an agent or a target is one line in a list. Its evidence, steps, grants and history open on demand: a click into the release, a disclosure row, "Show all".
+- Show the few numbers a decision rests on as large values against their limit. Tables of checks are for the expanded view, not the first one.
+- Leave out what doesn't change a decision at a glance: digests, model names, hold times, connection details. They belong in a details section or a tooltip.
+- Section labels are quiet sentence-case headings in `--fg-muted`. Uppercase mono eyebrows are rare, not one per block.
+- Calm states use silver and green dots; a person-needed state is red, housekeeping is amber.
 
-- `web/src/styles.css` holds only tokens, the reset and base element styles. It's imported once, in `web/src/main.tsx`.
-- Each component that needs styles gets a CSS Module next to it (`ReleaseRow.module.css`). Vite supports this with no extra dependency. Class names are camelCase and describe the role (`row`, `version`), not the look (`redText`).
-- Every value comes from a token: `color: var(--ras-silver-dim)`, `padding: var(--ras-space-2)`.
-- Layout uses flex and grid with `gap`. Responsive rules use media queries in the component's module. The dashboard is designed for desktop widths and must stay usable down to 720px.
+## Page anatomy
 
-```css
-/* web/src/releases/ReleaseRow.module.css */
-.row {
-  display: flex;
-  align-items: center;
-  gap: var(--ras-space-3);
-  border-bottom: 1px solid var(--ras-line);
-}
-
-.version {
-  color: var(--ras-silver-dim);
-}
-
-.review {
-  background: var(--ras-red-gloss);
-  color: var(--ras-silver);
-}
-```
-
-## Icons
-
-- Each icon is a React component in `web/src/ui/icons/`, named for what it means, not what it looks like: `RollbackIcon.tsx`, not `ArrowCounterClockwiseIcon.tsx`.
-- Export the SVG from Figma, keep its `viewBox`, remove fixed colors and use `currentColor` so the icon takes the text color.
-- Decorative icons get `aria-hidden="true"`. An icon without visible text next to it gets an `aria-label`.
-- No icon library without asking.
-
-```tsx
-// web/src/ui/icons/RollbackIcon.tsx
-export function RollbackIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" aria-hidden="true">
-      <path d="M3 8a5 5 0 1 0 1.5-3.5M3 2v3h3" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-```
+- Lists and detail pages sit in the `--content-narrow` column; only grids (workloads) use `--content-max` via `<Page width="wide">`.
+- A page opens with a title that answers its question, one line of meta (middle dots between facts), and its actions on the right. An eyebrow is optional.
+- Lists are one-line rows inside one card, with whole-row links and a chevron that nudges on hover. Group rows by day when time matters.
+- Every screen designs its loading state (a skeleton shaped like the page), its empty states (different words for "nothing yet" and "nothing matches"), its error state with a way to recover, and its not-found state.
 
 ## Assets
 
-- Store images in `web/src/<feature>/assets/` and import them, so Vite fingerprints and bundles them: `import emptyState from "./assets/empty-state.svg";`.
-- Prefer SVG. Export raster images at the size shown, as WebP or PNG.
-- Never reference Figma asset URLs or any external host. Figma's URLs expire, and the dashboard loads nothing from outside its own build. Download assets with the Figma MCP tools and commit them.
-- There is no CDN. The Go binary serves every asset.
+Store images next to the feature that uses them and import them so Vite bundles them. Prefer SVG. Never reference an external host: the Go binary serves every asset.
 
-## Implementing a Figma design, step by step
+## Checking a change
 
-1. Load `figma:figma-design-to-code`, then fetch the node with `get_design_context` and a screenshot with `get_screenshot`.
-2. Map every color, size and font in the output to a `--ras-` token. List any value with no token as a proposed new token.
-3. Map every Figma component to an existing RAS component, or name the new one and its feature folder.
-4. Write the component and its CSS Module. Replace generated Tailwind or inline styles with token-based CSS.
-5. Compare the running page (`make dev-web`) with the screenshot, then check keyboard focus and contrast.
-6. Note in the PR any part of the design that breaks the red rule or needs data the API doesn't provide yet.
+Run `make lint` and `make test`, then open `/design-system` and the changed screens in the built binary at 1440 px and at phone width, and put screenshots in the PR.

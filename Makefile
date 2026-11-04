@@ -36,11 +36,12 @@ dev-web:
 test:
 	go test -race ./...
 
-## lint: golangci-lint, known-vulnerability scan and TypeScript type check
+## lint: golangci-lint, known-vulnerability scan, TypeScript type check and design-token check
 lint:
 	$(GOLANGCI_LINT) run ./...
 	$(GOVULNCHECK) ./...
 	pnpm --dir web typecheck
+	pnpm --dir web lint:tokens
 
 clean:
 	rm -rf bin

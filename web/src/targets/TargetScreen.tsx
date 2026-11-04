@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { disconnectTarget, pauseTarget, resumeTarget, verifyTarget } from "../api/client";
 import type { Target } from "../api/contract";
-import { queryKeys, useTarget, useWorkloads } from "../api/queries";
+import { queryKeys, useEnvironments, useTarget, useWorkloads } from "../api/queries";
+import { placeOf } from "../environments/environment";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Badge } from "../ui/Badge";
@@ -35,6 +36,7 @@ export function TargetScreen() {
   const { kind = "", name = "" } = useParams();
   const id = `${kind}/${name}`;
   const query = useTarget(id);
+  const environments = useEnvironments();
   const now = useNow();
 
   if (query.isError) {
@@ -70,6 +72,7 @@ export function TargetScreen() {
   }
 
   const status = targetStatus[target.status];
+  const place = environments.data && placeOf(environments.data, target.id);
   const facts = [target.location, target.lastSeenAt && `seen ${formatRelative(target.lastSeenAt, now)}`].filter(Boolean);
 
   return (
@@ -81,7 +84,18 @@ export function TargetScreen() {
         meta={
           <span className={styles.meta}>
             <KindBadge kind={target.kind} />
-            {facts.join(" · ")}
+            <span>
+              {place && (
+                <>
+                  <Link to={`/environments/${place.environment.name}`} className={styles.place}>
+                    In {place.environment.name}
+                    {place.group && `, ${place.group}`}
+                  </Link>
+                  {" · "}
+                </>
+              )}
+              {facts.join(" · ")}
+            </span>
           </span>
         }
         actions={<TargetActions target={target} />}
@@ -225,7 +239,7 @@ function RunningHere({ targetId }: { targetId: string }) {
   const here = workloads.data?.filter((w) => w.targetId === targetId);
 
   if (!here) return <Skeleton height="var(--space-12)" radius="md" />;
-  if (here.length === 0) return <p className={styles.muted}>Nothing runs here yet. A release adds this target once it's in an environment.</p>;
+  if (here.length === 0) return <p className={styles.muted}>Nothing runs here yet.</p>;
 
   return (
     <Card padding="none">

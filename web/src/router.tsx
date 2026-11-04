@@ -3,6 +3,8 @@ import { AgentsScreen } from "./agents/AgentsScreen";
 import { AppShell } from "./app/AppShell";
 import { NotFound } from "./app/NotFound";
 import { DesignSystemPage } from "./design-system/DesignSystemPage";
+import { EnvironmentScreen } from "./environments/EnvironmentScreen";
+import { EnvironmentsScreen } from "./environments/EnvironmentsScreen";
 import { OverviewScreen } from "./overview/OverviewScreen";
 import { ReleaseScreen } from "./releases/ReleaseScreen";
 import { ReleasesScreen } from "./releases/ReleasesScreen";
@@ -19,6 +21,8 @@ export const router = createBrowserRouter([
       { path: "/releases", element: <ReleasesScreen /> },
       { path: "/releases/:releaseId", element: <ReleaseScreen /> },
       { path: "/workloads", element: <WorkloadsScreen /> },
+      { path: "/environments", element: <EnvironmentsScreen /> },
+      { path: "/environments/:name", element: <EnvironmentScreen /> },
       { path: "/targets", element: <TargetsScreen /> },
       { path: "/targets/connect", element: <ConnectTargetScreen /> },
       { path: "/targets/:kind/:name", element: <TargetScreen /> },

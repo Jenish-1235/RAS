@@ -5,6 +5,8 @@ import * as api from "./client";
 export const queryKeys = {
   workspace: ["workspace"],
   services: ["services"],
+  environments: ["environments"],
+  environment: (name: string) => ["environments", name],
   targets: ["targets"],
   target: (id: string) => ["targets", id],
   workloads: ["workloads"],
@@ -17,11 +19,15 @@ export const queryKeys = {
 
 export const useWorkspace = () => useQuery({ queryKey: queryKeys.workspace, queryFn: api.getWorkspace });
 export const useServices = () => useQuery({ queryKey: queryKeys.services, queryFn: api.listServices });
+export const useEnvironments = () => useQuery({ queryKey: queryKeys.environments, queryFn: api.listEnvironments });
 export const useTargets = () => useQuery({ queryKey: queryKeys.targets, queryFn: api.listTargets });
 export const useWorkloads = () => useQuery({ queryKey: queryKeys.workloads, queryFn: api.listWorkloads });
 export const useReleases = () => useQuery({ queryKey: queryKeys.releases, queryFn: api.listReleases });
 export const useAgents = () => useQuery({ queryKey: queryKeys.agents, queryFn: api.listAgents });
 export const useAgentActions = () => useQuery({ queryKey: queryKeys.agentActions, queryFn: api.listAgentActions });
+
+export const useEnvironment = (name: string) =>
+  useQuery({ queryKey: queryKeys.environment(name), queryFn: () => api.getEnvironment(name) });
 
 export const useRelease = (id: string) => useQuery({ queryKey: queryKeys.release(id), queryFn: () => api.getRelease(id) });
 

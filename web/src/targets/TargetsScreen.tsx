@@ -1,7 +1,8 @@
 import { ChevronRight, Plus, SearchX, Server } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
-import type { Target } from "../api/contract";
-import { useTargets } from "../api/queries";
+import type { Environment, Target } from "../api/contract";
+import { useEnvironments, useTargets } from "../api/queries";
+import { placeOf } from "../environments/environment";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Button } from "../ui/Button";
@@ -28,14 +29,17 @@ const connect = (
 /** Below this many targets the list is short enough to scan, so search and the kind switch stay hidden. */
 const filterFrom = 9;
 
-function matches(target: Target, query: string): boolean {
+function matches(target: Target, query: string, environments: Environment[]): boolean {
   const labels = Object.entries(target.labels).map(([key, value]) => `${key}=${value}`);
-  return [target.name, target.location, ...labels].some((field) => field.toLowerCase().includes(query));
+  const place = placeOf(environments, target.id);
+  const env = place ? [`env=${place.environment.name}`] : [];
+  return [target.name, target.location, ...labels, ...env].some((field) => field.toLowerCase().includes(query));
 }
 
 /** Every place RAS deploys to. Targets that can't take releases come first; past a few, they can be searched and filtered by kind. */
 export function TargetsScreen() {
   const targets = useTargets();
+  const environments = useEnvironments();
   const now = useNow();
   const [params, setParams] = useSearchParams();
 
@@ -75,7 +79,7 @@ export function TargetsScreen() {
   const filtering = search !== "" || kind !== "all";
   const showToolbar = (all?.length ?? 0) >= filterFrom || filtering;
 
-  const searched = all?.filter((t) => matches(t, query) && (!onlyAttention || needsAttention(t)));
+  const searched = all?.filter((t) => matches(t, query, environments.data ?? []) && (!onlyAttention || needsAttention(t)));
   const shown = searched?.filter((t) => kind === "all" || t.kind === kind);
   // Anything that isn't taking releases reads first; the rest keep their order.
   const sorted = shown && [...shown.filter((t) => t.status !== "ready"), ...shown.filter((t) => t.status === "ready")];
@@ -123,7 +127,7 @@ export function TargetsScreen() {
           <SearchInput
             className={styles.search}
             aria-label="Find a target by name, location or label"
-            placeholder="Name, location or label, like ring=2"
+            placeholder="Name, location or label, like env=production"
             value={search}
             onValueChange={(next) => setParam("q", next, "")}
           />
@@ -146,7 +150,7 @@ export function TargetsScreen() {
             </Button>
           }
         >
-          Search by name, location or a label such as ring=2 or site=fra.
+          Search by name, location or a label such as env=production or site=fra.
         </EmptyState>
       ) : (
         <Card padding="none">

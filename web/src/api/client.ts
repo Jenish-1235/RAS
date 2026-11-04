@@ -8,6 +8,8 @@ import type {
   AgentActionRecord,
   ConnectTargetRequest,
   ConnectTargetResponse,
+  Environment,
+  FreezeEnvironmentRequest,
   Release,
   ReleaseEvent,
   Service,
@@ -16,6 +18,7 @@ import type {
   Workspace,
 } from "./contract";
 import { agentActions, agents } from "./fixtures/agents";
+import { environmentStore } from "./fixtures/environmentStore";
 import { events } from "./fixtures/events";
 import { releases } from "./fixtures/releases";
 import { services } from "./fixtures/services";
@@ -85,6 +88,24 @@ export function resumeTarget(id: string): Promise<Target> {
 export function disconnectTarget(id: string): Promise<void> {
   targetStore.remove(id);
   return respond(undefined);
+}
+
+/** In promotion order. */
+export function listEnvironments(): Promise<Environment[]> {
+  return respond(environmentStore.list());
+}
+
+export function getEnvironment(name: string): Promise<Environment | null> {
+  return respond(environmentStore.get(name));
+}
+
+/** A freeze is the one environment change the dashboard makes; it runs against the sample-data store. */
+export function freezeEnvironment(name: string, request: FreezeEnvironmentRequest): Promise<Environment> {
+  return respond(environmentStore.freeze(name, request));
+}
+
+export function unfreezeEnvironment(name: string): Promise<Environment> {
+  return respond(environmentStore.unfreeze(name));
 }
 
 export function listWorkloads(): Promise<Workload[]> {

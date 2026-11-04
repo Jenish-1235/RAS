@@ -103,6 +103,40 @@ export type ConnectTargetResponse = {
   tokenExpiresAt: string | null;
 };
 
+/**
+ * Targets that serve the same audience at the same risk, and the rules for
+ * releasing there. Defined in ras.yaml and applied from Git, so the dashboard
+ * reads environments but doesn't edit them. Only a freeze is set here: it is
+ * live state, not configuration. The API lists environments in promotion order.
+ */
+export type Environment = {
+  name: string;
+  /** Environments a version must have succeeded in before it may enter this one. */
+  requires: string[];
+  approval: { by: string[] } | null;
+  freezeWindows: FreezeWindow[];
+  /** Rings or regions, in the order they're listed. An environment with no groups has one, named after it. */
+  groups: { name: string; targetIds: string[] }[];
+  /** Releases can enter an open environment. Targets that need attention are skipped either way. */
+  status: "open" | "frozen";
+  freeze: EnvironmentFreeze | null;
+  /** The next scheduled freeze, worked out by the API from the windows. */
+  nextFreeze: { window: string; startsAt: string } | null;
+  source: { path: string; commit: string; url: string; appliedAt: string; appliedBy: Actor };
+  availableActions: ("freeze" | "unfreeze")[];
+};
+
+/** A weekly window when releases can't enter, in the environment's own time zone: "Fri 18:00" to "Mon 08:00". */
+export type FreezeWindow = { name: string; from: string; to: string; zone: string };
+
+/** Why an environment is frozen: a scheduled window, or a person who froze it from the dashboard. */
+export type EnvironmentFreeze =
+  | { kind: "window"; window: string; until: string }
+  | { kind: "manual"; reason: string; until: string | null; by: Actor; at: string };
+
+/** What a person gives when freezing an environment. A null until lasts until someone unfreezes it. */
+export type FreezeEnvironmentRequest = { reason: string; until: string | null };
+
 /** A deployable unit with its own release.ras.yaml. */
 export type Service = {
   id: string;

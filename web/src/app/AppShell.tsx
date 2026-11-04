@@ -1,4 +1,4 @@
-import { Boxes, Bot, LayoutGrid, Palette, Rocket, Server } from "lucide-react";
+import { Boxes, Bot, LayoutGrid, Layers, Palette, Rocket, Server } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { useWorkspace } from "../api/queries";
@@ -10,6 +10,7 @@ const nav = [
   { to: "/", label: "Overview", icon: LayoutGrid, end: true },
   { to: "/releases", label: "Releases", icon: Rocket, end: false },
   { to: "/workloads", label: "Workloads", icon: Boxes, end: false },
+  { to: "/environments", label: "Environments", icon: Layers, end: false },
   { to: "/targets", label: "Targets", icon: Server, end: false },
   { to: "/agents", label: "Agents", icon: Bot, end: false },
 ];

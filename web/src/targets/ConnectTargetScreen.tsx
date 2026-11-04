@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 import { connectTarget } from "../api/client";
-import type { ConnectTargetRequest, ConnectTargetResponse, TargetKind } from "../api/contract";
+import type { ConnectTargetRequest, ConnectTargetResponse, TargetFamily, TargetKind } from "../api/contract";
 import { queryKeys, useTarget } from "../api/queries";
 import { cx } from "../lib/cx";
 import { formatClock } from "../lib/format";
@@ -16,22 +16,13 @@ import { StatusDot } from "../ui/StatusDot";
 import { CheckList } from "./CheckList";
 import { CommandBlock } from "./CommandBlock";
 import { KindIcon } from "./KindIcon";
-import { strategyLabel, targetStatus } from "./target";
+import { familyLabel, strategyLabel, targetStatus } from "./target";
 import styles from "./ConnectTargetScreen.module.css";
 
-/** The kinds RAS connects today, grouped by how RAS controls them (docs/design/0001-targets.md). */
-const families: { title: string; body: string; later?: string; kinds: { kind: TargetKind; title: string; body: string }[] }[] = [
-  {
-    title: "Platforms",
-    body: "RAS drives the platform's own rollout through its API.",
-    later: "Vercel, Netlify and Fly.io next.",
-    kinds: [{ kind: "cloudflare", title: "Cloudflare Workers", body: "Paste a scoped API token. RAS deploys with Workers gradual deployments." }],
-  },
-  {
-    title: "Your servers",
-    body: "ras-agent runs on each machine and connects out to RAS.",
-    kinds: [{ kind: "bare-metal", title: "Bare-metal hosts or VMs", body: "Run one command on each host, in a rack or a cloud. ras-agent deploys with systemd, in host batches." }],
-  },
+/** The kinds RAS connects today. Each card names its family (docs/design/0001-targets.md) until a family has enough kinds to need its own heading. */
+const kinds: { kind: TargetKind; family: TargetFamily; title: string; body: string }[] = [
+  { kind: "cloudflare", family: "platform", title: "Cloudflare Workers", body: "Paste a scoped API token. RAS deploys with Workers gradual deployments." },
+  { kind: "bare-metal", family: "hosts", title: "Bare metal or VMs", body: "Run one command on each host, in a rack or a cloud. RAS deploys in host batches." },
 ];
 
 const steps = ["Kind", "Details", "Connect"] as const;
@@ -92,34 +83,29 @@ function ChooseKind({ kind, onChange, onNext }: { kind: TargetKind; onChange: (k
     <div className={styles.stack}>
       <fieldset className={styles.kinds}>
         <legend className={styles.legend}>What are you connecting?</legend>
-        {families.map((family) => (
-          <div key={family.title} className={styles.family}>
-            <p className={styles.familyTitle}>
-              {family.title} <span className={styles.familyBody}>{family.body}</span>
-            </p>
-            {family.kinds.map((option) => (
-              <label key={option.kind} className={cx(styles.kind, kind === option.kind && styles.selected)}>
-                <input
-                  type="radio"
-                  name="kind"
-                  value={option.kind}
-                  checked={kind === option.kind}
-                  onChange={() => onChange(option.kind)}
-                  className={styles.radio}
-                />
-                <KindIcon kind={option.kind} className={styles.kindIcon} />
-                <span className={styles.kindText}>
-                  <span className={styles.kindTitle}>{option.title}</span>
-                  <span className={styles.kindBody}>{option.body}</span>
-                </span>
-              </label>
-            ))}
-            {family.later && <p className={styles.next}>{family.later}</p>}
-          </div>
-        ))}
+        <div className={styles.kindGrid}>
+          {kinds.map((option) => (
+            <label key={option.kind} className={cx(styles.kind, kind === option.kind && styles.selected)}>
+              <input
+                type="radio"
+                name="kind"
+                value={option.kind}
+                checked={kind === option.kind}
+                onChange={() => onChange(option.kind)}
+                className={styles.radio}
+              />
+              <KindIcon kind={option.kind} className={styles.kindIcon} />
+              <span className={styles.kindText}>
+                <span className={styles.kindTitle}>{option.title}</span>
+                <span className={styles.kindFamily}>{familyLabel[option.family]}</span>
+                <span className={styles.kindBody}>{option.body}</span>
+              </span>
+            </label>
+          ))}
+        </div>
       </fieldset>
       <p className={styles.next}>
-        Coming next: cloud services (AWS ECS, AWS Lambda, Google Cloud Run, Azure Container Apps) and orchestrators (Kubernetes, Nomad).
+        Coming next: Vercel, AWS ECS, AWS Lambda, Google Cloud Run, Kubernetes and Nomad.
       </p>
       <div className={styles.actions}>
         <Button variant="neutral" onClick={onNext}>

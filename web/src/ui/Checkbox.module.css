@@ -1,0 +1,73 @@
+.root {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.box {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+}
+
+.box:hover:not(:disabled) {
+  border-color: var(--fg-subtle);
+}
+
+.box:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.box[data-state="checked"] {
+  border-color: var(--surface-inverse);
+  background: var(--surface-inverse);
+  color: var(--fg-inverse);
+}
+
+.box:disabled {
+  cursor: not-allowed;
+}
+
+.indicator {
+  display: grid;
+  place-items: center;
+}
+
+.indicator svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  stroke-width: 3;
+}
+
+.label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-0-5) var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.note {
+  color: var(--fg-subtle);
+}
+
+.disabled .box,
+.disabled .label {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

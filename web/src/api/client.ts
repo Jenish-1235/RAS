@@ -8,7 +8,11 @@ import type {
   AgentActionRecord,
   ConnectTargetRequest,
   ConnectTargetResponse,
+  CreateEnvironmentRequest,
   Environment,
+  EnvironmentChangeResult,
+  EnvironmentHistoryRecord,
+  EnvironmentSpec,
   FreezeEnvironmentRequest,
   Release,
   ReleaseEvent,
@@ -32,6 +36,19 @@ function respond<T>(data: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(data), fixtureLatencyMs));
 }
 
+/** Runs a change against a sample-data store after the same delay, rejecting with the store's message the way the API would. */
+function run<T>(change: () => T): Promise<T> {
+  return new Promise((resolve, reject) =>
+    setTimeout(() => {
+      try {
+        resolve(change());
+      } catch (error) {
+        reject(error);
+      }
+    }, fixtureLatencyMs),
+  );
+}
+
 export function getWorkspace(): Promise<Workspace> {
   return respond(workspace);
 }
@@ -53,15 +70,7 @@ export function getTarget(id: string): Promise<Target | null> {
  * target page can be tried end to end. They become API calls with the agent.
  */
 export function connectTarget(request: ConnectTargetRequest): Promise<ConnectTargetResponse> {
-  return new Promise((resolve, reject) =>
-    setTimeout(() => {
-      try {
-        resolve(targetStore.connect(request));
-      } catch (error) {
-        reject(error);
-      }
-    }, fixtureLatencyMs),
-  );
+  return run(() => targetStore.connect(request));
 }
 
 export function verifyTarget(id: string): Promise<Target> {
@@ -99,13 +108,45 @@ export function getEnvironment(name: string): Promise<Environment | null> {
   return respond(environmentStore.get(name));
 }
 
-/** A freeze is the one environment change the dashboard makes; it runs against the sample-data store. */
+export function listEnvironmentHistory(name: string): Promise<EnvironmentHistoryRecord[]> {
+  return respond(environmentStore.history(name));
+}
+
+/**
+ * Environment changes run against the sample-data store, which applies the
+ * API's rules: tightening applies at once, loosening waits for a second person.
+ */
+export function createEnvironment(request: CreateEnvironmentRequest): Promise<Environment> {
+  return run(() => environmentStore.create(request));
+}
+
+export function updateEnvironment(name: string, spec: EnvironmentSpec): Promise<EnvironmentChangeResult> {
+  return run(() => environmentStore.update(name, spec));
+}
+
+export function deleteEnvironment(name: string): Promise<EnvironmentChangeResult> {
+  return run(() => environmentStore.remove(name));
+}
+
+/** Null when the approved change deleted the environment. */
+export function approveEnvironmentChange(name: string): Promise<Environment | null> {
+  return run(() => environmentStore.approve(name));
+}
+
+export function rejectEnvironmentChange(name: string): Promise<Environment> {
+  return run(() => environmentStore.reject(name));
+}
+
+export function withdrawEnvironmentChange(name: string): Promise<Environment> {
+  return run(() => environmentStore.withdraw(name));
+}
+
 export function freezeEnvironment(name: string, request: FreezeEnvironmentRequest): Promise<Environment> {
-  return respond(environmentStore.freeze(name, request));
+  return run(() => environmentStore.freeze(name, request));
 }
 
 export function unfreezeEnvironment(name: string): Promise<Environment> {
-  return respond(environmentStore.unfreeze(name));
+  return run(() => environmentStore.unfreeze(name));
 }
 
 export function listWorkloads(): Promise<Workload[]> {

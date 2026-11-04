@@ -7,6 +7,7 @@ export const queryKeys = {
   services: ["services"],
   environments: ["environments"],
   environment: (name: string) => ["environments", name],
+  environmentHistory: (name: string) => ["environments", name, "history"],
   targets: ["targets"],
   target: (id: string) => ["targets", id],
   workloads: ["workloads"],
@@ -28,6 +29,9 @@ export const useAgentActions = () => useQuery({ queryKey: queryKeys.agentActions
 
 export const useEnvironment = (name: string) =>
   useQuery({ queryKey: queryKeys.environment(name), queryFn: () => api.getEnvironment(name) });
+
+export const useEnvironmentHistory = (name: string) =>
+  useQuery({ queryKey: queryKeys.environmentHistory(name), queryFn: () => api.listEnvironmentHistory(name) });
 
 export const useRelease = (id: string) => useQuery({ queryKey: queryKeys.release(id), queryFn: () => api.getRelease(id) });
 

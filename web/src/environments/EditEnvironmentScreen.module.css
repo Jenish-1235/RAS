@@ -1,0 +1,25 @@
+.stack {
+  display: grid;
+  gap: var(--space-10);
+}
+
+.danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--border);
+}
+
+.heading {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.note {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}

@@ -11,3 +11,8 @@
   width: 100%;
   max-width: 640px;
 }
+
+.checks {
+  display: grid;
+  gap: var(--space-3);
+}

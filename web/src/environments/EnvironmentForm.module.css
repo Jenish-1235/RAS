@@ -1,0 +1,172 @@
+.form {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.heading {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg-muted);
+}
+
+.block {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.note {
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+}
+
+.rings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.ring {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 12rem;
+}
+
+.order {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-xs);
+  height: var(--control-xs);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--fg-subtle);
+}
+
+.targets {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  list-style: none;
+}
+
+.target {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--space-12);
+  padding: var(--space-2) var(--space-4);
+}
+
+.target + .target {
+  border-top: 1px solid var(--border);
+}
+
+.kind {
+  justify-self: end;
+}
+
+.window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem auto 7rem minmax(0, 10rem) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.to {
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+/* Matches Field's error line, so every inline error in the app looks the same. */
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--accent-fg);
+}
+
+.errorIcon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--leading-sm);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (max-width: 720px) {
+  .target {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .kind {
+    display: none;
+  }
+
+  /* Name and remove, then the two times, then the zone. */
+  .window {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  }
+
+  .window > :nth-child(1) {
+    grid-area: 1 / 1 / 2 / 4;
+  }
+
+  .window > :nth-child(6) {
+    grid-area: 1 / 4;
+  }
+
+  .window > :nth-child(2) {
+    grid-area: 2 / 1;
+  }
+
+  .window > :nth-child(3) {
+    grid-area: 2 / 2;
+  }
+
+  .window > :nth-child(4) {
+    grid-area: 2 / 3;
+  }
+
+  .window > :nth-child(5) {
+    grid-area: 3 / 1 / 4 / 4;
+  }
+}

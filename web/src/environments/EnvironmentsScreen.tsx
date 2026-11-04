@@ -1,10 +1,7 @@
-import { ChevronRight, Layers } from "lucide-react";
+import { ChevronRight, Layers, Plus } from "lucide-react";
 import { Link } from "react-router";
 import type { Environment, Target } from "../api/contract";
 import { useEnvironments, useTargets } from "../api/queries";
-import { formatDayAndClock, formatRelative } from "../lib/format";
-import { useNow } from "../lib/useNow";
-import { CommandBlock } from "../targets/CommandBlock";
 import { needsAttention } from "../targets/target";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
@@ -13,8 +10,16 @@ import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
 import { Skeleton } from "../ui/Skeleton";
 import { StatusDot } from "../ui/StatusDot";
-import { environmentStatus, frozenUntil, starterConfig } from "./environment";
+import { environmentStatus, frozenUntil } from "./environment";
 import styles from "./EnvironmentsScreen.module.css";
+
+const create = (
+  <Button asChild variant="neutral">
+    <Link to="/environments/new">
+      <Plus aria-hidden="true" /> New environment
+    </Link>
+  </Button>
+);
 
 /** The targets of an environment that need fixing, by name. */
 function attentionIn(environment: Environment, targets: Target[]): Target[] {
@@ -26,12 +31,11 @@ function attentionIn(environment: Environment, targets: Target[]): Target[] {
 export function EnvironmentsScreen() {
   const environments = useEnvironments();
   const targets = useTargets();
-  const now = useNow();
 
   if (environments.isError) {
     return (
       <Page>
-        <PageHeader title="Environments" documentTitle="Environments" />
+        <PageHeader title="Environments" documentTitle="Environments" actions={create} />
         <Notice tone="danger" title="Couldn't load environments" action={<Button onClick={() => void environments.refetch()}>Try again</Button>}>
           {environments.error.message}
         </Notice>
@@ -48,23 +52,30 @@ export function EnvironmentsScreen() {
     (frozen.length > 0
       ? frozen.map((e) => `${e.name} is frozen ${frozenUntil(e)}`).join(" · ")
       : "Every environment is open for releases");
-  const source = all?.[0]?.source;
 
   return (
     <Page>
-      <PageHeader title="Environments" documentTitle="Environments" meta={meta} />
+      <PageHeader title="Environments" documentTitle="Environments" meta={meta} actions={create} />
 
       {!all ? (
         <Skeleton height="var(--space-16)" radius="md" />
       ) : all.length === 0 ? (
-        <div className={styles.stack}>
-          <EmptyState icon={<Layers />} title="No environments yet">
-            Releases go to environments, which you define in ras.yaml next to your other config.
-            {allTargets.length > 0 && ` Here's a start from your ${allTargets.length} targets.`}
-          </EmptyState>
-          {allTargets.length > 0 && <CommandBlock command={starterConfig(allTargets)} label="ras.yaml" />}
-          <p className={styles.note}>Commit it, then run ras apply in CI after each merge.</p>
-        </div>
+        <EmptyState
+          icon={<Layers />}
+          title="No environments yet"
+          action={
+            <>
+              <Button asChild variant="neutral">
+                <Link to="/environments/new?template=staging">Start with staging</Link>
+              </Button>
+              <Button asChild variant="ghost">
+                <Link to="/environments/new">Blank</Link>
+              </Button>
+            </>
+          }
+        >
+          Releases go to environments: groups of targets that share rules. Most teams start with staging, then production.
+        </EmptyState>
       ) : (
         <div className={styles.stack}>
           <Card padding="none">
@@ -72,15 +83,6 @@ export function EnvironmentsScreen() {
               <EnvironmentLine key={environment.name} environment={environment} attention={attentionIn(environment, allTargets)} />
             ))}
           </Card>
-          {source && (
-            <p className={styles.note}>
-              From {source.path} at <span className={styles.mono}>{source.commit}</span> · applied{" "}
-              <time dateTime={source.appliedAt} title={formatDayAndClock(source.appliedAt)}>
-                {formatRelative(source.appliedAt, now)}
-              </time>{" "}
-              by {source.appliedBy.name}
-            </p>
-          )}
         </div>
       )}
     </Page>
@@ -91,9 +93,9 @@ function EnvironmentLine({ environment, attention }: { environment: Environment;
   const status = environmentStatus(environment, attention.length);
   const targetCount = environment.groups.reduce((n, g) => n + g.targetIds.length, 0);
   const summary = [
-    `${targetCount} target${targetCount === 1 ? "" : "s"}${environment.groups.length > 1 ? ` in ${environment.groups.map((g) => g.name).join(", ")}` : ""}`,
+    `${targetCount} target${targetCount === 1 ? "" : "s"}${environment.groups.length > 1 ? ` in ${environment.groups.length} rings` : ""}`,
     environment.requires.length > 0 && `after ${environment.requires.join(", ")}`,
-    environment.approval && "needs approval",
+    environment.pendingChange && "1 change to approve",
     attention.length > 0 && `${attention.map((t) => t.name).join(", ")} need${attention.length === 1 ? "s" : ""} attention`,
   ].filter(Boolean);
 

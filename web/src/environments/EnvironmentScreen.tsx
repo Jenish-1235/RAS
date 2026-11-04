@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ExternalLink, SearchX } from "lucide-react";
+import { ArrowLeft, Pencil, SearchX } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router";
-import { unfreezeEnvironment } from "../api/client";
-import type { Environment, Target } from "../api/contract";
-import { queryKeys, useEnvironment, useTargets, useWorkloads } from "../api/queries";
+import { Link, useNavigate, useParams } from "react-router";
+import { approveEnvironmentChange, rejectEnvironmentChange, unfreezeEnvironment, withdrawEnvironmentChange } from "../api/client";
+import type { Environment, EnvironmentChange, Target } from "../api/contract";
+import { queryKeys, useEnvironment, useEnvironmentHistory, useTargets, useWorkloads } from "../api/queries";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { KindBadge } from "../targets/KindIcon";
@@ -20,6 +20,7 @@ import { StatusDot } from "../ui/StatusDot";
 import { toast } from "../ui/Toast";
 import { environmentStatus, frozenUntil, ruleSentences, versionsByGroup } from "./environment";
 import { FreezeDialog } from "./FreezeDialog";
+import { refreshEnvironments } from "./refresh";
 import styles from "./EnvironmentScreen.module.css";
 
 const back = (
@@ -95,6 +96,8 @@ export function EnvironmentScreen() {
           </span>
         </p>
 
+        {env.pendingChange && <PendingChange environment={env} change={env.pendingChange} now={now} />}
+
         <Section title="Rules">
           {rules.length === 0 ? (
             <p className={styles.muted}>No rules: any version can enter at any time.</p>
@@ -141,16 +144,9 @@ export function EnvironmentScreen() {
           <RunningHere environment={env} />
         </Section>
 
-        <p className={styles.source}>
-          Defined in {env.source.path} at <span className={styles.mono}>{env.source.commit}</span> · applied{" "}
-          <time dateTime={env.source.appliedAt} title={formatDayAndClock(env.source.appliedAt)}>
-            {formatRelative(env.source.appliedAt, now)}
-          </time>{" "}
-          by {env.source.appliedBy.name} ·{" "}
-          <a href={env.source.url} target="_blank" rel="noreferrer" className={styles.link}>
-            View file <ExternalLink aria-hidden="true" className={styles.linkIcon} />
-          </a>
-        </p>
+        <Section title="History">
+          <History name={env.name} now={now} />
+        </Section>
       </div>
     </Page>
   );
@@ -217,27 +213,114 @@ function RunningHere({ environment }: { environment: Environment }) {
   );
 }
 
-/** Only the actions the API allows. A freeze is live state, so it's the one change made here rather than in ras.yaml. */
+/** Only the actions the API allows. Editing opens the form; a freeze applies here and now. */
 function EnvironmentActions({ environment }: { environment: Environment }) {
   const queryClient = useQueryClient();
-
-  if (environment.availableActions.includes("freeze")) return <FreezeDialog environment={environment} />;
-  if (!environment.availableActions.includes("unfreeze")) return null;
+  const can = (action: Environment["availableActions"][number]) => environment.availableActions.includes(action);
 
   return (
-    <ConfirmDialog
-      tone="neutral"
-      title={`Unfreeze ${environment.name}?`}
-      description="Releases can enter again, within the environment's rules. Releases that were waiting continue from their next step."
-      confirmLabel={`Unfreeze ${environment.name}`}
-      onConfirm={async () => {
-        const next = await unfreezeEnvironment(environment.name);
-        queryClient.setQueryData(queryKeys.environment(environment.name), next);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.environments, exact: true });
-        toast({ title: `${environment.name} is open again`, tone: "success" });
-      }}
-      trigger={<Button>Unfreeze</Button>}
-    />
+    <>
+      {can("edit") && (
+        <Button asChild>
+          <Link to={`/environments/${environment.name}/edit`}>
+            <Pencil aria-hidden="true" /> Edit
+          </Link>
+        </Button>
+      )}
+      {can("freeze") && <FreezeDialog environment={environment} />}
+      {can("unfreeze") && (
+        <ConfirmDialog
+          tone="neutral"
+          title={`Unfreeze ${environment.name}?`}
+          description="Releases can enter again, within the environment's rules. Releases that were waiting continue from their next step."
+          confirmLabel={`Unfreeze ${environment.name}`}
+          onConfirm={async () => {
+            const next = await unfreezeEnvironment(environment.name);
+            queryClient.setQueryData(queryKeys.environment(environment.name), next);
+            refreshEnvironments(queryClient, environment.name);
+            toast({ title: `${environment.name} is open again`, tone: "success" });
+          }}
+          trigger={<Button>Unfreeze</Button>}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A change that loosens the rules, waiting for a second person. The one who asked
+ * can withdraw it; anyone else can approve or reject it.
+ */
+function PendingChange({ environment, change, now }: { environment: Environment; change: EnvironmentChange; now: number }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const mine = change.availableActions.includes("withdraw");
+  const relative = formatRelative(change.requestedAt, now);
+  const asked = relative === "now" ? "just now" : relative;
+
+  async function settle(action: () => Promise<Environment | null>, message: string) {
+    const next = await action();
+    refreshEnvironments(queryClient, environment.name);
+    toast({ title: message, tone: "success" });
+    if (next === null) void navigate("/environments");
+  }
+
+  return (
+    <Notice
+      tone="info"
+      title={mine ? "Your change is waiting for another person" : `${change.requestedBy.name} asks to ${change.kind === "delete" ? "delete" : "change"} ${environment.name}`}
+      action={
+        mine ? (
+          <Button onClick={() => void settle(() => withdrawEnvironmentChange(environment.name), "Change withdrawn")}>Withdraw</Button>
+        ) : (
+          <>
+            {change.availableActions.includes("reject") && (
+              <Button variant="ghost" onClick={() => void settle(() => rejectEnvironmentChange(environment.name), "Change rejected")}>
+                Reject
+              </Button>
+            )}
+            {change.availableActions.includes("approve") && (
+              <ConfirmDialog
+                tone="neutral"
+                title={`Approve ${change.requestedBy.name}'s change?`}
+                description={`${change.loosens.join(". ")}. It applies as soon as you approve.`}
+                confirmLabel="Approve"
+                onConfirm={() => settle(() => approveEnvironmentChange(environment.name), "Change approved")}
+                trigger={<Button>Approve</Button>}
+              />
+            )}
+          </>
+        )
+      }
+    >
+      {change.loosens.join(" · ")}. Asked {asked}. Loosening a rule needs a second person.
+    </Notice>
+  );
+}
+
+function History({ name, now }: { name: string; now: number }) {
+  const history = useEnvironmentHistory(name);
+  if (!history.data) return <Skeleton height="var(--space-12)" radius="md" />;
+  if (history.data.length === 0) return <p className={styles.muted}>No changes yet.</p>;
+
+  return (
+    <Card padding="none">
+      {history.data.slice(0, 6).map((r) => (
+        <p key={r.id} className={styles.history}>
+          <time dateTime={r.at} title={formatDayAndClock(r.at)} className={styles.when}>
+            {formatRelative(r.at, now)}
+          </time>
+          <span>
+            {r.summary}
+            <span className={styles.muted}>
+              {" "}
+              · {r.by.name}
+              {r.approvedBy && `, approved by ${r.approvedBy.name}`}
+            </span>
+          </span>
+        </p>
+      ))}
+    </Card>
   );
 }
 

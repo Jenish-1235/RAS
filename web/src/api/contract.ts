@@ -104,26 +104,37 @@ export type ConnectTargetResponse = {
 };
 
 /**
- * Targets that serve the same audience at the same risk, and the rules for
- * releasing there. Defined in ras.yaml and applied from Git, so the dashboard
- * reads environments but doesn't edit them. Only a freeze is set here: it is
- * live state, not configuration. The API lists environments in promotion order.
+ * What a person sets on an environment: its targets and its rules. Creating
+ * and editing send the whole spec; the API decides what applies at once.
  */
-export type Environment = {
-  name: string;
+export type EnvironmentSpec = {
+  /** Rings or regions, in order. An environment with one group shows no group names. */
+  groups: { name: string; targetIds: string[] }[];
   /** Environments a version must have succeeded in before it may enter this one. */
   requires: string[];
   approval: { by: string[] } | null;
   freezeWindows: FreezeWindow[];
-  /** Rings or regions, in the order they're listed. An environment with no groups has one, named after it. */
-  groups: { name: string; targetIds: string[] }[];
+};
+
+/**
+ * Targets that serve the same audience at the same risk, and the rules for
+ * releasing there. People and agents create and edit environments through the
+ * API. A change that tightens the rules applies at once; one that loosens them
+ * waits for a second person, and agents can never loosen them. The API lists
+ * environments in promotion order.
+ */
+export type Environment = EnvironmentSpec & {
+  name: string;
   /** Releases can enter an open environment. Targets that need attention are skipped either way. */
   status: "open" | "frozen";
   freeze: EnvironmentFreeze | null;
   /** The next scheduled freeze, worked out by the API from the windows. */
   nextFreeze: { window: string; startsAt: string } | null;
-  source: { path: string; commit: string; url: string; appliedAt: string; appliedBy: Actor };
-  availableActions: ("freeze" | "unfreeze")[];
+  changedAt: string;
+  changedBy: Actor;
+  /** At most one change waits at a time; a new loosening edit is refused until it's settled. */
+  pendingChange: EnvironmentChange | null;
+  availableActions: ("edit" | "delete" | "freeze" | "unfreeze")[];
 };
 
 /** A weekly window when releases can't enter, in the environment's own time zone: "Fri 18:00" to "Mon 08:00". */
@@ -136,6 +147,34 @@ export type EnvironmentFreeze =
 
 /** What a person gives when freezing an environment. A null until lasts until someone unfreezes it. */
 export type FreezeEnvironmentRequest = { reason: string; until: string | null };
+
+export type CreateEnvironmentRequest = EnvironmentSpec & { name: string };
+
+/** A change that loosens the rules, waiting for a second person. Actions are decided for the caller. */
+export type EnvironmentChange = {
+  id: string;
+  kind: "update" | "delete";
+  /** What loosens, in words: "Removes the weekend freeze". */
+  loosens: string[];
+  /** The spec it would apply; null for a delete. */
+  proposed: EnvironmentSpec | null;
+  requestedBy: Actor;
+  requestedAt: string;
+  availableActions: ("approve" | "reject" | "withdraw")[];
+};
+
+/** The result of an edit or delete: applied at once, or waiting as a change. */
+export type EnvironmentChangeResult = { environment: Environment | null; pendingChange: EnvironmentChange | null };
+
+/** One change to an environment, newest first in its history. */
+export type EnvironmentHistoryRecord = {
+  id: string;
+  at: string;
+  by: Actor;
+  summary: string;
+  /** Set when the change loosened the rules and someone else approved it. */
+  approvedBy: Actor | null;
+};
 
 /** A deployable unit with its own release.ras.yaml. */
 export type Service = {

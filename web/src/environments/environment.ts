@@ -1,4 +1,4 @@
-import type { Environment, Target, Workload } from "../api/contract";
+import type { Environment, Workload } from "../api/contract";
 import { formatDayAndClock } from "../lib/format";
 import type { StatusDotState } from "../ui/StatusDot";
 
@@ -56,9 +56,4 @@ export function versionsByGroup(environment: Environment, workloads: Workload[])
     const candidate = cells.find((c) => c.workload.candidate && c.workload.state === "progressing")?.workload.candidate;
     return { serviceId, summary, rolling: candidate ? `${candidate.version.tag} at ${candidate.weight}%` : null };
   });
-}
-
-/** A first ras.yaml from the connected targets, for an organisation with no environments yet. */
-export function starterConfig(targets: Target[]): string {
-  return ["environments:", "  production:", `    targets: [${targets.map((t) => t.name).join(", ")}]`].join("\n");
 }

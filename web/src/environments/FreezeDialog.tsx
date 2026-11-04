@@ -11,6 +11,7 @@ import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { toast } from "../ui/Toast";
 import styles from "./FreezeDialog.module.css";
+import { refreshEnvironments } from "./refresh";
 
 const durations = [
   { value: "open", label: "Until unfrozen", until: () => null },
@@ -61,7 +62,7 @@ export function FreezeDialog({ environment }: { environment: Environment }) {
     try {
       const next = await freezeEnvironment(environment.name, { reason: reason.trim(), until });
       queryClient.setQueryData(queryKeys.environment(environment.name), next);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.environments, exact: true });
+      refreshEnvironments(queryClient, environment.name);
       toast({ title: `${environment.name} is frozen`, tone: "success" });
       setOpen(false);
     } catch (error) {

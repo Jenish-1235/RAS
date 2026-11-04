@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Checkbox } from "../../ui/Checkbox";
 import { Field } from "../../ui/Field";
 import { Input } from "../../ui/Input";
 import { SearchInput } from "../../ui/SearchInput";
@@ -14,6 +15,7 @@ export function InputSection() {
   const [search, setSearch] = useState("");
   const [filledSearch, setFilledSearch] = useState("checkout-api");
   const [largeSearch, setLargeSearch] = useState("");
+  const [picked, setPicked] = useState({ fra: true, ams: false });
   const searchRef = useRef<HTMLInputElement>(null);
 
   // The caller binds the shortcut: "/" focuses the first search box, unless someone is typing.
@@ -102,6 +104,14 @@ export function InputSection() {
             onValueChange={() => {}}
             disabled
           />
+        </div>
+      </Specimen>
+      <Specimen label="Checkbox · unchecked, checked, disabled">
+        <div className={styles.checks}>
+          <Checkbox label="ams-dc1" checked={picked.ams} onCheckedChange={(ams) => setPicked({ ...picked, ams })} />
+          <Checkbox label="fra-dc1" checked={picked.fra} onCheckedChange={(fra) => setPicked({ ...picked, fra })} />
+          <Checkbox label="iad-dc1" note="In production" checked={false} onCheckedChange={() => {}} disabled />
+          <Checkbox label="lab" note="In staging" checked onCheckedChange={() => {}} disabled />
         </div>
       </Specimen>
       <Specimen label="Search · lg · 40">

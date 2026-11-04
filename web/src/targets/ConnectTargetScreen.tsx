@@ -21,7 +21,7 @@ import styles from "./ConnectTargetScreen.module.css";
 
 /** The kinds RAS connects today. Each card names its family (docs/design/0001-targets.md) until a family has enough kinds to need its own heading. */
 const kinds: { kind: TargetKind; family: TargetFamily; title: string; body: string }[] = [
-  { kind: "cloudflare", family: "platform", title: "Cloudflare Workers", body: "Paste a scoped API token. RAS deploys with Workers gradual deployments." },
+  { kind: "cloudflare", family: "platform", title: "Cloudflare", body: "Connect an account with a scoped API token. Runs Workers today, Containers next." },
   { kind: "bare-metal", family: "hosts", title: "Bare metal or VMs", body: "Run one command on each host, in a rack or a cloud. RAS deploys in host batches." },
 ];
 

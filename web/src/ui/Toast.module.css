@@ -1,0 +1,140 @@
+.viewport {
+  position: fixed;
+  bottom: var(--space-6);
+  left: 50%;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(24rem, calc(100vw - 2 * var(--space-4)));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  transform: translateX(-50%);
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-3);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-lg);
+  animation: toast-in var(--duration-slow) var(--ease-out);
+}
+
+.toast[data-state="closed"] {
+  animation: toast-out var(--duration-base) var(--ease-out) forwards;
+}
+
+/* Radix sets these while a pointer drags the toast down. */
+.toast[data-swipe="move"] {
+  transform: translateY(var(--radix-toast-swipe-move-y));
+}
+
+.toast[data-swipe="cancel"] {
+  transform: translateY(0);
+  transition: transform var(--duration-base) var(--ease-out);
+}
+
+.toast[data-swipe="end"] {
+  animation: swipe-out var(--duration-base) var(--ease-out) forwards;
+}
+
+/* Icon, title and close share one 24px line so they stay aligned. */
+.icon {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin-top: var(--space-1);
+}
+
+.success {
+  color: var(--success-fg);
+}
+
+.danger {
+  color: var(--accent-fg);
+}
+
+.content {
+  display: grid;
+  flex: 1;
+  gap: var(--space-0-5);
+  min-width: 0;
+  margin-top: var(--space-0-5);
+}
+
+.title {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.description {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+}
+
+.close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.close:hover {
+  background: var(--border-strong);
+  color: var(--fg);
+}
+
+.close:active {
+  transform: scale(0.98);
+}
+
+.close svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-3));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes swipe-out {
+  from {
+    transform: translateY(var(--radix-toast-swipe-end-y));
+  }
+  to {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}

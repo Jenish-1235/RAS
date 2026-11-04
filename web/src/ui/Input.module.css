@@ -1,0 +1,83 @@
+.root {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.control {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.control::placeholder {
+  color: var(--fg-subtle);
+  opacity: 1;
+}
+
+.control:hover:not(:disabled):not(:focus):not([aria-invalid="true"]) {
+  border-color: var(--fg-subtle);
+}
+
+.control:focus-visible {
+  border-color: var(--fg);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Stays red while focused, so the problem is still marked while it is being fixed. */
+.control[aria-invalid="true"] {
+  border-color: var(--accent);
+}
+
+/* Room for the alert icon. */
+.withAlert {
+  padding-right: var(--space-8);
+}
+
+.control:disabled {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--fg-disabled);
+  cursor: not-allowed;
+}
+
+.control:disabled::placeholder {
+  color: var(--fg-disabled);
+}
+
+/* Sizes */
+.md {
+  height: var(--control-md);
+  font-size: var(--text-sm);
+}
+
+.lg {
+  height: var(--control-lg);
+  font-size: var(--text-base);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.alert {
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  transform: translateY(-50%);
+  color: var(--accent-fg);
+  pointer-events: none;
+}

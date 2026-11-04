@@ -1,17 +1,27 @@
-import type { TargetKind } from "../api/contract";
+import type { Strategy, TargetKind, TargetStatus } from "../api/contract";
+import type { StatusDotState } from "../ui/StatusDot";
 
 /**
- * How a target's readiness reads as a status. Needs setup is a warning: it must be
- * fixed, but it isn't an incident. Unreachable is danger: RAS can't see the target.
+ * How a target's status reads. Needs attention is amber: it must be fixed, but it
+ * isn't an incident. Unreachable is red: RAS has lost the target.
  */
-export const readinessStatus = {
+export const targetStatus: Record<TargetStatus, { state: StatusDotState; label: string }> = {
+  connecting: { state: "idle", label: "Connecting" },
+  verifying: { state: "active", label: "Verifying" },
   ready: { state: "success", label: "Ready" },
-  "needs-setup": { state: "warning", label: "Needs setup" },
+  "needs-attention": { state: "warning", label: "Needs attention" },
   unreachable: { state: "danger", label: "Unreachable" },
-} as const;
+  paused: { state: "idle", label: "Paused" },
+};
 
 export const kindLabel: Record<TargetKind, string> = {
   kubernetes: "Kubernetes",
   "bare-metal": "Bare metal",
   cloudflare: "Cloudflare",
+};
+
+export const strategyLabel: Record<Strategy, string> = {
+  rolling: "Rolling",
+  "blue-green": "Blue-green",
+  canary: "Canary",
 };

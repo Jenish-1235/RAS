@@ -6,6 +6,7 @@ export const queryKeys = {
   workspace: ["workspace"],
   services: ["services"],
   targets: ["targets"],
+  target: (id: string) => ["targets", id],
   workloads: ["workloads"],
   releases: ["releases"],
   release: (id: string) => ["releases", id],
@@ -26,3 +27,14 @@ export const useRelease = (id: string) => useQuery({ queryKey: queryKeys.release
 
 export const useReleaseEvents = (id: string) =>
   useQuery({ queryKey: queryKeys.releaseEvents(id), queryFn: () => api.listReleaseEvents(id) });
+
+/** Polls while a new target is connecting or verifying, so the page follows the agent as it arrives. */
+export const useTarget = (id: string) =>
+  useQuery({
+    queryKey: queryKeys.target(id),
+    queryFn: () => api.getTarget(id),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "connecting" || status === "verifying" ? 1000 : false;
+    },
+  });

@@ -3,12 +3,23 @@
  * after a short delay, so every screen is designed against real loading states.
  * When the API exists, only the bodies of these functions change.
  */
-import type { Agent, AgentActionRecord, Release, ReleaseEvent, Service, Target, Workload, Workspace } from "./contract";
+import type {
+  Agent,
+  AgentActionRecord,
+  ConnectTargetRequest,
+  ConnectTargetResponse,
+  Release,
+  ReleaseEvent,
+  Service,
+  Target,
+  Workload,
+  Workspace,
+} from "./contract";
 import { agentActions, agents } from "./fixtures/agents";
 import { events } from "./fixtures/events";
 import { releases } from "./fixtures/releases";
 import { services } from "./fixtures/services";
-import { targets } from "./fixtures/targets";
+import { targetStore } from "./fixtures/targetStore";
 import { workloads } from "./fixtures/workloads";
 import { workspace } from "./fixtures/workspace";
 
@@ -27,7 +38,53 @@ export function listServices(): Promise<Service[]> {
 }
 
 export function listTargets(): Promise<Target[]> {
-  return respond(targets);
+  return respond(targetStore.list());
+}
+
+export function getTarget(id: string): Promise<Target | null> {
+  return respond(targetStore.get(id));
+}
+
+/**
+ * Target actions run against the sample-data store, so the connect flow and the
+ * target page can be tried end to end. They become API calls with the agent.
+ */
+export function connectTarget(request: ConnectTargetRequest): Promise<ConnectTargetResponse> {
+  return new Promise((resolve, reject) =>
+    setTimeout(() => {
+      try {
+        resolve(targetStore.connect(request));
+      } catch (error) {
+        reject(error);
+      }
+    }, fixtureLatencyMs),
+  );
+}
+
+export function verifyTarget(id: string): Promise<Target> {
+  return respond(targetStore.update(id, (t) => ({ ...t, lastSeenAt: new Date().toISOString() })));
+}
+
+export function pauseTarget(id: string): Promise<Target> {
+  return respond(
+    targetStore.update(id, (t) => ({
+      ...t,
+      status: "paused",
+      statusReason: "Paused by you. Releases skip this target until it's resumed.",
+      availableActions: ["verify", "resume", "disconnect"],
+    })),
+  );
+}
+
+export function resumeTarget(id: string): Promise<Target> {
+  return respond(
+    targetStore.update(id, (t) => ({ ...t, status: "ready", statusReason: null, availableActions: ["verify", "pause", "disconnect"] })),
+  );
+}
+
+export function disconnectTarget(id: string): Promise<void> {
+  targetStore.remove(id);
+  return respond(undefined);
 }
 
 export function listWorkloads(): Promise<Workload[]> {

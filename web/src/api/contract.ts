@@ -29,23 +29,36 @@ export type Version = {
  */
 export type ReleaseMode = "push" | "gitops";
 
-/** What a target is. Each kind has its own driver; every surface treats them alike. */
+/** What a target is. Each kind has its own driver; every surface treats them alike. See design 0001. */
 export type TargetKind = "kubernetes" | "bare-metal" | "cloudflare";
 
 /**
- * Whether RAS can release to a target right now. When it can't, the API gives the
- * reason and, when there is one, the exact fix, so no surface needs per-kind knowledge.
+ * connecting: join token issued, waiting for the agent. verifying: checks running.
+ * needs-attention: a check failed. paused: a person paused releases here.
+ * Releases deploy only to ready targets.
  */
-export type TargetReadiness =
-  | { status: "ready" }
-  | { status: "needs-setup"; reason: string; fix: string | null }
-  | { status: "unreachable"; reason: string };
+export type TargetStatus = "connecting" | "verifying" | "ready" | "needs-attention" | "unreachable" | "paused";
+
+/** One verification the driver ran. A failed check carries the exact fix when there is one. */
+export type TargetCheck = {
+  name: string;
+  result: "pass" | "warn" | "fail" | "pending";
+  detail: string;
+  fix: string | null;
+};
+
+/** A strategy the target can run, with a note when it runs in a limited way. */
+export type TargetCapability = {
+  strategy: Strategy;
+  note: string | null;
+};
+
+export type TargetAction = "verify" | "pause" | "resume" | "disconnect";
 
 /**
- * A place RAS deploys to: a Kubernetes cluster (Argo Rollouts), a set of bare-metal
- * hosts (ras-agent on each host), or Cloudflare Workers (gradual deployments).
- * Structured facts (provider, region, ring) live in labels; location and driver are
- * written for people.
+ * A place RAS deploys to: a Kubernetes cluster or bare-metal hosts reached through
+ * ras-agent, or a Cloudflare account reached through a scoped API token. Structured
+ * facts (provider, region, ring) live in labels; location and driver are for people.
  */
 export type Target = {
   id: string;
@@ -55,10 +68,31 @@ export type Target = {
   /** "AWS eu-west-1", "Frankfurt DC1 · 8 hosts", "Cloudflare global network". */
   location: string;
   labels: Record<string, string>;
-  readiness: TargetReadiness;
-  /** What does the work there: "Argo Rollouts 1.8.3", "ras-agent 0.4.1 on 8 of 8 hosts". */
+  status: TargetStatus;
+  /** Why it can't take releases, in plain words. Null when ready. */
+  statusReason: string | null;
+  /** What does the work there: "Argo Rollouts 1.8.3", "systemd on 8 hosts". */
   driver: string;
-  lastSeenAt: string;
+  /** Null for Cloudflare, which has no agent. */
+  agent: { version: string; connectedAt: string } | null;
+  checks: TargetCheck[];
+  capabilities: TargetCapability[];
+  lastSeenAt: string | null;
+  /** Decided by the API for the caller. */
+  availableActions: TargetAction[];
+};
+
+/** What the person gives when connecting a target. Cloudflare needs its credentials up front. */
+export type ConnectTargetRequest =
+  | { kind: "kubernetes" | "bare-metal"; name: string; location: string }
+  | { kind: "cloudflare"; name: string; location: string; accountId: string; apiToken: string };
+
+/** The new target and, for agent targets, the commands that install the agent with its one-time join token. */
+export type ConnectTargetResponse = {
+  target: Target;
+  install: { label: string; command: string }[];
+  /** When the join token stops working. Null for Cloudflare. */
+  tokenExpiresAt: string | null;
 };
 
 /** A deployable unit with its own release.ras.yaml. */

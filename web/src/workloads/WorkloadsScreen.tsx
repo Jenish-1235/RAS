@@ -81,7 +81,7 @@ export function WorkloadsScreen() {
                   <span className={styles.targetName}>
                     <KindIcon kind={target.kind} className={styles.kind} />
                     {target.name}
-                    {target.readiness.status !== "ready" && <StatusDot state="warning" />}
+                    {target.status !== "ready" && <StatusDot state={target.status === "unreachable" ? "danger" : "warning"} />}
                   </span>
                 </th>
               ))}

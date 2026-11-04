@@ -1,0 +1,141 @@
+.steps {
+  display: flex;
+  gap: var(--space-6);
+  margin: 0 0 var(--space-8);
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.stepNumber {
+  display: grid;
+  place-items: center;
+  width: var(--control-xs);
+  height: var(--control-xs);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.current {
+  color: var(--fg);
+}
+
+.current .stepNumber {
+  border-color: var(--fg);
+}
+
+.done .stepNumber {
+  border-color: var(--fg-subtle);
+  background: var(--surface-3);
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.kinds {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg-muted);
+}
+
+.cardTitle {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg-muted);
+}
+
+.kind {
+  display: grid;
+  grid-template-columns: var(--icon-lg) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+}
+
+.kind:hover {
+  background: var(--surface-2);
+}
+
+.selected {
+  border-color: var(--fg-muted);
+  background: var(--surface-2);
+}
+
+.kind:has(.radio:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The radio stays in the page for keyboards and screen readers; the card shows the choice. */
+.radio {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kindIcon {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  color: var(--fg-muted);
+}
+
+.kindText {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.kindTitle {
+  font-weight: var(--weight-medium);
+}
+
+.kindBody {
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+.next,
+.note {
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

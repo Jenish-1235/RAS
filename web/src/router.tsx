@@ -6,6 +6,8 @@ import { DesignSystemPage } from "./design-system/DesignSystemPage";
 import { OverviewScreen } from "./overview/OverviewScreen";
 import { ReleaseScreen } from "./releases/ReleaseScreen";
 import { ReleasesScreen } from "./releases/ReleasesScreen";
+import { ConnectTargetScreen } from "./targets/ConnectTargetScreen";
+import { TargetScreen } from "./targets/TargetScreen";
 import { TargetsScreen } from "./targets/TargetsScreen";
 import { WorkloadsScreen } from "./workloads/WorkloadsScreen";
 
@@ -18,6 +20,8 @@ export const router = createBrowserRouter([
       { path: "/releases/:releaseId", element: <ReleaseScreen /> },
       { path: "/workloads", element: <WorkloadsScreen /> },
       { path: "/targets", element: <TargetsScreen /> },
+      { path: "/targets/connect", element: <ConnectTargetScreen /> },
+      { path: "/targets/:kind/:name", element: <TargetScreen /> },
       { path: "/agents", element: <AgentsScreen /> },
       { path: "/design-system", element: <DesignSystemPage /> },
       { path: "*", element: <NotFound /> },

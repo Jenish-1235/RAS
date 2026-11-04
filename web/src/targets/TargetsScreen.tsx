@@ -1,20 +1,29 @@
-import { Copy } from "lucide-react";
+import { ChevronRight, Plus, Server } from "lucide-react";
+import { Link } from "react-router";
 import type { Target } from "../api/contract";
 import { useTargets } from "../api/queries";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
+import { EmptyState } from "../ui/EmptyState";
 import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
 import { Skeleton } from "../ui/Skeleton";
 import { StatusDot } from "../ui/StatusDot";
-import { toast } from "../ui/Toast";
 import { KindIcon } from "./KindIcon";
-import { readinessStatus } from "./target";
+import { targetStatus } from "./target";
 import styles from "./TargetsScreen.module.css";
 
-/** Every place RAS deploys to. What can't take a release comes first, with its fix. */
+const connect = (
+  <Button asChild variant="neutral">
+    <Link to="/targets/connect">
+      <Plus aria-hidden="true" /> Connect target
+    </Link>
+  </Button>
+);
+
+/** Every place RAS deploys to. Targets that can't take releases come first. */
 export function TargetsScreen() {
   const targets = useTargets();
   const now = useNow();
@@ -22,7 +31,7 @@ export function TargetsScreen() {
   if (targets.isError) {
     return (
       <Page>
-        <PageHeader title="Targets" documentTitle="Targets" />
+        <PageHeader title="Targets" documentTitle="Targets" actions={connect} />
         <Notice tone="danger" title="Couldn't load targets" action={<Button onClick={() => void targets.refetch()}>Try again</Button>}>
           {targets.error.message}
         </Notice>
@@ -31,79 +40,51 @@ export function TargetsScreen() {
   }
 
   const all = targets.data;
-  const problems = all?.filter((t) => t.readiness.status !== "ready") ?? [];
+  const ready = all?.filter((t) => t.status === "ready").length ?? 0;
+  // Anything that isn't taking releases reads first; the rest keep their order.
+  const sorted = all && [...all.filter((t) => t.status !== "ready"), ...all.filter((t) => t.status === "ready")];
 
   return (
     <Page>
-      <PageHeader
-        title="Targets"
-        documentTitle="Targets"
-        meta={all && `${all.length - problems.length} of ${all.length} ready`}
-      />
+      <PageHeader title="Targets" documentTitle="Targets" meta={all && `${ready} of ${all.length} ready`} actions={connect} />
 
-      {!all ? (
+      {!sorted ? (
         <Skeleton height="var(--space-16)" radius="md" />
+      ) : sorted.length === 0 ? (
+        <EmptyState icon={<Server />} title="No targets yet" action={connect}>
+          Connect a Kubernetes cluster, bare-metal hosts or a Cloudflare account. Releases deploy to targets.
+        </EmptyState>
       ) : (
-        <div className={styles.stack}>
-          {problems.map((target) => (
-            <Problem key={target.id} target={target} />
+        <Card padding="none">
+          {sorted.map((target) => (
+            <TargetLine key={target.id} target={target} now={now} />
           ))}
-          <Card padding="none">
-            {all.map((target) => {
-              const status = readinessStatus[target.readiness.status];
-              return (
-                <div key={target.id} className={styles.row}>
-                  <KindIcon kind={target.kind} className={styles.icon} />
-                  <span className={styles.name}>{target.name}</span>
-                  <span className={styles.muted}>{target.location}</span>
-                  <span className={styles.muted}>{target.driver}</span>
-                  <span className={styles.status}>
-                    <StatusDot state={status.state} />
-                    {status.label}
-                  </span>
-                  <time className={styles.seen} dateTime={target.lastSeenAt} title={`Last seen ${formatDayAndClock(target.lastSeenAt)}`}>
-                    {formatRelative(target.lastSeenAt, now)}
-                  </time>
-                </div>
-              );
-            })}
-          </Card>
-        </div>
+        </Card>
       )}
     </Page>
   );
 }
 
-/** A target that can't take releases: why, and the exact fix when there is one. */
-function Problem({ target }: { target: Target }) {
-  const { readiness } = target;
-  if (readiness.status === "ready") return null;
-  const fix = readiness.status === "needs-setup" ? readiness.fix : null;
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({ title: "Command copied", tone: "success" });
-    } catch {
-      toast({ title: "Couldn't copy", description: "Select the command and copy it by hand.", tone: "danger" });
-    }
-  }
+function TargetLine({ target, now }: { target: Target; now: number }) {
+  const status = targetStatus[target.status];
 
   return (
-    <Card padding="lg" className={styles.problem}>
-      <p className={styles.problemHead}>
-        <StatusDot state={readinessStatus[readiness.status].state} />
-        <span className={styles.name}>{target.name}</span>
-        <span className={styles.muted}>{readiness.reason}</span>
-      </p>
-      {fix && (
-        <div className={styles.fix}>
-          <pre className={styles.command}>{fix}</pre>
-          <Button iconOnly size="sm" variant="ghost" aria-label="Copy command" onClick={() => void copy(fix)}>
-            <Copy aria-hidden="true" />
-          </Button>
-        </div>
-      )}
-    </Card>
+    <Link to={`/targets/${target.id}`} className={styles.line}>
+      <KindIcon kind={target.kind} className={styles.icon} />
+      <span className={styles.name}>{target.name}</span>
+      <span className={styles.muted}>{target.statusReason ?? target.location}</span>
+      <span className={styles.status}>
+        <StatusDot state={status.state} />
+        {status.label}
+      </span>
+      <span className={styles.seen}>
+        {target.lastSeenAt && (
+          <time dateTime={target.lastSeenAt} title={`Last seen ${formatDayAndClock(target.lastSeenAt)}`}>
+            {formatRelative(target.lastSeenAt, now)}
+          </time>
+        )}
+      </span>
+      <ChevronRight className={styles.chevron} aria-hidden="true" />
+    </Link>
   );
 }

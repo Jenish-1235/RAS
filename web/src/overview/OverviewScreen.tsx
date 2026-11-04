@@ -40,7 +40,7 @@ export function OverviewScreen() {
     .filter((r) => !isActive(r) && !needsYou(r))
     .sort((a, b) => Date.parse(b.finishedAt ?? b.startedAt) - Date.parse(a.finishedAt ?? a.startedAt));
   const rolledBackToday = all.filter((r) => isRolledBack(r) && utcDay(r.startedAt) === utcDay(now)).length;
-  const blocked = (targets.data ?? []).filter((t) => t.readiness.status !== "ready");
+  const blocked = (targets.data ?? []).filter((t) => t.status === "needs-attention" || t.status === "unreachable");
 
   const title =
     attention.length === 0
@@ -150,16 +150,14 @@ function AttentionItem({ release, primary }: { release: Release; primary: boolea
 
 /** A target that can't take releases, in one line. Only shown when something is wrong. */
 function TargetIssue({ target }: { target: Target }) {
-  const { readiness } = target;
-  if (readiness.status === "ready") return null;
 
   return (
     <p className={styles.targetIssue}>
-      <StatusDot state={readiness.status === "unreachable" ? "danger" : "warning"} />
+      <StatusDot state={target.status === "unreachable" ? "danger" : "warning"} />
       <span>
-        <strong className={styles.name}>{target.name}</strong> {readiness.reason}
+        <strong className={styles.name}>{target.name}</strong> {target.statusReason}
       </span>
-      <Link to="/targets" className={styles.more}>
+      <Link to={`/targets/${target.id}`} className={styles.more}>
         Fix
       </Link>
     </p>

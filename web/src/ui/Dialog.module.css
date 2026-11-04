@@ -1,0 +1,103 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  background: var(--overlay);
+  /* No blur token exists; a light blur keeps the page legible as context. */
+  backdrop-filter: blur(2px);
+}
+
+.overlay[data-state="open"] {
+  animation: fadeIn var(--duration-base) var(--ease-out);
+}
+
+.overlay[data-state="closed"] {
+  animation: fadeOut var(--duration-fast) var(--ease-out) forwards;
+}
+
+.content {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: var(--z-modal);
+  width: min(28rem, calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--space-8));
+  overflow-y: auto;
+  padding: var(--space-6);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--elev-lg);
+  color: var(--fg);
+  transform: translate(-50%, -50%);
+}
+
+.content:focus {
+  outline: none;
+}
+
+.content[data-state="open"] {
+  animation: popIn var(--duration-base) var(--ease-out);
+}
+
+.content[data-state="closed"] {
+  animation: popOut var(--duration-fast) var(--ease-out) forwards;
+}
+
+/* Room on the right so a long title never runs under the close button. */
+.header {
+  padding-right: var(--space-8);
+}
+
+.title {
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+
+.description {
+  margin-top: var(--space-1-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+}
+
+.close {
+  position: absolute;
+  top: var(--space-5);
+  right: var(--space-5);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fadeOut {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.96);
+  }
+}
+
+@keyframes popOut {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.96);
+  }
+}

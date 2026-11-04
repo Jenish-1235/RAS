@@ -1,6 +1,15 @@
 import { ButtonSection } from "./sections/ButtonSection";
 import { ColorSection } from "./sections/ColorSection";
+import { DialogSection } from "./sections/DialogSection";
+import { FeedbackSection } from "./sections/FeedbackSection";
+import { InputSection } from "./sections/InputSection";
+import { MenuSection } from "./sections/MenuSection";
+import { NavigationSection } from "./sections/NavigationSection";
+import { PageSection } from "./sections/PageSection";
 import { ShapeSection } from "./sections/ShapeSection";
+import { StatesSection } from "./sections/StatesSection";
+import { StatusSection } from "./sections/StatusSection";
+import { SurfaceSection } from "./sections/SurfaceSection";
 import { TypeSection } from "./sections/TypeSection";
 import { Eyebrow } from "../ui/Eyebrow";
 import styles from "./DesignSystemPage.module.css";
@@ -24,6 +33,15 @@ export function DesignSystemPage() {
       <TypeSection />
       <ShapeSection />
       <ButtonSection />
+      <StatusSection />
+      <SurfaceSection />
+      <InputSection />
+      <NavigationSection />
+      <MenuSection />
+      <DialogSection />
+      <FeedbackSection />
+      <StatesSection />
+      <PageSection />
     </div>
   );
 }

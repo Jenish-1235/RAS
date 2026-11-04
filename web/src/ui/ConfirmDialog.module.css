@@ -1,0 +1,17 @@
+/* Matches Field's error line, so every inline error in the app looks the same. */
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  margin-top: var(--space-4);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--accent-fg);
+}
+
+/* As tall as one line of text, so the icon centers on the first line. */
+.errorIcon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--leading-sm);
+}

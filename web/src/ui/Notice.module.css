@@ -1,0 +1,78 @@
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+
+/* Centers the 16px icon on the title's 20px line. */
+.icon {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin-top: var(--space-0-5);
+}
+
+.content {
+  display: grid;
+  flex: 1 1 240px;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.body {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--fg-muted);
+}
+
+/* Wraps under the text on narrow widths, lined up with the title. */
+.action {
+  flex: none;
+  align-self: center;
+  margin-inline-start: calc(var(--icon-md) + var(--space-3));
+}
+
+/* Tones */
+.info {
+  background: var(--info-tint);
+}
+
+.info .icon {
+  color: var(--info-fg);
+}
+
+.success {
+  background: var(--success-tint);
+}
+
+.success .icon {
+  color: var(--success-fg);
+}
+
+.warning {
+  background: var(--warning-tint);
+}
+
+.warning .icon {
+  color: var(--warning-fg);
+}
+
+.danger {
+  background: var(--accent-tint);
+  border-color: var(--accent-tint-border);
+}
+
+.danger .icon {
+  color: var(--accent-fg);
+}

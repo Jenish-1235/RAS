@@ -1,0 +1,79 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: 20px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+/* Each tone sets --badge-dot so the dot and its halo share one color. */
+.neutral {
+  --badge-dot: var(--fg-subtle);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--fg-muted);
+}
+
+.accent {
+  --badge-dot: var(--accent);
+  background: var(--accent-tint);
+  border-color: var(--accent-tint-border);
+  color: var(--accent-fg);
+}
+
+/* No per-tone tint borders exist yet, so these keep the base transparent edge: a grey one reads as a dirty halo on the tint. */
+.success {
+  --badge-dot: var(--success);
+  background: var(--success-tint);
+  color: var(--success-fg);
+}
+
+.warning {
+  --badge-dot: var(--warning);
+  background: var(--warning-tint);
+  color: var(--warning-fg);
+}
+
+.info {
+  --badge-dot: var(--info);
+  background: var(--info-tint);
+  color: var(--info-fg);
+}
+
+.dot {
+  position: relative;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--badge-dot);
+}
+
+/* The halo rests invisible, so reduced motion (one instant run) leaves a plain dot. */
+.pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--badge-dot);
+  opacity: 0;
+  animation: halo var(--duration-pulse) var(--ease-out) infinite;
+}
+
+@keyframes halo {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.75);
+  }
+}

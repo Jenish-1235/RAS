@@ -5,6 +5,7 @@ import { utcDay } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { isActive, isRolledBack, needsYou, waitingApproval } from "../releases/release";
 import { ReleaseLine } from "../releases/ReleaseLine";
+import { needsAttention } from "../targets/target";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { Notice } from "../ui/Notice";
@@ -40,7 +41,7 @@ export function OverviewScreen() {
     .filter((r) => !isActive(r) && !needsYou(r))
     .sort((a, b) => Date.parse(b.finishedAt ?? b.startedAt) - Date.parse(a.finishedAt ?? a.startedAt));
   const rolledBackToday = all.filter((r) => isRolledBack(r) && utcDay(r.startedAt) === utcDay(now)).length;
-  const blocked = (targets.data ?? []).filter((t) => t.status === "needs-attention" || t.status === "unreachable");
+  const blocked = (targets.data ?? []).filter(needsAttention);
 
   const title =
     attention.length === 0

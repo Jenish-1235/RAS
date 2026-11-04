@@ -4,7 +4,7 @@ import { useReleases, useServices, useTargets, useWorkloads } from "../api/queri
 import { cx } from "../lib/cx";
 import { isRolledBack } from "../releases/release";
 import { KindIcon } from "../targets/KindIcon";
-import { kindLabel } from "../targets/target";
+import { kindLabel, targetStatus } from "../targets/target";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { Notice } from "../ui/Notice";
@@ -83,7 +83,7 @@ export function WorkloadsScreen() {
                   <span className={styles.targetName}>
                     <KindIcon kind={target.kind} className={styles.kind} />
                     {target.name}
-                    {target.status !== "ready" && <StatusDot state={target.status === "unreachable" ? "danger" : "warning"} />}
+                    {target.status !== "ready" && <StatusDot state={targetStatus[target.status].state} />}
                   </span>
                 </th>
               ))}

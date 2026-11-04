@@ -1,4 +1,4 @@
-import type { Strategy, TargetFamily, TargetKind, TargetStatus } from "../api/contract";
+import type { Strategy, Target, TargetFamily, TargetKind, TargetStatus } from "../api/contract";
 import type { StatusDotState } from "../ui/StatusDot";
 
 /**
@@ -13,6 +13,11 @@ export const targetStatus: Record<TargetStatus, { state: StatusDotState; label: 
   unreachable: { state: "danger", label: "Unreachable" },
   paused: { state: "idle", label: "Paused" },
 };
+
+/** A target a person must fix before releases reach it again. Paused is a choice, so it doesn't count. */
+export function needsAttention(target: Target): boolean {
+  return target.status === "needs-attention" || target.status === "unreachable";
+}
 
 export const kindLabel: Record<TargetKind, string> = {
   "bare-metal": "Bare metal",

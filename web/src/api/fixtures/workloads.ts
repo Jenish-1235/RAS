@@ -47,4 +47,8 @@ export const workloads: Workload[] = [
   steady("payments", "k8s/eu-west-1", "gitops", v.payments582),
   steady("payments", "k8s/us-east-1", "gitops", v.payments582),
   steady("payments", "k8s/asia-south1", "gitops", v.payments582),
+  steady("payments", "metal/fra-dc1", "gitops", v.payments582),
+
+  // edge-router: a Cloudflare Worker, 3.4.0 finished its gradual deployment this morning.
+  steady("edge-router", "cloudflare/edge", "push", v.edge340),
 ];

@@ -1,0 +1,27 @@
+.bar {
+  display: flex;
+  gap: var(--space-0-5);
+  width: 100%;
+}
+
+.segment {
+  flex: 1;
+  height: var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--surface-3);
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--fg-subtle);
+}
+
+.progressing .fill {
+  background: var(--info);
+}
+
+.rolled-back .fill {
+  background: var(--accent);
+}

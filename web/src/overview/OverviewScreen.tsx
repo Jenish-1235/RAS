@@ -1,313 +1,181 @@
-import { ChevronRight, Rocket } from "lucide-react";
-import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { Agent, Release, Workspace } from "../api/contract";
-import { useAgents, useReleases, useTargets, useWorkspace } from "../api/queries";
-import { formatDay, formatDayAndClock, formatRelative, utcDay } from "../lib/format";
+import type { Release, Target } from "../api/contract";
+import { useReleases, useTargets, useWorkspace } from "../api/queries";
+import { utcDay } from "../lib/format";
 import { useNow } from "../lib/useNow";
-import { isActive, isRolledBack, needsYou, statusOf } from "../releases/release";
-import { TriggerLabel } from "../releases/TriggerLabel";
-import { VersionTag } from "../releases/VersionTag";
-import { WaveRail } from "../releases/WaveRail";
+import { isActive, isRolledBack, needsYou, waitingApproval } from "../releases/release";
+import { ReleaseLine } from "../releases/ReleaseLine";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
-import { EmptyState } from "../ui/EmptyState";
-import { Eyebrow } from "../ui/Eyebrow";
 import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
 import { Skeleton } from "../ui/Skeleton";
-import { Status } from "../ui/Status";
-import { NeedsYouCard } from "./NeedsYouCard";
-import { OverviewAside } from "./OverviewAside";
+import { StatusDot } from "../ui/StatusDot";
 import styles from "./OverviewScreen.module.css";
 
-const dayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const recentCount = 5;
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
-function summaryTitle(count: number): string {
-  if (count === 0) return "Nothing needs you";
-  return count === 1 ? "1 release needs you" : `${count} releases need you`;
-}
-
-function agentsFact(agents: Agent[], workspace: Workspace | undefined): string {
-  const total = plural(agents.length, "agent", "agents");
-  if (workspace?.agentsFrozen) return `${total}, all frozen`;
-  return `${total}, ${agents.filter((a) => a.status === "active").length} active`;
-}
-
-function summaryMeta(releases: Release[], agents: Agent[] | undefined, workspace: Workspace | undefined, now: number) {
-  const today = utcDay(now);
-  const inProgress = releases.filter(isActive).length;
-  const rolledBackToday = releases.filter(
-    (r) => isRolledBack(r) && r.finishedAt !== null && utcDay(r.finishedAt) === today,
-  ).length;
-  return [
-    `${inProgress} in progress`,
-    rolledBackToday > 0 && `${rolledBackToday} rolled back today`,
-    agents && agentsFact(agents, workspace),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/** "/": what needs a person first, then what's moving, then what just finished. */
+/** Home: does anything need me, what's rolling out, and what changed recently. */
 export function OverviewScreen() {
-  const now = useNow();
-  const workspace = useWorkspace();
   const releases = useReleases();
-  const agents = useAgents();
+  const targets = useTargets();
+  const workspace = useWorkspace();
+  const now = useNow();
 
-  const eyebrow = [workspace.data?.environment, dayFormat.format(now)].filter(Boolean).join(" · ");
-
-  let title: ReactNode = <Skeleton width="280px" height="28px" />;
-  let meta: ReactNode = <Skeleton width="320px" height="12px" />;
   if (releases.isError) {
-    title = "Overview";
-    meta = undefined;
-  } else if (releases.data) {
-    title = summaryTitle(releases.data.filter(needsYou).length);
-    meta = summaryMeta(releases.data, agents.data, workspace.data, now);
+    return (
+      <Page>
+        <PageHeader title="Overview" documentTitle="Overview" />
+        <Notice tone="danger" title="Couldn't load releases" action={<Button onClick={() => void releases.refetch()}>Try again</Button>}>
+          {releases.error.message}
+        </Notice>
+      </Page>
+    );
   }
+
+  if (!releases.data) return <OverviewSkeleton />;
+
+  const all = releases.data;
+  const attention = all.filter(needsYou);
+  const rolling = all.filter((r) => r.status === "progressing");
+  const recent = all
+    .filter((r) => !isActive(r) && !needsYou(r))
+    .sort((a, b) => Date.parse(b.finishedAt ?? b.startedAt) - Date.parse(a.finishedAt ?? a.startedAt));
+  const rolledBackToday = all.filter((r) => isRolledBack(r) && utcDay(r.startedAt) === utcDay(now)).length;
+  const blocked = (targets.data ?? []).filter((t) => t.readiness.status !== "ready");
+
+  const title =
+    attention.length === 0
+      ? "Nothing needs you"
+      : `${attention.length} ${attention.length === 1 ? "release needs" : "releases need"} you`;
+  const facts = [
+    workspace.data && workspace.data.environment.charAt(0).toUpperCase() + workspace.data.environment.slice(1),
+    `${rolling.length} rolling out`,
+    rolledBackToday > 0 ? `${rolledBackToday} rolled back today` : null,
+  ].filter(Boolean);
 
   return (
     <Page>
-      <PageHeader eyebrow={eyebrow} title={title} meta={meta} documentTitle="Overview" />
-      <div className={styles.overview}>
-        <div className={styles.layout}>
-          {releases.isPending ? (
-            <MainSkeleton />
-          ) : releases.isError ? (
-            <div className={styles.main}>
-              <Notice
-                tone="danger"
-                title="Couldn't load releases"
-                action={
-                  <Button loading={releases.isFetching} onClick={() => void releases.refetch()}>
-                    Try again
-                  </Button>
-                }
-              >
-                {releases.error.message} Nothing about your releases changed; only this page couldn't read them.
-              </Notice>
-            </div>
-          ) : releases.data.length === 0 ? (
-            <div className={styles.main}>
-              <Card padding="none">
-                <EmptyState icon={<Rocket />} title="No releases yet">
-                  Run ras apply, or let an agent start one through MCP. Releases show up here as they move through their
-                  waves.
-                </EmptyState>
-              </Card>
-            </div>
+      <PageHeader title={title} meta={facts.join(" · ")} documentTitle="Overview" />
+
+      <div className={styles.sections}>
+        {attention.length > 0 && (
+          <Card padding="none">
+            <ul className={styles.attention}>
+              {attention.map((release, i) => (
+                <AttentionItem key={release.id} release={release} primary={i === 0} />
+              ))}
+            </ul>
+          </Card>
+        )}
+
+        {blocked.map((target) => (
+          <TargetIssue key={target.id} target={target} />
+        ))}
+
+        <section aria-labelledby="rolling-title" className={styles.section}>
+          <h2 id="rolling-title" className={styles.heading}>
+            Rolling out
+          </h2>
+          {rolling.length === 0 ? (
+            <p className={styles.quiet}>Nothing is rolling out right now.</p>
           ) : (
-            <Releases releases={releases.data} now={now} />
+            <Card padding="none">
+              {rolling.map((r) => (
+                <ReleaseLine key={r.id} release={r} now={now} />
+              ))}
+            </Card>
           )}
-          <OverviewAside now={now} />
-        </div>
+        </section>
+
+        {recent.length > 0 && (
+          <section aria-labelledby="recent-title" className={styles.section}>
+            <div className={styles.headingRow}>
+              <h2 id="recent-title" className={styles.heading}>
+                Recently finished
+              </h2>
+              <Link to="/releases" className={styles.more}>
+                All releases
+              </Link>
+            </div>
+            <Card padding="none">
+              {recent.map((r) => (
+                <ReleaseLine key={r.id} release={r} now={now} />
+              ))}
+            </Card>
+          </section>
+        )}
       </div>
     </Page>
   );
 }
 
-function Section({ id, title, action, children }: { id: string; title: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section aria-labelledby={id} className={styles.section}>
-      <div className={styles.sectionHead}>
-        <Eyebrow id={id} role="heading" aria-level={2}>
-          {title}
-        </Eyebrow>
-        {action}
-      </div>
-      {children}
-    </section>
+/** A release waiting on a person, as one sentence and one action. */
+function AttentionItem({ release, primary }: { release: Release; primary: boolean }) {
+  const name = (
+    <strong className={styles.name}>
+      {release.serviceId} <span className={styles.version}>{release.version.tag}</span>
+    </strong>
   );
-}
-
-function Releases({ releases, now }: { releases: Release[]; now: number }) {
-  const targets = useTargets();
-  const waiting = releases.filter(needsYou);
-  // Releases waiting on a person are already in their own card above.
-  const moving = releases.filter((r) => isActive(r) && !needsYou(r));
-  const finished = releases
-    .filter((r): r is Release & { finishedAt: string } => r.finishedAt !== null)
-    .sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt))
-    .slice(0, recentCount);
-
-  const days = new Map<string, Array<Release & { finishedAt: string }>>();
-  for (const release of finished) {
-    const day = utcDay(release.finishedAt);
-    days.set(day, [...(days.get(day) ?? []), release]);
-  }
+  const waiting = waitingApproval(release);
+  const passed = release.waves.filter((w) => w.status === "completed").at(-1);
 
   return (
-    <div className={styles.main}>
-      <Section id="overview-needs-you" title="Needs you">
-        {waiting.length === 0 ? (
-          <Status
-            state="success"
-            label="No approvals or reverts waiting"
-            detail="Releases that need a decision from you show up here first."
-          />
+    <li className={styles.item}>
+      {/* A pending approval needs a person now; a revert is housekeeping, since traffic is already safe. */}
+      <StatusDot state={waiting ? "danger" : "warning"} />
+      <div className={styles.itemText}>
+        {waiting ? (
+          <>
+            <p>
+              {name} is waiting for approval to reach {waiting.wave.name}
+            </p>
+            {passed && <p className={styles.sub}>Every check passed in {passed.name}.</p>}
+          </>
         ) : (
-          waiting.map((release, i) => (
-            <NeedsYouCard key={release.id} release={release} targets={targets.data ?? []} first={i === 0} now={now} />
-          ))
+          <>
+            <p>
+              {name} was rolled back, but Git still declares it
+            </p>
+            {release.trigger.kind === "git" && (
+              <p className={styles.sub}>Revert {release.trigger.commit} so Git matches what's running.</p>
+            )}
+          </>
         )}
-      </Section>
-
-      <Section id="overview-in-progress" title="In progress">
-        <Card padding="none" className={styles.rowsCard}>
-          {moving.length === 0 ? (
-            <EmptyState icon={<Rocket />} title="Nothing in progress" size="sm">
-              Releases show up here while they move through their waves on their own.
-            </EmptyState>
-          ) : (
-            <ul className={styles.rows}>
-              {moving.map((release) => (
-                <ReleaseRow key={release.id} release={release} verb="started" time={release.startedAt} now={now} />
-              ))}
-            </ul>
-          )}
-        </Card>
-      </Section>
-
-      <Section
-        id="overview-finished"
-        title="Recently finished"
-        action={
-          <Button variant="ghost" size="sm" asChild>
-            <Link to="/releases">All releases</Link>
-          </Button>
-        }
-      >
-        <Card padding="none" className={styles.rowsCard}>
-          {finished.length === 0 ? (
-            <EmptyState icon={<Rocket />} title="Nothing finished yet" size="sm">
-              Completed and rolled-back releases show up here, newest first.
-            </EmptyState>
-          ) : (
-            <ul className={styles.days}>
-              {[...days].map(([day, group]) => (
-                <li key={day}>
-                  <Eyebrow role="heading" aria-level={3} className={styles.dayHead}>
-                    {formatDay(day, now)}
-                  </Eyebrow>
-                  <ul className={styles.rows}>
-                    {group.map((release) => (
-                      <ReleaseRow
-                        key={release.id}
-                        release={release}
-                        verb="finished"
-                        time={release.finishedAt}
-                        now={now}
-                      />
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </Section>
-    </div>
-  );
-}
-
-type ReleaseRowProps = {
-  release: Release;
-  verb: "started" | "finished";
-  time: string;
-  now: number;
-};
-
-function ReleaseRow({ release, verb, time, now }: ReleaseRowProps) {
-  return (
-    <li>
-      <Link to={`/releases/${release.id}`} className={styles.row}>
-        <Status {...statusOf(release)} className={styles.rowStatus} />
-        <span className={styles.rowIdentity}>
-          <span className={styles.service}>{release.serviceId}</span>
-          <span className={styles.rowVersion}>
-            <VersionTag tag={release.version.tag} from={release.replaces.tag} />
-          </span>
-        </span>
-        <span className={styles.rowRail}>
-          <WaveRail variant="compact" waves={release.waves} />
-        </span>
-        <span className={styles.rowMeta}>
-          <TriggerLabel trigger={release.trigger} />
-          <time dateTime={time} title={formatDayAndClock(time)} className={styles.time}>
-            {verb} {formatRelative(time, now)}
-          </time>
-        </span>
-        <ChevronRight className={styles.chevron} aria-hidden="true" />
-      </Link>
+      </div>
+      <Button asChild variant={primary && waiting ? "primary" : "secondary"}>
+        <Link to={`/releases/${release.id}`}>{waiting ? "Review" : "Open"}</Link>
+      </Button>
     </li>
   );
 }
 
-function MainSkeleton() {
+/** A target that can't take releases, in one line. Only shown when something is wrong. */
+function TargetIssue({ target }: { target: Target }) {
+  const { readiness } = target;
+  if (readiness.status === "ready") return null;
+
   return (
-    <div className={styles.main} role="group" aria-busy="true" aria-label="Loading releases">
-      <div className={styles.section}>
-        <div className={styles.sectionHead}>
-          <Skeleton width="72px" height="10px" />
-        </div>
-        <Card padding="none">
-          <div className={styles.needsHead}>
-            <div className={styles.needsTitle}>
-              <Skeleton width="200px" height="20px" />
-              <Skeleton width="160px" height="12px" />
-            </div>
-            <Skeleton width="180px" height="32px" />
-          </div>
-          <div className={styles.needsBlock}>
-            <Skeleton height="72px" radius="md" />
-          </div>
-          <div className={styles.needsBlock}>
-            <Skeleton width="64px" height="10px" />
-            <Skeleton height="12px" />
-            <Skeleton height="12px" />
-            <Skeleton height="12px" />
-          </div>
-          <div className={styles.needsActions}>
-            <Skeleton width="240px" height="12px" />
-            <Skeleton width="160px" height="32px" radius="md" />
-          </div>
-        </Card>
+    <p className={styles.targetIssue}>
+      <StatusDot state={readiness.status === "unreachable" ? "danger" : "warning"} />
+      <span>
+        <strong className={styles.name}>{target.name}</strong> {readiness.reason}
+      </span>
+      <Link to="/targets" className={styles.more}>
+        Fix
+      </Link>
+    </p>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <Page>
+      <div className={styles.skeleton} aria-busy="true" aria-label="Loading the overview">
+        <Skeleton width="40%" height="var(--leading-2xl)" />
+        <Skeleton width="28%" height="var(--leading-sm)" />
+        <Skeleton height="var(--space-16)" radius="md" />
+        <Skeleton height="var(--space-12)" radius="md" />
+        <Skeleton height="var(--space-12)" radius="md" />
       </div>
-      {[1, 2].map((section) => (
-        <div key={section} className={styles.section}>
-          <div className={styles.sectionHead}>
-            <Skeleton width="96px" height="10px" />
-          </div>
-          <Card padding="none">
-            <ul className={styles.rows}>
-              {[1, 2].map((row) => (
-                <li key={row} className={styles.row}>
-                  <span className={styles.rowStatus}>
-                    <Skeleton width="120px" height="12px" />
-                  </span>
-                  <span className={styles.rowIdentity}>
-                    <Skeleton width="110px" height="12px" />
-                    <Skeleton width="90px" height="10px" />
-                  </span>
-                  <span className={styles.rowRail}>
-                    <Skeleton height="10px" />
-                  </span>
-                  <span className={styles.rowMeta}>
-                    <Skeleton width="80px" height="10px" />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
-      ))}
-    </div>
+    </Page>
   );
 }

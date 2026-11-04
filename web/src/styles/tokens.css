@@ -147,6 +147,8 @@
 
   /* Layout. */
   --sidebar-width: 248px;
+  /* Lists and detail pages read in a calm column; only grids use the full width. */
+  --content-narrow: 920px;
   --content-max: 1180px;
   --aside-width: 380px;
   --measure: 65ch;

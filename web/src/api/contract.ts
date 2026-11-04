@@ -29,28 +29,35 @@ export type Version = {
  */
 export type ReleaseMode = "push" | "gitops";
 
-export type Provider = "aws" | "gcp" | "azure" | "on-prem";
+/** What a target is. Each kind has its own driver; every surface treats them alike. */
+export type TargetKind = "kubernetes" | "bare-metal" | "cloudflare";
 
+/**
+ * Whether RAS can release to a target right now. When it can't, the API gives the
+ * reason and, when there is one, the exact fix, so no surface needs per-kind knowledge.
+ */
 export type TargetReadiness =
   | { status: "ready" }
-  | { status: "argo-rollouts-missing" }
+  | { status: "needs-setup"; reason: string; fix: string | null }
   | { status: "unreachable"; reason: string };
 
-/** A place RAS deploys to. In v0 every target is a Kubernetes cluster running Argo Rollouts. */
+/**
+ * A place RAS deploys to: a Kubernetes cluster (Argo Rollouts), a set of bare-metal
+ * hosts (ras-agent on each host), or Cloudflare Workers (gradual deployments).
+ * Structured facts (provider, region, ring) live in labels; location and driver are
+ * written for people.
+ */
 export type Target = {
   id: string;
-  /** Short name people use for it: "eu-west-1", "internal". */
+  /** Short name people use for it: "eu-west-1", "fra-dc1", "edge". */
   name: string;
-  kind: "kubernetes";
-  provider: Provider;
-  region: string;
-  zone: string | null;
+  kind: TargetKind;
+  /** "AWS eu-west-1", "Frankfurt DC1 · 8 hosts", "Cloudflare global network". */
+  location: string;
   labels: Record<string, string>;
   readiness: TargetReadiness;
-  /** How RAS reaches the cluster: its own service account, or a kubeconfig held as a secret. */
-  connection: "in-cluster" | "kubeconfig";
-  /** Null when Argo Rollouts isn't installed. */
-  argoRolloutsVersion: string | null;
+  /** What does the work there: "Argo Rollouts 1.8.3", "ras-agent 0.4.1 on 8 of 8 hosts". */
+  driver: string;
   lastSeenAt: string;
 };
 
@@ -117,7 +124,8 @@ export type Wave = {
   rollouts: WaveRollout[];
 };
 
-export type Strategy = "canary" | "blue-green";
+/** rolling moves host batches on bare metal; weights are the share of hosts. */
+export type Strategy = "canary" | "blue-green" | "rolling";
 
 /** The release's progress on one target. Targets in the same wave progress in parallel. */
 export type WaveRollout = {

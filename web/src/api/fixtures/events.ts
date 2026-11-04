@@ -16,6 +16,8 @@ export const events: ReleaseEvent[] = [
   { id: "e-2207", releaseId: "r-0139", at: at("2026-11-03T09:09:00Z"), type: "step.applied", actor: system, summary: "EU canary at 25%." },
   { id: "e-2206", releaseId: "r-0142", at: at("2026-11-03T07:40:00Z"), type: "release.planned", actor: pipeline, summary: "checkout-api 2.3.0 planned in 3 waves, replacing 2.2.1." },
   { id: "e-2205", releaseId: "r-0139", at: at("2026-11-03T07:05:00Z"), type: "release.planned", actor: system, summary: "search-api 1.14.0 seen in Git at c9f1e2a, planned in 3 waves." },
+  { id: "e-2205b", releaseId: "r-0141", at: at("2026-11-03T06:52:00Z"), type: "release.completed", actor: system, summary: "edge-router 3.4.0 serves all traffic on the Cloudflare network." },
+  { id: "e-2205a", releaseId: "r-0141", at: at("2026-11-03T06:10:00Z"), type: "release.planned", actor: pipeline, summary: "edge-router 3.4.0 planned as a gradual deployment: 10%, 50%, 100%." },
   { id: "e-2204", releaseId: "r-0137", at: at("2026-11-02T14:10:00Z"), type: "release.completed", actor: system, summary: "payments 5.8.2 is live on every target." },
   { id: "e-2203", releaseId: "r-0137", at: at("2026-11-02T12:30:00Z"), type: "gate.approved", actor: priya, summary: "Approved ring-2." },
   { id: "e-2202", releaseId: "r-0137", at: at("2026-11-02T09:00:00Z"), type: "release.planned", actor: system, summary: "payments 5.8.2 seen in Git at 4b7d0e9, planned in 3 waves." },

@@ -15,6 +15,7 @@ const healthy = [errorRate(0.29, 0.31, "pass"), latency(310, 322, "pass")];
 // Each service has its own baseline, so evidence never reads as copied between releases.
 const webHealthy = [errorRate(0.11, 0.12, "pass"), latency(180, 184, "pass")];
 const searchHealthy = [errorRate(0.3, 0.33, "pass"), latency(240, 246, "pass")];
+const edgeHealthy = [errorRate(0.02, 0.02, "pass"), latency(18, 19, "pass")];
 const paymentsHealthy = [errorRate(0.05, 0.05, "pass"), latency(95, 98, "pass")];
 
 function step(weight: number, holdSeconds: number, status: StepStatus, checks: Check[] = []): Step {
@@ -159,6 +160,28 @@ export const releases: Release[] = [
     ],
   },
   {
+    id: "r-0141",
+    serviceId: "edge-router",
+    version: v.edge340,
+    replaces: v.edge332,
+    mode: "push",
+    trigger: { kind: "api", actor: pipeline },
+    status: "completed",
+    availableActions: [],
+    startedAt: at("2026-11-03T06:10:00Z"),
+    finishedAt: at("2026-11-03T06:52:00Z"),
+    waves: [
+      {
+        name: "ring-1",
+        status: "completed",
+        gates: [],
+        rollouts: [
+          rollout("cloudflare/edge", "canary", "completed", [10, 50, 100].map((w) => step(w, 600, "passed", edgeHealthy))),
+        ],
+      },
+    ],
+  },
+  {
     id: "r-0137",
     serviceId: "payments",
     version: v.payments582,
@@ -191,6 +214,7 @@ export const releases: Release[] = [
         rollouts: [
           rollout("k8s/us-east-1", "canary", "completed", canaryDone(1800)),
           rollout("k8s/asia-south1", "canary", "completed", canaryDone(1800)),
+          rollout("metal/fra-dc1", "rolling", "completed", [25, 50, 100].map((w) => step(w, 900, "passed", paymentsHealthy))),
         ],
       },
     ],

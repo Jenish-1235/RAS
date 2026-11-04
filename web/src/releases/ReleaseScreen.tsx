@@ -1,63 +1,58 @@
 import { ArrowLeft, SearchX } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useRelease, useTargets } from "../api/queries";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Button } from "../ui/Button";
-import { Card } from "../ui/Card";
 import { EmptyState } from "../ui/EmptyState";
 import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
-import { Status } from "../ui/Status";
-import { DecisionPanel } from "./DecisionPanel";
+import { Skeleton } from "../ui/Skeleton";
 import { EventLog } from "./EventLog";
 import { ReleaseActions } from "./ReleaseActions";
-import { ReleaseSkeleton } from "./ReleaseSkeleton";
-import { statusOf, waitingApproval } from "./release";
+import { ReleaseFocus } from "./ReleaseFocus";
 import { TriggerLabel } from "./TriggerLabel";
 import { VersionTag } from "./VersionTag";
-import { WaveRail } from "./WaveRail";
-import { WaveSection } from "./WaveSection";
+import { WaveList } from "./WaveList";
+import { WaveTrack } from "./WaveTrack";
 import styles from "./ReleaseScreen.module.css";
 
 const back = (
   <Button asChild variant="ghost" size="sm">
     <Link to="/releases">
-      <ArrowLeft aria-hidden="true" /> All releases
+      <ArrowLeft aria-hidden="true" /> Releases
     </Link>
   </Button>
 );
 
-const dot = (
-  <span className={styles.dot} aria-hidden="true">
-    ·
-  </span>
-);
-
-/** One release: where it is, the evidence for each wave, and the decision it's waiting on. */
+/** One release: where it is, what needs deciding, and the detail behind it on demand. */
 export function ReleaseScreen() {
   const { releaseId = "" } = useParams();
   const query = useRelease(releaseId);
   const targetsQuery = useTargets();
   const now = useNow();
 
-  if (query.isPending) return <ReleaseSkeleton releaseId={releaseId} back={back} />;
-
   if (query.isError) {
     return (
       <Page>
-        <PageHeader back={back} eyebrow="Release" title={releaseId} />
-        <Notice
-          tone="danger"
-          title="Couldn't load release"
-          action={
-            <Button loading={query.isFetching} onClick={() => void query.refetch()}>
-              Try again
-            </Button>
-          }
-        >
+        <PageHeader back={back} title={releaseId} documentTitle={releaseId} />
+        <Notice tone="danger" title="Couldn't load the release" action={<Button onClick={() => void query.refetch()}>Try again</Button>}>
           {query.error.message}
         </Notice>
+      </Page>
+    );
+  }
+
+  if (query.isPending) {
+    return (
+      <Page>
+        <div className={styles.loading} aria-busy="true" aria-label="Loading the release">
+          <Skeleton width="30%" height="var(--leading-2xl)" />
+          <Skeleton width="45%" height="var(--leading-sm)" />
+          <Skeleton height="var(--space-8)" radius="md" />
+          <Skeleton height="var(--space-16)" radius="md" />
+        </div>
       </Page>
     );
   }
@@ -66,98 +61,86 @@ export function ReleaseScreen() {
   if (release === null) {
     return (
       <Page>
-        <PageHeader back={back} eyebrow="Release" title={releaseId} documentTitle="Release not found" />
-        <Card padding="none">
-          <EmptyState icon={<SearchX />} title={`Release ${releaseId} doesn't exist`}>
-            Check the ID in the link, or find it in the list of all releases.
-          </EmptyState>
-        </Card>
+        <PageHeader back={back} title={releaseId} documentTitle="Release not found" />
+        <EmptyState icon={<SearchX />} title={`There's no release ${releaseId}`}>
+          Check the link, or find it in the list of releases.
+        </EmptyState>
       </Page>
     );
   }
 
-  // Target names fall back to their IDs while targets load or if they fail; the release still reads.
+  // Target names fall back to their IDs while targets load; the release still reads.
   const targets = new Map((targetsQuery.data ?? []).map((t) => [t.id, t]));
-  const waiting = release.status === "waiting-for-approval" ? waitingApproval(release) : undefined;
-  const revertNeeded = release.status === "revert-needed";
-  const { trigger } = release;
 
   return (
     <Page>
       <PageHeader
         back={back}
-        documentTitle={`${release.serviceId} ${release.version.tag} · Releases`}
-        eyebrow={`Release ${release.id} · ${release.mode === "push" ? "Push" : "GitOps"}`}
+        documentTitle={`${release.serviceId} ${release.version.tag}`}
         title={
           <>
-            {release.serviceId} <span className={styles.titleVersion}>{release.version.tag}</span>
+            {release.serviceId} <span className={styles.version}>{release.version.tag}</span>
           </>
         }
         meta={
           <span className={styles.meta}>
-            <VersionTag tag={release.version.tag} from={release.replaces.tag} digest={release.version.digest} />
-            <span className={styles.item}>
-              {dot}
-              Started by <TriggerLabel trigger={trigger} />
-            </span>
-            <span className={styles.item}>
-              {dot}
-              <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)}>
-                {formatRelative(release.startedAt, now)}
-              </time>
-            </span>
+            <span>from {release.replaces.tag}</span>
+            <TriggerLabel trigger={release.trigger} />
+            <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)}>
+              {formatRelative(release.startedAt, now)}
+            </time>
           </span>
         }
-        actions={
-          release.availableActions.length > 0 ? <ReleaseActions release={release} targets={targets} /> : undefined
-        }
+        actions={release.availableActions.length > 0 ? <ReleaseActions release={release} targets={targets} /> : undefined}
       />
 
       <div className={styles.stack}>
-        {revertNeeded && (
-          <Notice tone="danger" title="Git revert needed">
-            Traffic is back on <span className={styles.mono}>{release.replaces.tag}</span>, but Git still declares{" "}
-            <span className={styles.mono}>{release.version.tag}</span>.{" "}
-            {trigger.kind === "git" ? (
-              <>
-                Revert commit <span className={styles.mono}>{trigger.commit}</span> to finish the rollback.
-              </>
-            ) : (
-              "Revert the commit that declared it to finish the rollback."
-            )}
-          </Notice>
-        )}
+        <WaveTrack release={release} />
+        <ReleaseFocus release={release} targets={targets} />
 
-        <Card padding="lg" className={styles.rail}>
-          {/* With a revert needed, the notice above is the status; saying it twice would add a second red mark. */}
-          {!revertNeeded && <Status {...statusOf(release)} />}
-          <WaveRail variant="full" waves={release.waves} targets={targetsQuery.data ?? []} />
-        </Card>
+        <Section title="Waves">
+          <WaveList release={release} targets={targets} />
+        </Section>
 
-        <div className={styles.layout}>
-          <div className={styles.columns}>
-            <div className={styles.main}>
-              {release.waves.map((wave, i) => (
-                <WaveSection
-                  key={wave.name}
-                  wave={wave}
-                  position={i + 1}
-                  count={release.waves.length}
-                  targets={targets}
-                />
-              ))}
+        <Section title="Activity">
+          <EventLog releaseId={release.id} />
+        </Section>
+
+        <Section title="Details">
+          <dl className={styles.details}>
+            <div>
+              <dt>Release</dt>
+              <dd>{release.id}</dd>
             </div>
-            <aside className={styles.aside} aria-label="Decision and events">
-              {waiting && (
-                <div className={styles.decision}>
-                  <DecisionPanel release={release} wave={waiting.wave} gate={waiting.gate} targets={targets} />
-                </div>
-              )}
-              <EventLog releaseId={release.id} />
-            </aside>
-          </div>
-        </div>
+            <div>
+              <dt>Mode</dt>
+              <dd>{release.mode === "push" ? "Push" : "GitOps"}</dd>
+            </div>
+            <div>
+              <dt>Started</dt>
+              <dd>{formatDayAndClock(release.startedAt)}</dd>
+            </div>
+            <div>
+              <dt>Image</dt>
+              <dd>
+                <VersionTag tag={release.version.tag} digest={release.version.digest} />
+              </dd>
+            </div>
+          </dl>
+        </Section>
       </div>
     </Page>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  const id = `section-${title.toLowerCase()}`;
+  return (
+    <section aria-labelledby={id} className={styles.section}>
+      <h2 id={id} className={styles.heading}>
+        {title}
+      </h2>
+      {children}
+    </section>
   );
 }

@@ -1,27 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Pause, RotateCcw, ShieldCheck } from "lucide-react";
 import { approveRelease, pauseRelease, rollBackRelease } from "../api/client";
-import type { Release, Target, Wave } from "../api/contract";
+import type { Release, Target } from "../api/contract";
 import { queryKeys } from "../api/queries";
-import { formatDuration } from "../lib/format";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { waitingApproval } from "./release";
-
-/** "us-east-1 switches to 2.3.0 with blue-green after a 10 min preview. asia-south1 starts a canary at 10%." */
-function whatStarts(wave: Wave, tag: string, targets: Map<string, Target>): string {
-  return wave.rollouts
-    .map((rollout) => {
-      const name = targets.get(rollout.targetId)?.name ?? rollout.targetId;
-      const first = rollout.steps[0];
-      if (rollout.strategy === "blue-green") {
-        const preview = first && first.holdSeconds > 0 ? ` after a ${formatDuration(first.holdSeconds)} preview` : "";
-        return `${name} switches to ${tag} with blue-green${preview}.`;
-      }
-      return first ? `${name} starts a canary at ${first.weight}%.` : `${name} starts a canary.`;
-    })
-    .join(" ");
-}
+import { waitingApproval, whatStarts } from "./release";
 
 type ReleaseActionsProps = {
   release: Release;

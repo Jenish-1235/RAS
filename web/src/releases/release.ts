@@ -3,7 +3,7 @@
  * functions over the contract: they describe what the API reported and never
  * decide what a person may do.
  */
-import type { Check, Gate, Release, Strategy, Wave } from "../api/contract";
+import type { Check, Gate, Release, Strategy, Target, Wave } from "../api/contract";
 import { formatDuration } from "../lib/format";
 import type { StatusDotState } from "../ui/StatusDot";
 
@@ -37,10 +37,22 @@ export function formatIncrease(check: Check): string | null {
   return `${change.format(((check.candidate - check.stable) / check.stable) * 100)}%`;
 }
 
-/** "10%" for a canary step; blue-green has two steps, "preview" at 0% and "switch" at 100%. */
+/** "10%" for canary traffic or rolling host share; blue-green has two steps, "preview" at 0% and "switch" at 100%. */
 export function stepLabel(strategy: Strategy, weight: number): string {
-  if (strategy === "canary") return `${weight}%`;
+  if (strategy !== "blue-green") return `${weight}%`;
   return weight === 0 ? "preview" : "switch";
+}
+
+/** How far a wave has got, 0 to 100: the highest weight any of its targets has reached. */
+export function waveProgress(wave: Wave): number {
+  if (wave.status === "completed" || wave.status === "rolled-back") return 100;
+  let reached = 0;
+  for (const rollout of wave.rollouts) {
+    for (const step of rollout.steps) {
+      if (step.status === "passed" || step.status === "active") reached = Math.max(reached, step.weight);
+    }
+  }
+  return reached;
 }
 
 /** "canary 50%", from the first target in the wave with a step running. */
@@ -185,4 +197,20 @@ export function gateStatusOf(gate: Gate): StatusSummary {
     case "failed":
       return { state: "danger", label: "Failed", detail: (gate.kind === "metric" && describeFailure(gate.checks)) || gateTerms(gate) };
   }
+}
+
+/** "us-east-1 switches to 2.3.0 with blue-green after a 10 min preview. asia-south1 starts a canary at 10%." */
+export function whatStarts(wave: Wave, tag: string, targets: Map<string, Target>): string {
+  return wave.rollouts
+    .map((rollout) => {
+      const name = targets.get(rollout.targetId)?.name ?? rollout.targetId;
+      const first = rollout.steps[0];
+      if (rollout.strategy === "blue-green") {
+        const preview = first && first.holdSeconds > 0 ? ` after a ${formatDuration(first.holdSeconds)} preview` : "";
+        return `${name} switches to ${tag} with blue-green${preview}.`;
+      }
+      if (rollout.strategy === "rolling") return first ? `${name} starts rolling ${first.weight}% of hosts.` : `${name} starts rolling.`;
+      return first ? `${name} starts a canary at ${first.weight}%.` : `${name} starts a canary.`;
+    })
+    .join(" ");
 }

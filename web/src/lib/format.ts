@@ -1,5 +1,3 @@
-import type { Provider } from "../api/contract";
-
 /** Times are always shown in UTC, so people in different time zones read the same moment. */
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 const dayAndClock = new Intl.DateTimeFormat("en-GB", {
@@ -58,11 +56,4 @@ export function formatDuration(seconds: number): string {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
-}
-
-const providerNames: Record<Provider, string> = { aws: "AWS", gcp: "GCP", azure: "Azure", "on-prem": "On-prem" };
-
-/** "AWS", "GCP", "Azure", "On-prem" */
-export function providerName(provider: Provider): string {
-  return providerNames[provider];
 }

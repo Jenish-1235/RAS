@@ -1,328 +1,91 @@
-/* The layout answers to its own width, not the viewport's, so the sidebar and phone top bar need no special cases. */
-.overview {
-  container: overview / inline-size;
-}
-
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--aside-width);
-  align-items: start;
-  gap: var(--space-8);
-}
-
-.main {
-  display: grid;
-  gap: var(--space-10);
-  min-width: 0;
-}
-
-.aside {
-  position: sticky;
-  top: var(--space-6);
+.sections {
   display: grid;
   gap: var(--space-8);
-  min-width: 0;
-}
-
-@container overview (max-width: 960px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-10);
-  }
-
-  .aside {
-    position: static;
-  }
 }
 
 .section {
   display: grid;
   gap: var(--space-3);
-  min-width: 0;
 }
 
-.sectionHead {
+.headingRow {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: var(--control-sm);
-}
-
-.time,
-.activityTime {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-subtle);
-  white-space: nowrap;
-}
-
-.mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Needs you */
-
-.needsHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-6);
-  padding: var(--space-5);
-}
-
-.needsTitle {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.needsName {
-  display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-  min-width: 0;
-}
-
-.needsService {
-  font-size: var(--text-lg);
-  line-height: var(--leading-lg);
-  font-weight: var(--weight-semibold);
-  overflow-wrap: anywhere;
-}
-
-.needsVersion {
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-}
-
-.needsMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  color: var(--fg-muted);
-}
-
-.needsBlock {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-5);
-  border-top: 1px solid var(--border);
-}
-
-.needsActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--space-3) var(--space-4);
-  padding: var(--space-4) var(--space-5);
-  border-top: 1px solid var(--border);
 }
 
-.consequence {
-  flex: 1 1 240px;
+.heading {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
   color: var(--fg-muted);
 }
 
-.notice {
-  flex: 1 1 100%;
-  min-width: 0;
-}
-
-/* Release rows: the card answers to its own width, so rows collapse wherever the card is narrow. */
-
-.rowsCard {
-  container-type: inline-size;
-  overflow: hidden;
-}
-
-.rows,
-.days,
-.list,
-.notReady {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rows > li + li,
-.days > li + li,
-.list > li + li {
-  border-top: 1px solid var(--border);
-}
-
-.dayHead {
-  padding: var(--space-3) var(--space-5) var(--space-1);
-}
-
-.row {
-  display: grid;
-  /* The rail sits under the name so it gets room to show whole wave names. */
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(0, auto) auto;
-  grid-template-areas:
-    "status identity meta chevron"
-    "status rail meta chevron";
-  align-items: start;
-  gap: var(--space-2) var(--space-5);
-  padding: var(--space-4) var(--space-5);
-  color: inherit;
+.more {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
   text-decoration: none;
-  transition: background var(--duration-fast) var(--ease-out);
 }
 
-a.row:hover {
-  background: var(--surface-2);
-}
-
-/* Inside the card's clipped edge, so the ring isn't cut off. */
-a.row:focus-visible {
-  outline-offset: -2px;
-}
-
-.rowStatus {
-  grid-area: status;
-}
-
-.rowIdentity {
-  grid-area: identity;
-  display: grid;
-  min-width: 0;
-}
-
-.service {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--fg);
-}
-
-.rowVersion {
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-}
-
-.rowRail {
-  grid-area: rail;
-  min-width: 0;
-}
-
-.rowMeta {
-  grid-area: meta;
-  display: grid;
-  justify-items: end;
-  min-width: 0;
-}
-
-.chevron {
-  grid-area: chevron;
-  align-self: center;
-  width: var(--icon-md);
-  height: var(--icon-md);
-  color: var(--fg-subtle);
-  transition:
-    transform var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
-}
-
-a.row:hover .chevron {
-  color: var(--fg-muted);
-  transform: translateX(var(--space-0-5));
-}
-
-@container (max-width: 600px) {
-  .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "status chevron"
-      "identity chevron"
-      "rail chevron"
-      "meta chevron";
-    padding: var(--space-3) var(--space-4);
-  }
-
-  .rowMeta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-items: start;
-    gap: var(--space-1) var(--space-3);
-  }
-}
-
-/* Aside */
-
-.activity {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-5);
-}
-
-.activityHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-}
-
-.activityTime {
-  margin-left: auto;
-}
-
-.activitySummary {
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--fg);
-}
-
-.targets {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.readyCount {
-  font-size: var(--text-lg);
-  line-height: var(--leading-lg);
-  font-weight: var(--weight-semibold);
+.more:hover {
   color: var(--fg);
 }
 
 .quiet {
   font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  color: var(--fg-subtle);
+}
+
+.attention {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+
+.item + .item {
+  border-top: 1px solid var(--border);
+}
+
+.itemText {
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.name {
+  font-weight: var(--weight-semibold);
+}
+
+.version {
+  font-family: var(--font-mono);
+  font-weight: var(--weight-regular);
   color: var(--fg-muted);
 }
 
-.notReady {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.notReadyRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-}
-
-.targetName {
-  font-family: var(--font-mono);
+.sub {
   font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--fg);
+  color: var(--fg-subtle);
+}
+
+.targetIssue {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: calc(-1 * var(--space-4));
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.skeleton {
+  display: grid;
+  gap: var(--space-4);
 }

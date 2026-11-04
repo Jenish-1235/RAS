@@ -32,3 +32,11 @@ export const payments582: Version = {
   tag: "5.8.2",
   digest: "sha256:a86fb9fde801c07e0f4ca03dcf44b05544f798b98e9d014088a882862cb5dc6d",
 };
+export const edge332: Version = {
+  tag: "3.3.2",
+  digest: "sha256:dd831ce6ed60f48803a0625c0b1e4830991052dfe7117ba8f059c4a063607248",
+};
+export const edge340: Version = {
+  tag: "3.4.0",
+  digest: "sha256:78adca34e4db0cda9be0c480c09877ddbf5cdf7d99f4bfdaccaf5626b9d82b00",
+};

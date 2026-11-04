@@ -48,11 +48,20 @@ v1 is dark only. Every token is a role, so a light theme is a second block of va
 
 Domain components shared by several screens (a version tag, a wave rail, a checks table) live in the feature folder that owns the concept, and move to a shared feature folder only when a second feature needs them.
 
+## Answer first, detail on demand
+
+- Each screen answers one question, and the answer is the first thing on it: "2 releases need you", "ring-2 is waiting for approval", "6 of 7 ready".
+- A release, an agent or a target is one line in a list. Its evidence, steps, grants and history open on demand: a click into the release, a disclosure row, "Show all".
+- Show the few numbers a decision rests on as large values against their limit. Tables of checks are for the expanded view, not the first one.
+- Leave out what doesn't change a decision at a glance: digests, model names, hold times, connection details. They belong in a details section or a tooltip.
+- Section labels are quiet sentence-case headings in `--fg-muted`. Uppercase mono eyebrows are rare, not one per block.
+- Calm states use silver and green dots; a person-needed state is red, housekeeping is amber.
+
 ## Page anatomy
 
-- Content is capped at `--content-max`. Detail pages use a main column and a sticky aside of `--aside-width`.
-- A page opens with an `Eyebrow`, a title, one line of meta (middle dots between facts), and its actions on the right.
-- Lists are divided rows inside one card, with whole-row links and a chevron that nudges on hover. Group rows by day when time matters.
+- Lists and detail pages sit in the `--content-narrow` column; only grids (workloads) use `--content-max` via `<Page width="wide">`.
+- A page opens with a title that answers its question, one line of meta (middle dots between facts), and its actions on the right. An eyebrow is optional.
+- Lists are one-line rows inside one card, with whole-row links and a chevron that nudges on hover. Group rows by day when time matters.
 - Every screen designs its loading state (a skeleton shaped like the page), its empty states (different words for "nothing yet" and "nothing matches"), its error state with a way to recover, and its not-found state.
 
 ## Assets

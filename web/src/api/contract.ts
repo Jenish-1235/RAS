@@ -29,22 +29,36 @@ export type Version = {
  */
 export type ReleaseMode = "push" | "gitops";
 
-export type Provider = "aws" | "gcp" | "azure" | "on-prem";
+/** What a target is. Each kind has its own driver; every surface treats them alike. */
+export type TargetKind = "kubernetes" | "bare-metal" | "cloudflare";
 
+/**
+ * Whether RAS can release to a target right now. When it can't, the API gives the
+ * reason and, when there is one, the exact fix, so no surface needs per-kind knowledge.
+ */
 export type TargetReadiness =
   | { status: "ready" }
-  | { status: "argo-rollouts-missing" }
+  | { status: "needs-setup"; reason: string; fix: string | null }
   | { status: "unreachable"; reason: string };
 
-/** A place RAS deploys to. In v0 every target is a Kubernetes cluster running Argo Rollouts. */
+/**
+ * A place RAS deploys to: a Kubernetes cluster (Argo Rollouts), a set of bare-metal
+ * hosts (ras-agent on each host), or Cloudflare Workers (gradual deployments).
+ * Structured facts (provider, region, ring) live in labels; location and driver are
+ * written for people.
+ */
 export type Target = {
   id: string;
-  kind: "kubernetes";
-  provider: Provider;
-  region: string;
-  zone: string | null;
+  /** Short name people use for it: "eu-west-1", "fra-dc1", "edge". */
+  name: string;
+  kind: TargetKind;
+  /** "AWS eu-west-1", "Frankfurt DC1 · 8 hosts", "Cloudflare global network". */
+  location: string;
   labels: Record<string, string>;
   readiness: TargetReadiness;
+  /** What does the work there: "Argo Rollouts 1.8.3", "ras-agent 0.4.1 on 8 of 8 hosts". */
+  driver: string;
+  lastSeenAt: string;
 };
 
 /** A deployable unit with its own release.ras.yaml. */
@@ -71,14 +85,18 @@ export type ReleaseTrigger =
   | { kind: "api"; actor: Actor }
   | { kind: "git"; commit: string; author: string };
 
+/** A soak counts as progressing: time is passing and nobody needs to act. */
 export type ReleaseStatus =
   | "planned"
   | "progressing"
-  | "waiting"
+  | "waiting-for-approval"
   | "completed"
   | "rolled-back"
   /** GitOps only: traffic is back on stable, but Git still declares the new version. */
   | "revert-needed";
+
+/** Something the caller may do to a release right now. */
+export type ReleaseAction = "approve" | "pause" | "rollback";
 
 /** One version of one service moving through its waves, in order. */
 export type Release = {
@@ -90,6 +108,8 @@ export type Release = {
   trigger: ReleaseTrigger;
   status: ReleaseStatus;
   waves: Wave[];
+  /** Decided by the API for the caller, so no surface works out permissions itself. */
+  availableActions: ReleaseAction[];
   startedAt: string;
   finishedAt: string | null;
 };
@@ -104,7 +124,8 @@ export type Wave = {
   rollouts: WaveRollout[];
 };
 
-export type Strategy = "canary" | "blue-green";
+/** rolling moves host batches on bare metal; weights are the share of hosts. */
+export type Strategy = "canary" | "blue-green" | "rolling";
 
 /** The release's progress on one target. Targets in the same wave progress in parallel. */
 export type WaveRollout = {
@@ -172,4 +193,68 @@ export type ReleaseEvent = {
   type: ReleaseEventType;
   actor: Actor;
   summary: string;
+};
+
+/** The workspace the dashboard is looking at. */
+export type Workspace = {
+  name: string;
+  environment: string;
+  /** Set while every agent is frozen. Agents can still read; they can't change anything. */
+  agentsFrozen: { by: Actor; at: string } | null;
+  /** Decided by the API for the caller, so no surface works out permissions itself. */
+  availableActions: ("freeze" | "unfreeze")[];
+};
+
+/** What a grant lets an agent do. Rolling back and narrowing a release never need a grant. */
+export type GrantAction = "plan" | "release" | "promote" | "approve" | "pause";
+
+/** A permission boundary a person gave an agent. Policy checks every agent action against its grants. */
+export type Grant = {
+  id: string;
+  /** Service ids, or every service. */
+  services: string[] | "all";
+  /** The waves this grant reaches, in release order. */
+  waves: string[];
+  actions: GrantAction[];
+  /** The highest traffic weight the agent may set on its own. */
+  maxWeight: number;
+  /** When the agent may act, in plain words, or null for any time. */
+  window: string | null;
+  grantedBy: Actor;
+  grantedAt: string;
+  expiresAt: string | null;
+};
+
+/** An agent identity that acts through RAS. */
+export type Agent = {
+  id: string;
+  name: string;
+  /** What the agent runs on, as it reported when it connected. */
+  runtime: string;
+  /** The team responsible for what the agent does. */
+  owner: string;
+  status: "active" | "paused";
+  grants: Grant[];
+  lastActiveAt: string | null;
+  /** Decided by the API for the caller, so no surface works out permissions itself. */
+  availableActions: ("pause" | "resume")[];
+};
+
+/**
+ * One thing an agent did or tried, with what the decision rested on. The skill
+ * digest pins the exact playbook version, because agents' skills change over time.
+ */
+export type AgentActionRecord = {
+  id: string;
+  /** The agent that acted, as an Actor of kind "agent". */
+  agent: Actor;
+  at: string;
+  releaseId: string | null;
+  action: GrantAction | "rollback";
+  outcome: "allowed" | "denied";
+  summary: string;
+  /** Why policy refused it, in plain words. Null when allowed. */
+  deniedReason: string | null;
+  skill: { name: string; digest: string };
+  model: string;
 };

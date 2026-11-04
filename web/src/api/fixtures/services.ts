@@ -5,4 +5,5 @@ export const services: Service[] = [
   { id: "web-frontend", repo: "acme/web-frontend" },
   { id: "search-api", repo: "acme/search-api" },
   { id: "payments", repo: "acme/payments" },
+  { id: "edge-router", repo: "acme/edge-router" },
 ];

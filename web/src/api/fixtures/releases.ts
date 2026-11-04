@@ -1,6 +1,7 @@
 import type { Check, Release, Step, StepStatus, Strategy, WaveRollout, WaveStatus } from "../contract";
 import { pipeline, priya, releaseAgent } from "./actors";
 import * as v from "./versions";
+import { at } from "./clock";
 
 function errorRate(stable: number, candidate: number | null, result: Check["result"]): Check {
   return { name: "5xx rate", unit: "%", stable, candidate, limit: { kind: "max", value: 1 }, result };
@@ -11,6 +12,11 @@ function latency(stable: number, candidate: number | null, result: Check["result
 }
 
 const healthy = [errorRate(0.29, 0.31, "pass"), latency(310, 322, "pass")];
+// Each service has its own baseline, so evidence never reads as copied between releases.
+const webHealthy = [errorRate(0.11, 0.12, "pass"), latency(180, 184, "pass")];
+const searchHealthy = [errorRate(0.3, 0.33, "pass"), latency(240, 246, "pass")];
+const edgeHealthy = [errorRate(0.02, 0.02, "pass"), latency(18, 19, "pass")];
+const paymentsHealthy = [errorRate(0.05, 0.05, "pass"), latency(95, 98, "pass")];
 
 function step(weight: number, holdSeconds: number, status: StepStatus, checks: Check[] = []): Step {
   return { weight, holdSeconds, status, checks };
@@ -33,7 +39,8 @@ export const releases: Release[] = [
     mode: "push",
     trigger: { kind: "api", actor: releaseAgent },
     status: "progressing",
-    startedAt: "2026-11-03T09:58:00Z",
+    availableActions: ["pause", "rollback"],
+    startedAt: at("2026-11-03T09:58:00Z"),
     finishedAt: null,
     waves: [
       {
@@ -45,10 +52,10 @@ export const releases: Release[] = [
       {
         name: "ring-1",
         status: "progressing",
-        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: healthy }],
+        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: webHealthy }],
         rollouts: [
           rollout("k8s/eu-west-1", "canary", "progressing", [
-            step(10, 600, "passed", healthy),
+            step(10, 600, "passed", webHealthy),
             step(50, 600, "active", [errorRate(0.11, 0.12, "pending"), latency(180, 184, "pending")]),
             step(100, 600, "pending"),
           ]),
@@ -72,8 +79,9 @@ export const releases: Release[] = [
     replaces: v.checkout221,
     mode: "push",
     trigger: { kind: "api", actor: pipeline },
-    status: "waiting",
-    startedAt: "2026-11-03T07:40:00Z",
+    status: "waiting-for-approval",
+    availableActions: ["approve", "rollback"],
+    startedAt: at("2026-11-03T07:40:00Z"),
     finishedAt: null,
     waves: [
       {
@@ -118,7 +126,8 @@ export const releases: Release[] = [
     mode: "gitops",
     trigger: { kind: "git", commit: "c9f1e2a", author: "sam.okafor" },
     status: "revert-needed",
-    startedAt: "2026-11-03T07:05:00Z",
+    availableActions: [],
+    startedAt: at("2026-11-03T07:05:00Z"),
     finishedAt: null,
     waves: [
       {
@@ -130,10 +139,10 @@ export const releases: Release[] = [
       {
         name: "ring-1",
         status: "rolled-back",
-        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: healthy }],
+        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: searchHealthy }],
         rollouts: [
           rollout("k8s/eu-west-1", "canary", "rolled-back", [
-            step(10, 600, "passed", healthy),
+            step(10, 600, "passed", searchHealthy),
             step(25, 600, "failed", [errorRate(0.3, 3.2, "fail"), latency(240, 251, "pass")]),
             step(100, 600, "pending"),
           ]),
@@ -151,6 +160,28 @@ export const releases: Release[] = [
     ],
   },
   {
+    id: "r-0141",
+    serviceId: "edge-router",
+    version: v.edge340,
+    replaces: v.edge332,
+    mode: "push",
+    trigger: { kind: "api", actor: pipeline },
+    status: "completed",
+    availableActions: [],
+    startedAt: at("2026-11-03T06:10:00Z"),
+    finishedAt: at("2026-11-03T06:52:00Z"),
+    waves: [
+      {
+        name: "ring-1",
+        status: "completed",
+        gates: [],
+        rollouts: [
+          rollout("cloudflare/edge", "canary", "completed", [10, 50, 100].map((w) => step(w, 600, "passed", edgeHealthy))),
+        ],
+      },
+    ],
+  },
+  {
     id: "r-0137",
     serviceId: "payments",
     version: v.payments582,
@@ -158,8 +189,9 @@ export const releases: Release[] = [
     mode: "gitops",
     trigger: { kind: "git", commit: "4b7d0e9", author: "priya" },
     status: "completed",
-    startedAt: "2026-11-02T09:00:00Z",
-    finishedAt: "2026-11-02T14:10:00Z",
+    availableActions: [],
+    startedAt: at("2026-11-02T09:00:00Z"),
+    finishedAt: at("2026-11-02T14:10:00Z"),
     waves: [
       {
         name: "ring-0",
@@ -170,7 +202,7 @@ export const releases: Release[] = [
       {
         name: "ring-1",
         status: "completed",
-        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: healthy }],
+        gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: paymentsHealthy }],
         rollouts: [rollout("k8s/eu-west-1", "canary", "completed", canaryDone(1800))],
       },
       {
@@ -182,6 +214,7 @@ export const releases: Release[] = [
         rollouts: [
           rollout("k8s/us-east-1", "canary", "completed", canaryDone(1800)),
           rollout("k8s/asia-south1", "canary", "completed", canaryDone(1800)),
+          rollout("metal/fra-dc1", "rolling", "completed", [25, 50, 100].map((w) => step(w, 900, "passed", paymentsHealthy))),
         ],
       },
     ],

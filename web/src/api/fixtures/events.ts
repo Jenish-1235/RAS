@@ -7,7 +7,7 @@ export const events: ReleaseEvent[] = [
   { id: "e-2216", releaseId: "r-0143", at: at("2026-11-03T10:42:00Z"), type: "step.promoted", actor: releaseAgent, summary: "EU canary moved to 50%. 5xx 0.12%, p99 +2%." },
   { id: "e-2215", releaseId: "r-0142", at: at("2026-11-03T10:41:00Z"), type: "gate.evaluated", actor: system, summary: "Bake finished after 60 minutes. Approval from @release-managers needed before ring-2." },
   { id: "e-2214", releaseId: "r-0143", at: at("2026-11-03T10:32:00Z"), type: "step.applied", actor: releaseAgent, summary: "EU canary at 10%." },
-  { id: "e-2213", releaseId: "r-0143", at: at("2026-11-03T10:31:00Z"), type: "wave.started", actor: releaseAgent, summary: "ring-1 started on k8s/eu-west-1." },
+  { id: "e-2213", releaseId: "r-0143", at: at("2026-11-03T10:31:00Z"), type: "wave.started", actor: releaseAgent, summary: "ring-1 started on metal/fra-dc1." },
   { id: "e-2212", releaseId: "r-0143", at: at("2026-11-03T09:58:00Z"), type: "release.planned", actor: releaseAgent, summary: "web-frontend 4.12.0 planned in 3 waves, replacing 4.11.3." },
   { id: "e-2211", releaseId: "r-0142", at: at("2026-11-03T09:41:00Z"), type: "gate.evaluated", actor: system, summary: "Bake started: EU runs 2.3.0 at 100%." },
   { id: "e-2210", releaseId: "r-0142", at: at("2026-11-03T09:40:00Z"), type: "step.promoted", actor: system, summary: "EU held 100% for 30 minutes. Every check passed." },

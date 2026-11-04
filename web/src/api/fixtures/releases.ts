@@ -28,7 +28,6 @@ function rollout(targetId: string, strategy: Strategy, status: WaveStatus, steps
 
 const canaryDone = (hold: number) => [10, 50, 100].map((w) => step(w, hold, "passed", healthy));
 const canaryPending = (hold: number) => [10, 50, 100].map((w) => step(w, hold, "pending"));
-const blueGreenPending = [step(0, 600, "pending"), step(100, 0, "pending")];
 
 export const releases: Release[] = [
   {
@@ -47,14 +46,14 @@ export const releases: Release[] = [
         name: "ring-0",
         status: "completed",
         gates: [],
-        rollouts: [rollout("k8s/internal", "canary", "completed", canaryDone(600))],
+        rollouts: [rollout("metal/lab", "canary", "completed", canaryDone(600))],
       },
       {
         name: "ring-1",
         status: "progressing",
         gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: webHealthy }],
         rollouts: [
-          rollout("k8s/eu-west-1", "canary", "progressing", [
+          rollout("metal/fra-dc1", "canary", "progressing", [
             step(10, 600, "passed", webHealthy),
             step(50, 600, "active", [errorRate(0.11, 0.12, "pending"), latency(180, 184, "pending")]),
             step(100, 600, "pending"),
@@ -66,8 +65,8 @@ export const releases: Release[] = [
         status: "pending",
         gates: [{ kind: "approval", name: "release managers", status: "pending", approvers: "@release-managers", approvedBy: null }],
         rollouts: [
-          rollout("k8s/us-east-1", "canary", "pending", canaryPending(600)),
-          rollout("k8s/asia-south1", "canary", "pending", canaryPending(600)),
+          rollout("metal/iad-dc1", "canary", "pending", canaryPending(600)),
+          rollout("metal/sin-vms", "canary", "pending", canaryPending(600)),
         ],
       },
     ],
@@ -88,14 +87,14 @@ export const releases: Release[] = [
         name: "ring-0",
         status: "completed",
         gates: [],
-        rollouts: [rollout("k8s/internal", "canary", "completed", canaryDone(600))],
+        rollouts: [rollout("metal/lab", "canary", "completed", canaryDone(600))],
       },
       {
         name: "ring-1",
         status: "completed",
         gates: [{ kind: "metric", name: "smoke + 5xx", status: "passed", checks: healthy }],
         rollouts: [
-          rollout("k8s/eu-west-1", "canary", "completed", [5, 25, 100].map((w) => step(w, 1800, "passed", healthy))),
+          rollout("metal/fra-dc1", "canary", "completed", [5, 25, 100].map((w) => step(w, 1800, "passed", healthy))),
         ],
       },
       {
@@ -112,8 +111,8 @@ export const releases: Release[] = [
           },
         ],
         rollouts: [
-          rollout("k8s/us-east-1", "blue-green", "pending", blueGreenPending),
-          rollout("k8s/asia-south1", "canary", "pending", canaryPending(600)),
+          rollout("metal/iad-dc1", "rolling", "pending", [25, 50, 100].map((w) => step(w, 600, "pending"))),
+          rollout("metal/sin-vms", "canary", "pending", canaryPending(600)),
         ],
       },
     ],
@@ -134,14 +133,14 @@ export const releases: Release[] = [
         name: "ring-0",
         status: "completed",
         gates: [],
-        rollouts: [rollout("k8s/internal", "canary", "completed", canaryDone(600))],
+        rollouts: [rollout("metal/lab", "canary", "completed", canaryDone(600))],
       },
       {
         name: "ring-1",
         status: "rolled-back",
         gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: searchHealthy }],
         rollouts: [
-          rollout("k8s/eu-west-1", "canary", "rolled-back", [
+          rollout("metal/fra-dc1", "canary", "rolled-back", [
             step(10, 600, "passed", searchHealthy),
             step(25, 600, "failed", [errorRate(0.3, 3.2, "fail"), latency(240, 251, "pass")]),
             step(100, 600, "pending"),
@@ -153,8 +152,8 @@ export const releases: Release[] = [
         status: "halted",
         gates: [{ kind: "approval", name: "release managers", status: "pending", approvers: "@release-managers", approvedBy: null }],
         rollouts: [
-          rollout("k8s/us-east-1", "canary", "halted", canaryPending(600)),
-          rollout("k8s/asia-south1", "canary", "halted", canaryPending(600)),
+          rollout("metal/iad-dc1", "canary", "halted", canaryPending(600)),
+          rollout("metal/sin-vms", "canary", "halted", canaryPending(600)),
         ],
       },
     ],
@@ -197,13 +196,13 @@ export const releases: Release[] = [
         name: "ring-0",
         status: "completed",
         gates: [],
-        rollouts: [rollout("k8s/internal", "canary", "completed", canaryDone(600))],
+        rollouts: [rollout("metal/lab", "canary", "completed", canaryDone(600))],
       },
       {
         name: "ring-1",
         status: "completed",
         gates: [{ kind: "metric", name: "ring-0 health", status: "passed", checks: paymentsHealthy }],
-        rollouts: [rollout("k8s/eu-west-1", "canary", "completed", canaryDone(1800))],
+        rollouts: [rollout("metal/fra-dc1", "canary", "completed", canaryDone(1800))],
       },
       {
         name: "ring-2",
@@ -212,9 +211,8 @@ export const releases: Release[] = [
           { kind: "approval", name: "release managers", status: "passed", approvers: "@release-managers", approvedBy: priya },
         ],
         rollouts: [
-          rollout("k8s/us-east-1", "canary", "completed", canaryDone(1800)),
-          rollout("k8s/asia-south1", "canary", "completed", canaryDone(1800)),
-          rollout("metal/fra-dc1", "rolling", "completed", [25, 50, 100].map((w) => step(w, 900, "passed", paymentsHealthy))),
+          rollout("metal/iad-dc1", "canary", "completed", canaryDone(1800)),
+          rollout("metal/sin-vms", "canary", "completed", canaryDone(1800)),
         ],
       },
     ],

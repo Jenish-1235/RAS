@@ -1,4 +1,4 @@
-import type { Strategy, TargetKind, TargetStatus } from "../api/contract";
+import type { Strategy, TargetFamily, TargetKind, TargetStatus } from "../api/contract";
 import type { StatusDotState } from "../ui/StatusDot";
 
 /**
@@ -15,9 +15,14 @@ export const targetStatus: Record<TargetStatus, { state: StatusDotState; label: 
 };
 
 export const kindLabel: Record<TargetKind, string> = {
-  kubernetes: "Kubernetes",
   "bare-metal": "Bare metal",
   cloudflare: "Cloudflare",
+};
+
+/** Families group kinds by how RAS controls them; see docs/design/0001-targets.md. */
+export const familyLabel: Record<TargetFamily, string> = {
+  platform: "Platform",
+  hosts: "Your servers",
 };
 
 export const strategyLabel: Record<Strategy, string> = {

@@ -4,6 +4,7 @@ import { useReleases, useServices, useTargets, useWorkloads } from "../api/queri
 import { cx } from "../lib/cx";
 import { isRolledBack } from "../releases/release";
 import { KindIcon } from "../targets/KindIcon";
+import { kindLabel } from "../targets/target";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { Notice } from "../ui/Notice";
@@ -57,6 +58,7 @@ export function WorkloadsScreen() {
   const cells = new Map(workloads.data.map((w) => [`${w.serviceId} ${w.targetId}`, w]));
   const newest = newestVersions(releases.data ?? []);
   const rings = [...new Set(columns.map((t) => t.labels.ring ?? ""))];
+  const kinds = [...new Set(columns.map((t) => t.kind))];
 
   return (
     <Page width="wide">
@@ -77,7 +79,7 @@ export function WorkloadsScreen() {
             </tr>
             <tr>
               {columns.map((target) => (
-                <th key={target.id} scope="col" className={styles.target} title={target.location}>
+                <th key={target.id} scope="col" className={styles.target} title={`${kindLabel[target.kind]} · ${target.location}`}>
                   <span className={styles.targetName}>
                     <KindIcon kind={target.kind} className={styles.kind} />
                     {target.name}
@@ -103,6 +105,15 @@ export function WorkloadsScreen() {
           </tbody>
         </table>
       </Card>
+
+      <p className={styles.legend}>
+        {kinds.map((kind) => (
+          <span key={kind} className={styles.targetName}>
+            <KindIcon kind={kind} className={styles.kind} />
+            {kindLabel[kind]}
+          </span>
+        ))}
+      </p>
 
       <div className={styles.phone}>
         {services.data.map((service) => (

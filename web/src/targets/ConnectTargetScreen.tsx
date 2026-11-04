@@ -19,10 +19,19 @@ import { KindIcon } from "./KindIcon";
 import { strategyLabel, targetStatus } from "./target";
 import styles from "./ConnectTargetScreen.module.css";
 
-const kinds: { kind: TargetKind; title: string; body: string }[] = [
-  { kind: "kubernetes", title: "Kubernetes cluster", body: "EKS, GKE, AKS, k3s or on-prem. You install ras-agent with Helm; it deploys with Argo Rollouts." },
-  { kind: "bare-metal", title: "Bare-metal hosts or VMs", body: "Run one command on each host. ras-agent deploys with systemd, in host batches." },
-  { kind: "cloudflare", title: "Cloudflare Workers", body: "Paste a scoped API token. RAS deploys with Workers gradual deployments." },
+/** The kinds RAS connects today, grouped by how RAS controls them (docs/design/0001-targets.md). */
+const families: { title: string; body: string; later?: string; kinds: { kind: TargetKind; title: string; body: string }[] }[] = [
+  {
+    title: "Platforms",
+    body: "RAS drives the platform's own rollout through its API.",
+    later: "Vercel, Netlify and Fly.io next.",
+    kinds: [{ kind: "cloudflare", title: "Cloudflare Workers", body: "Paste a scoped API token. RAS deploys with Workers gradual deployments." }],
+  },
+  {
+    title: "Your servers",
+    body: "ras-agent runs on each machine and connects out to RAS.",
+    kinds: [{ kind: "bare-metal", title: "Bare-metal hosts or VMs", body: "Run one command on each host, in a rack or a cloud. ras-agent deploys with systemd, in host batches." }],
+  },
 ];
 
 const steps = ["Kind", "Details", "Connect"] as const;
@@ -38,7 +47,7 @@ const back = (
 
 /** Connecting a target, in three steps: what it is, what to call it, and the one command that connects it. */
 export function ConnectTargetScreen() {
-  const [kind, setKind] = useState<TargetKind>("kubernetes");
+  const [kind, setKind] = useState<TargetKind>("cloudflare");
   const [step, setStep] = useState(0);
   const [result, setResult] = useState<ConnectTargetResponse | null>(null);
 
@@ -83,25 +92,35 @@ function ChooseKind({ kind, onChange, onNext }: { kind: TargetKind; onChange: (k
     <div className={styles.stack}>
       <fieldset className={styles.kinds}>
         <legend className={styles.legend}>What are you connecting?</legend>
-        {kinds.map((option) => (
-          <label key={option.kind} className={cx(styles.kind, kind === option.kind && styles.selected)}>
-            <input
-              type="radio"
-              name="kind"
-              value={option.kind}
-              checked={kind === option.kind}
-              onChange={() => onChange(option.kind)}
-              className={styles.radio}
-            />
-            <KindIcon kind={option.kind} className={styles.kindIcon} />
-            <span className={styles.kindText}>
-              <span className={styles.kindTitle}>{option.title}</span>
-              <span className={styles.kindBody}>{option.body}</span>
-            </span>
-          </label>
+        {families.map((family) => (
+          <div key={family.title} className={styles.family}>
+            <p className={styles.familyTitle}>
+              {family.title} <span className={styles.familyBody}>{family.body}</span>
+            </p>
+            {family.kinds.map((option) => (
+              <label key={option.kind} className={cx(styles.kind, kind === option.kind && styles.selected)}>
+                <input
+                  type="radio"
+                  name="kind"
+                  value={option.kind}
+                  checked={kind === option.kind}
+                  onChange={() => onChange(option.kind)}
+                  className={styles.radio}
+                />
+                <KindIcon kind={option.kind} className={styles.kindIcon} />
+                <span className={styles.kindText}>
+                  <span className={styles.kindTitle}>{option.title}</span>
+                  <span className={styles.kindBody}>{option.body}</span>
+                </span>
+              </label>
+            ))}
+            {family.later && <p className={styles.next}>{family.later}</p>}
+          </div>
         ))}
       </fieldset>
-      <p className={styles.next}>Coming next: AWS ECS, AWS Lambda, Google Cloud Run, Azure Container Apps and Nomad.</p>
+      <p className={styles.next}>
+        Coming next: cloud services (AWS ECS, AWS Lambda, Google Cloud Run, Azure Container Apps) and orchestrators (Kubernetes, Nomad).
+      </p>
       <div className={styles.actions}>
         <Button variant="neutral" onClick={onNext}>
           Continue
@@ -130,7 +149,7 @@ function Details({ kind, onBack, onConnected }: DetailsProps) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!namePattern.test(name)) {
-      setNameError("Use lowercase letters, digits and hyphens, for example eu-central-1.");
+      setNameError("Use lowercase letters, digits and hyphens, for example fra-dc2.");
       return;
     }
     const request: ConnectTargetRequest =
@@ -157,7 +176,7 @@ function Details({ kind, onBack, onConnected }: DetailsProps) {
           mono
           value={name}
           autoFocus
-          placeholder={kind === "bare-metal" ? "fra-dc2" : kind === "cloudflare" ? "edge" : "eu-central-1"}
+          placeholder={kind === "bare-metal" ? "fra-dc2" : "edge"}
           onChange={(e) => {
             setName(e.target.value.toLowerCase());
             setNameError(null);
@@ -168,7 +187,7 @@ function Details({ kind, onBack, onConnected }: DetailsProps) {
       <Field label="Location" hint="Where it is, in your words. Optional.">
         <Input
           value={location}
-          placeholder={kind === "bare-metal" ? "Frankfurt DC2" : kind === "cloudflare" ? "Cloudflare global network" : "AWS eu-central-1"}
+          placeholder={kind === "bare-metal" ? "Frankfurt DC2" : "Cloudflare global network"}
           onChange={(e) => setLocation(e.target.value)}
         />
       </Field>

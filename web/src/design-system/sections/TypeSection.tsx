@@ -37,7 +37,7 @@ export function TypeSection() {
         </li>
         <li className={styles.row}>
           <span className={styles.token}>mono</span>
-          <span className={styles.mono}>sha256:69b668f41fe6 · k8s/eu-west-1 · 10:42 UTC</span>
+          <span className={styles.mono}>sha256:69b668f41fe6 · metal/fra-dc1 · 10:42 UTC</span>
           <span className={styles.note}>Values only. Labels stay in Geist.</span>
         </li>
       </ol>

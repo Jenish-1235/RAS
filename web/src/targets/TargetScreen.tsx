@@ -18,7 +18,8 @@ import { Skeleton } from "../ui/Skeleton";
 import { StatusDot } from "../ui/StatusDot";
 import { toast } from "../ui/Toast";
 import { CheckList } from "./CheckList";
-import { kindLabel, strategyLabel, targetStatus } from "./target";
+import { KindBadge } from "./KindIcon";
+import { strategyLabel, targetStatus } from "./target";
 import styles from "./TargetScreen.module.css";
 
 const back = (
@@ -69,7 +70,7 @@ export function TargetScreen() {
   }
 
   const status = targetStatus[target.status];
-  const facts = [kindLabel[target.kind], target.location, target.lastSeenAt && `seen ${formatRelative(target.lastSeenAt, now)}`].filter(Boolean);
+  const facts = [target.location, target.lastSeenAt && `seen ${formatRelative(target.lastSeenAt, now)}`].filter(Boolean);
 
   return (
     <Page>
@@ -77,7 +78,12 @@ export function TargetScreen() {
         back={back}
         documentTitle={`${target.name} · Targets`}
         title={target.name}
-        meta={facts.join(" · ")}
+        meta={
+          <span className={styles.meta}>
+            <KindBadge kind={target.kind} />
+            {facts.join(" · ")}
+          </span>
+        }
         actions={<TargetActions target={target} />}
       />
 

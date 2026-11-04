@@ -29,8 +29,15 @@ export type Version = {
  */
 export type ReleaseMode = "push" | "gitops";
 
-/** What a target is. Each kind has its own driver; every surface treats them alike. See design 0001. */
-export type TargetKind = "kubernetes" | "bare-metal" | "cloudflare";
+/**
+ * How RAS controls a target (design 0001). platform: the platform's API does the
+ * rollout. hosts: ras-agent on each machine does it. cloud services and
+ * orchestrators come later.
+ */
+export type TargetFamily = "platform" | "hosts";
+
+/** What a target is. Each kind has its own driver; every surface treats them alike. */
+export type TargetKind = "cloudflare" | "bare-metal";
 
 /**
  * connecting: join token issued, waiting for the agent. verifying: checks running.
@@ -56,22 +63,23 @@ export type TargetCapability = {
 export type TargetAction = "verify" | "pause" | "resume" | "disconnect";
 
 /**
- * A place RAS deploys to: a Kubernetes cluster or bare-metal hosts reached through
- * ras-agent, or a Cloudflare account reached through a scoped API token. Structured
- * facts (provider, region, ring) live in labels; location and driver are for people.
+ * A place RAS deploys to: bare-metal hosts or VMs reached through ras-agent, or a
+ * Cloudflare account reached through a scoped API token. Structured facts
+ * (provider, site, ring) live in labels; location and driver are for people.
  */
 export type Target = {
   id: string;
-  /** Short name people use for it: "eu-west-1", "fra-dc1", "edge". */
+  /** Short name people use for it: "fra-dc1", "edge". */
   name: string;
+  family: TargetFamily;
   kind: TargetKind;
-  /** "AWS eu-west-1", "Frankfurt DC1 · 8 hosts", "Cloudflare global network". */
+  /** "Frankfurt DC1 · 8 hosts", "Cloudflare global network". */
   location: string;
   labels: Record<string, string>;
   status: TargetStatus;
   /** Why it can't take releases, in plain words. Null when ready. */
   statusReason: string | null;
-  /** What does the work there: "Argo Rollouts 1.8.3", "systemd on 8 hosts". */
+  /** What does the work there: "systemd on 8 hosts", "Workers gradual deployments". */
   driver: string;
   /** Null for Cloudflare, which has no agent. */
   agent: { version: string; connectedAt: string } | null;
@@ -84,7 +92,7 @@ export type Target = {
 
 /** What the person gives when connecting a target. Cloudflare needs its credentials up front. */
 export type ConnectTargetRequest =
-  | { kind: "kubernetes" | "bare-metal"; name: string; location: string }
+  | { kind: "bare-metal"; name: string; location: string }
   | { kind: "cloudflare"; name: string; location: string; accountId: string; apiToken: string };
 
 /** The new target and, for agent targets, the commands that install the agent with its one-time join token. */

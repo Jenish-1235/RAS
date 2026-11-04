@@ -11,18 +11,11 @@ const store = new Map(seed.map((t) => [t.id, t]));
 const connectedAt = new Map<string, number>();
 
 const checkNames: Record<TargetKind, string[]> = {
-  kubernetes: ["Agent", "Permissions", "Argo Rollouts", "Traffic routing"],
   "bare-metal": ["Hosts", "Service manager", "Load balancer"],
   cloudflare: ["API token", "Account", "Gradual deployments"],
 };
 
 const passedChecks: Record<TargetKind, TargetCheck[]> = {
-  kubernetes: [
-    { name: "Agent", result: "pass", detail: "ras-agent 0.4.1 is connected.", fix: null },
-    { name: "Permissions", result: "pass", detail: "Can manage Rollouts and Services in the namespaces it was given.", fix: null },
-    { name: "Argo Rollouts", result: "pass", detail: "Argo Rollouts 1.8.3 is installed.", fix: null },
-    { name: "Traffic routing", result: "pass", detail: "Gateway API found: canaries use exact traffic percentages.", fix: null },
-  ],
   "bare-metal": [
     { name: "Hosts", result: "pass", detail: "1 host is connected and healthy. Run the same command on more hosts to add them.", fix: null },
     { name: "Service manager", result: "pass", detail: "systemd on every host.", fix: null },
@@ -36,11 +29,6 @@ const passedChecks: Record<TargetKind, TargetCheck[]> = {
 };
 
 const capabilities: Record<TargetKind, Target["capabilities"]> = {
-  kubernetes: [
-    { strategy: "rolling", note: null },
-    { strategy: "blue-green", note: null },
-    { strategy: "canary", note: null },
-  ],
   "bare-metal": [
     { strategy: "rolling", note: "In host batches." },
     { strategy: "canary", note: "By host count, not traffic share." },
@@ -52,7 +40,6 @@ const capabilities: Record<TargetKind, Target["capabilities"]> = {
 };
 
 const driver: Record<TargetKind, string> = {
-  kubernetes: "Argo Rollouts 1.8.3",
   "bare-metal": "systemd on 1 host",
   cloudflare: "Workers gradual deployments",
 };
@@ -101,14 +88,6 @@ function joinToken(): string {
 }
 
 function install(request: ConnectTargetRequest, token: string): ConnectTargetResponse["install"] {
-  if (request.kind === "kubernetes") {
-    return [
-      {
-        label: "Run this with kubectl access to the cluster",
-        command: `helm install ras-agent oci://ghcr.io/jenish-1235/charts/ras-agent --namespace ras-system --create-namespace --set server=${serverUrl} --set joinToken=${token}`,
-      },
-    ];
-  }
   if (request.kind === "bare-metal") {
     return [
       {
@@ -131,11 +110,12 @@ export const targetStore = {
   },
 
   connect(request: ConnectTargetRequest): ConnectTargetResponse {
-    const id = `${request.kind === "kubernetes" ? "k8s" : request.kind === "bare-metal" ? "metal" : "cloudflare"}/${request.name}`;
+    const id = `${request.kind === "bare-metal" ? "metal" : "cloudflare"}/${request.name}`;
     if (store.has(id)) throw new Error(`A target named ${request.name} already exists. Pick another name.`);
     const target: Target = {
       id,
       name: request.name,
+      family: request.kind === "bare-metal" ? "hosts" : "platform",
       kind: request.kind,
       location: request.location,
       labels: {},

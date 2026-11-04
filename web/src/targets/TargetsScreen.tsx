@@ -11,7 +11,7 @@ import { Notice } from "../ui/Notice";
 import { Page, PageHeader } from "../ui/Page";
 import { Skeleton } from "../ui/Skeleton";
 import { StatusDot } from "../ui/StatusDot";
-import { KindIcon } from "./KindIcon";
+import { KindBadge } from "./KindIcon";
 import { targetStatus } from "./target";
 import styles from "./TargetsScreen.module.css";
 
@@ -52,7 +52,7 @@ export function TargetsScreen() {
         <Skeleton height="var(--space-16)" radius="md" />
       ) : sorted.length === 0 ? (
         <EmptyState icon={<Server />} title="No targets yet" action={connect}>
-          Connect a Kubernetes cluster, bare-metal hosts or a Cloudflare account. Releases deploy to targets.
+          Connect a Cloudflare account or your own servers. Releases deploy to targets.
         </EmptyState>
       ) : (
         <Card padding="none">
@@ -70,9 +70,11 @@ function TargetLine({ target, now }: { target: Target; now: number }) {
 
   return (
     <Link to={`/targets/${target.id}`} className={styles.line}>
-      <KindIcon kind={target.kind} className={styles.icon} />
       <span className={styles.name}>{target.name}</span>
       <span className={styles.muted}>{target.statusReason ?? target.location}</span>
+      <span className={styles.kind}>
+        <KindBadge kind={target.kind} />
+      </span>
       <span className={styles.status}>
         <StatusDot state={status.state} />
         {status.label}

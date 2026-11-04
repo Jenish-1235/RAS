@@ -1,6 +1,6 @@
 # 0001: Targets
 
-Status: accepted · 2026-11-04
+Status: accepted · 2026-11-04 · revised the same day: Kubernetes moved out of v0, target families added
 
 A target is the most foundational object in RAS: a place that can run software, with one driver. Everything above it (environments, services, releases, deployments) stands on targets. This document fixes what a target is, which kinds v0 supports, and how one gets connected.
 
@@ -17,23 +17,35 @@ Target                           Service ── repo + release path
 
 This document covers targets only. Environments, services and the rest get their own documents in that order.
 
+## Target families
+
+Targets are grouped by **how RAS controls them**, not by vendor. An EC2 VM is AWS but behaves like bare metal; Kubernetes runs in clouds and on-prem. Each family has one connection flow and one driver shape.
+
+| Family | How RAS controls it | Who does the rollout | v0 | Later |
+| --- | --- | --- | --- | --- |
+| Platforms | The platform's API, with a scoped token | The platform; RAS asks it for the traffic split | Cloudflare Workers | Vercel, Netlify, Fly.io, Render |
+| Hosts | ras-agent on each machine | RAS's agent: processes, health, host batches | Bare metal and VMs, including cloud VMs | |
+| Cloud services | The cloud's API, with a scoped role | The cloud service, steered by RAS | | AWS ECS, AWS Lambda, Google Cloud Run, Azure Container Apps |
+| Orchestrators | ras-agent inside the cluster | Argo Rollouts (or similar), steered by RAS | | Kubernetes (EKS, GKE, AKS, on-prem), Nomad |
+
 ## Decisions
 
 | # | Decision | Why |
 | --- | --- | --- |
-| T1 | v0 kinds: **Kubernetes**, **bare metal / VMs**, **Cloudflare Workers** | Three very different shapes (a cluster API, host agents, a SaaS API) prove the driver contract. ECS, Lambda, Cloud Run, Azure Container Apps and Nomad come next as new drivers. |
-| T2 | Kubernetes and bare metal are reached **only through `ras-agent`**, installed in the cluster (Helm) or on each host (systemd or Docker) | The agent connects out to RAS, so RAS never stores cluster or host credentials, firewalled targets work, and the driver runs next to the workload. |
+| T1 | v0 kinds: **Cloudflare Workers** (platforms) and **bare metal / VMs** (hosts). Kubernetes follows as the first orchestrator. | Cloudflare is the fastest path to a real release (pure API calls: Worker versions, gradual deployments, analytics for checks). Bare metal is underserved by modern progressive-delivery tools and is where ras-agent earns its place. Two opposite control models test the driver contract hard. |
+| T2 | Hosts are reached **only through ras-agent**, installed with one command per host (systemd) | The agent connects out to RAS, so RAS stores no host credentials, firewalled hosts work, and the driver runs next to the workload. Every host that runs the same join command joins the same target. |
 | T3 | Cloudflare uses a **scoped API token**; RAS calls the Cloudflare API directly | There is no host to run an agent on. The token is the narrowest credential Cloudflare offers. |
 | T4 | Targets are **connected through the dashboard or `ras targets connect`** and recorded in RAS | Connecting is a live handshake (join token, agent connects, checks run), which a static file can't express. Environments, release paths and policies live in Git (`ras.yaml`, `release.ras.yaml`). |
 | T5 | Install commands are **generated with a one-time join token** | A person copies one command, the CLI runs it, or an agent runs it through the `ras-connect-target` skill. |
+| T6 | Every kind is shown **with its name next to its icon** | An icon alone is a guess for anyone new. |
 
 ## Connecting a target
 
 The same four stages for every kind, so there is one connect flow:
 
 1. **Choose the kind.**
-2. **Give access.** Kubernetes and bare metal: RAS creates a join token (valid for one hour) and prints the install command. Cloudflare: paste the account ID and a token with *Workers Scripts: Edit* and *Account Settings: Read*.
-3. **Verify.** RAS runs checks and shows each as it completes: agent connected, permissions, driver present (Argo Rollouts version, hosts registered), traffic routing.
+2. **Give access.** Hosts: RAS creates a join token (valid for one hour) and prints the install command. Cloudflare: paste the account ID and a token with *Workers Scripts: Edit* and *Account Settings: Read*.
+3. **Verify.** RAS runs checks and shows each as it completes: hosts connected and healthy, service manager, load balancer; or token scopes, account and gradual deployments for Cloudflare.
 4. **Capabilities.** What the target can do, derived from the checks. The planner rejects strategies a target can't run.
 
 ## Target states
@@ -49,4 +61,4 @@ The same four stages for every kind, so there is one connect flow:
 
 ## What the API returns
 
-A target carries its kind, a location written for people, structured labels, its status and the reason when it isn't ready, the checks the driver last ran (each with result, detail and an exact fix when it failed), its capabilities, its agent, and the actions the caller may take (verify, pause, resume, disconnect). The driver interface (`pkg/driver`) gets `Check()` and `Capabilities()` returning exactly these shapes, so the dashboard defines the API it needs.
+A target carries its family and kind, a location written for people, structured labels, its status and the reason when it isn't ready, the checks the driver last ran (each with result, detail and an exact fix when it failed), its capabilities, its agent, and the actions the caller may take (verify, pause, resume, disconnect). The driver interface (`pkg/driver`) gets `Check()` and `Capabilities()` returning exactly these shapes, so the dashboard defines the API it needs.

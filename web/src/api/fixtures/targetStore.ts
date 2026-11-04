@@ -125,6 +125,7 @@ export const targetStore = {
       agent: null,
       checks: [],
       capabilities: [],
+      runs: request.kind === "cloudflare" ? ["worker"] : ["systemd"],
       lastSeenAt: null,
       availableActions: ["disconnect"],
     };

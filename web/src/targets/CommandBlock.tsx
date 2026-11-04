@@ -3,12 +3,15 @@ import { Button } from "../ui/Button";
 import { toast } from "../ui/Toast";
 import styles from "./CommandBlock.module.css";
 
-/** A command to copy and run, kept on one line and scrollable so nothing breaks mid-token. */
-export function CommandBlock({ command }: { command: string }) {
+/**
+ * A command to copy and run, kept on one line and scrollable so nothing breaks mid-token.
+ * Also holds a short file or a token to copy; label names what's copied.
+ */
+export function CommandBlock({ command, label = "command" }: { command: string; label?: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(command);
-      toast({ title: "Command copied", tone: "success" });
+      toast({ title: `Copied the ${label}`, tone: "success" });
     } catch {
       toast({ title: "Couldn't copy", description: "Select the command and copy it by hand.", tone: "danger" });
     }
@@ -17,7 +20,7 @@ export function CommandBlock({ command }: { command: string }) {
   return (
     <div className={styles.block}>
       <pre className={styles.command}>{command}</pre>
-      <Button iconOnly size="sm" variant="ghost" aria-label="Copy command" onClick={() => void copy()}>
+      <Button iconOnly size="sm" variant="ghost" aria-label={`Copy the ${label}`} onClick={() => void copy()}>
         <Copy aria-hidden="true" />
       </Button>
     </div>

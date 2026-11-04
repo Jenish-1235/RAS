@@ -4,6 +4,8 @@
  * When the API exists, only the bodies of these functions change.
  */
 import type {
+  AddServiceRequest,
+  AddServiceResponse,
   Agent,
   AgentActionRecord,
   ConnectTargetRequest,
@@ -14,6 +16,8 @@ import type {
   EnvironmentHistoryRecord,
   EnvironmentSpec,
   FreezeEnvironmentRequest,
+  GitConnection,
+  GitRepo,
   Release,
   ReleaseEvent,
   Service,
@@ -25,7 +29,7 @@ import { agentActions, agents } from "./fixtures/agents";
 import { environmentStore } from "./fixtures/environmentStore";
 import { events } from "./fixtures/events";
 import { releases } from "./fixtures/releases";
-import { services } from "./fixtures/services";
+import { serviceStore } from "./fixtures/serviceStore";
 import { targetStore } from "./fixtures/targetStore";
 import { workloads } from "./fixtures/workloads";
 import { workspace } from "./fixtures/workspace";
@@ -54,7 +58,28 @@ export function getWorkspace(): Promise<Workspace> {
 }
 
 export function listServices(): Promise<Service[]> {
-  return respond(services);
+  return respond(serviceStore.list());
+}
+
+export function getService(id: string): Promise<Service | null> {
+  return respond(serviceStore.get(id));
+}
+
+export function listGitConnections(): Promise<GitConnection[]> {
+  return respond(serviceStore.connections());
+}
+
+export function listGitRepos(_connectionId: string): Promise<GitRepo[]> {
+  return respond(serviceStore.repos());
+}
+
+/** Adding and placing run against the sample-data store, which applies the API's checks. */
+export function addService(request: AddServiceRequest): Promise<AddServiceResponse> {
+  return run(() => serviceStore.add(request));
+}
+
+export function placeService(id: string, placement: Service["placement"]): Promise<Service> {
+  return run(() => serviceStore.place(id, placement));
 }
 
 export function listTargets(): Promise<Target[]> {

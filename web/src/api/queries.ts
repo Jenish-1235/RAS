@@ -5,6 +5,9 @@ import * as api from "./client";
 export const queryKeys = {
   workspace: ["workspace"],
   services: ["services"],
+  service: (id: string) => ["services", id],
+  gitConnections: ["git-connections"],
+  gitRepos: (connectionId: string) => ["git-connections", connectionId, "repos"],
   environments: ["environments"],
   environment: (name: string) => ["environments", name],
   environmentHistory: (name: string) => ["environments", name, "history"],
@@ -21,6 +24,7 @@ export const queryKeys = {
 export const useWorkspace = () => useQuery({ queryKey: queryKeys.workspace, queryFn: api.getWorkspace });
 export const useServices = () => useQuery({ queryKey: queryKeys.services, queryFn: api.listServices });
 export const useEnvironments = () => useQuery({ queryKey: queryKeys.environments, queryFn: api.listEnvironments });
+export const useGitConnections = () => useQuery({ queryKey: queryKeys.gitConnections, queryFn: api.listGitConnections });
 export const useTargets = () => useQuery({ queryKey: queryKeys.targets, queryFn: api.listTargets });
 export const useWorkloads = () => useQuery({ queryKey: queryKeys.workloads, queryFn: api.listWorkloads });
 export const useReleases = () => useQuery({ queryKey: queryKeys.releases, queryFn: api.listReleases });
@@ -32,6 +36,21 @@ export const useEnvironment = (name: string) =>
 
 export const useEnvironmentHistory = (name: string) =>
   useQuery({ queryKey: queryKeys.environmentHistory(name), queryFn: () => api.listEnvironmentHistory(name) });
+
+export const useGitRepos = (connectionId: string | null) =>
+  useQuery({
+    queryKey: queryKeys.gitRepos(connectionId ?? ""),
+    queryFn: () => api.listGitRepos(connectionId ?? ""),
+    enabled: connectionId !== null,
+  });
+
+/** Polls while the service waits for its first sync, so the page follows the commit or CI run as it lands. */
+export const useService = (id: string) =>
+  useQuery({
+    queryKey: queryKeys.service(id),
+    queryFn: () => api.getService(id),
+    refetchInterval: (query) => (query.state.data?.status === "waiting-for-sync" ? 1000 : false),
+  });
 
 export const useRelease = (id: string) => useQuery({ queryKey: queryKeys.release(id), queryFn: () => api.getRelease(id) });
 

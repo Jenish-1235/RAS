@@ -85,6 +85,8 @@ export type Target = {
   agent: { version: string; connectedAt: string } | null;
   checks: TargetCheck[];
   capabilities: TargetCapability[];
+  /** The workload types it can run (decision T7): Cloudflare runs Workers, hosts run systemd services. */
+  runs: WorkloadType[];
   lastSeenAt: string | null;
   /** Decided by the API for the caller. */
   availableActions: TargetAction[];
@@ -176,10 +178,54 @@ export type EnvironmentHistoryRecord = {
   approvedBy: Actor | null;
 };
 
-/** A deployable unit with its own release.ras.yaml. */
+/** What a service runs as. It decides which targets can run it. Containers come with Cloudflare Containers. */
+export type WorkloadType = "worker" | "systemd";
+
+/**
+ * A thing you ship: one deployable unit from one place in a repo, defined by
+ * the release.ras.yaml there. Where it runs (its placement) is live state set
+ * through the API, so people, scripts and agents can place it; every change is
+ * recorded.
+ */
 export type Service = {
+  /** From release.ras.yaml: "checkout-api". */
   id: string;
-  repo: string;
+  runs: WorkloadType;
+  owner: string | null;
+  repo: { name: string; url: string; path: string };
+  /** How RAS hears about changes: GitLab webhooks, or CI running ras sync. */
+  connection: "gitlab" | "ci";
+  /** The release.ras.yaml RAS last read. Null until the first sync. */
+  sync: { file: string; commit: string; fileUrl: string; at: string; by: Actor } | null;
+  /** Environments in release order. Rollout and gates arrive with design 0004. */
+  path: string[];
+  /** The targets it runs on, per environment on its path. */
+  placement: { environment: string; targetIds: string[] }[];
+  status: "waiting-for-sync" | "ready";
+  availableActions: "place"[];
+};
+
+/** A Git host RAS reads from, with a read-only token. RAS never writes to repos. */
+export type GitConnection = { id: string; provider: "gitlab"; url: string; account: string; scopes: string[]; connectedAt: string };
+
+/** A repo the connection can see, and whether it already has a release.ras.yaml at its root. */
+export type GitRepo = { name: string; url: string; releaseFile: { path: string; service: string; runs: WorkloadType } | null };
+
+/** What release.ras.yaml says about a service, for one that doesn't have the file yet. */
+export type ServiceDraft = { id: string; runs: WorkloadType; owner: string | null; path: string[] };
+
+/**
+ * Adding a service. From GitLab with a release.ras.yaml already in the repo, it
+ * syncs at once; otherwise RAS returns the file to commit (and for CI, the job
+ * and a one-time token) and waits for the first sync.
+ */
+export type AddServiceRequest =
+  | { connection: "gitlab"; repo: string; path: string; draft: ServiceDraft | null }
+  | { connection: "ci"; repoUrl: string; path: string; draft: ServiceDraft };
+
+export type AddServiceResponse = {
+  service: Service;
+  setup: { file: string; ciJob: string | null; token: string | null; tokenExpiresAt: string | null } | null;
 };
 
 export type WorkloadState = "steady" | "progressing" | "paused" | "aborted" | "unknown";

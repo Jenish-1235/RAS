@@ -1,0 +1,197 @@
+.stack {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: calc(-1 * var(--space-4));
+}
+
+.statusLabel {
+  font-weight: var(--weight-medium);
+}
+
+.muted {
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.link:hover {
+  color: var(--fg);
+}
+
+.linkIcon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.heading {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg-muted);
+}
+
+.path {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-4);
+}
+
+.stage {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+}
+
+.gate {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--leading-sm);
+  font-size: var(--text-xs);
+  color: var(--warning-fg);
+}
+
+.gateIcon {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.stageName {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--fg-subtle);
+}
+
+.placed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.placed + .placed {
+  border-top: 1px solid var(--border);
+}
+
+.placedName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: var(--weight-medium);
+}
+
+.empty {
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--fg-disabled);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.rolling {
+  color: var(--info-fg);
+}
+
+.version {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) 10rem 6rem;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+  color: inherit;
+  text-decoration: none;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.version + .version {
+  border-top: 1px solid var(--border);
+}
+
+.linked:hover {
+  background: var(--surface-2);
+}
+
+.tag {
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+}
+
+.versionStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-muted);
+}
+
+.when {
+  color: var(--fg-subtle);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.source {
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+.dialogBody {
+  display: grid;
+  gap: var(--space-4);
+  max-height: min(60vh, 520px);
+  margin-top: var(--space-5);
+  overflow-y: auto;
+}
+
+.error {
+  font-size: var(--text-sm);
+  color: var(--accent-fg);
+}
+
+@media (max-width: 720px) {
+  /* Stages stack on a phone, so a gate row with nothing in it is only a gap. */
+  .gate:empty {
+    display: none;
+  }
+
+  .version {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .when {
+    display: none;
+  }
+}

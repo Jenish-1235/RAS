@@ -21,7 +21,7 @@ export function PlacementPicker({ service, environments, targets, value, onChang
 
   function toggle(env: string, targetId: string, on: boolean) {
     onChange(
-      service.path.map((e) => {
+      service.path.map(({ environment: e }) => {
         const ids = placedIn(e);
         if (e === env) {
           if (on) ids.add(targetId);
@@ -34,7 +34,7 @@ export function PlacementPicker({ service, environments, targets, value, onChang
 
   return (
     <div className={styles.picker}>
-      {service.path.map((name) => {
+      {service.path.map(({ environment: name }) => {
         const environment = environments.find((e) => e.name === name);
         if (!environment) return null;
         const placed = placedIn(name);

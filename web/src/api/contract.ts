@@ -195,14 +195,61 @@ export type Service = {
   repo: { name: string; url: string; path: string };
   /** How RAS hears about changes: GitLab webhooks, or CI running ras sync. */
   connection: "gitlab" | "ci";
-  /** The release.ras.yaml RAS last read. Null until the first sync. */
+  /** The release.ras.yaml RAS last applied. Null until the first sync. */
   sync: { file: string; commit: string; fileUrl: string; at: string; by: Actor } | null;
-  /** Environments in release order. Rollout and gates arrive with design 0004. */
-  path: string[];
+  /** A newer file RAS refused, and why. RAS keeps using the last good one. */
+  rejected: { commit: string; at: string; reason: string } | null;
+  /** The release path as written in release.ras.yaml: environments in order, with optional rollout, checks and gates. */
+  path: PathEntry[];
+  /** The path as RAS will run it, worked out by the API: one stage per ring, defaults filled in, environment rules added as gates. */
+  stages: PlannedStage[];
   /** The targets it runs on, per environment on its path. */
   placement: { environment: string; targetIds: string[] }[];
   status: "waiting-for-sync" | "ready";
   availableActions: "place"[];
+};
+
+/**
+ * How a version lands on the targets of one stage. Hosts roll in batches or
+ * canary by host count; a Worker canaries by traffic share or switches at once.
+ */
+export type RolloutSpec =
+  | { strategy: "rolling"; batchPercent: number }
+  | { strategy: "canary"; steps: number[]; holdSeconds: number }
+  | { strategy: "blue-green" };
+
+/** A health signal watched during a rollout. Failing it rolls the stage back and stops the release. */
+export type CheckSpec = {
+  name: string;
+  /** Who measures it: the driver (Cloudflare analytics, ras-agent health checks) or a connected Prometheus. */
+  source: "cloudflare" | "ras-agent" | "prometheus";
+  /** The limit as written: "< 1%", "< +20% vs stable", "< 300ms". */
+  limit: string;
+  query: string | null;
+};
+
+/** What must pass after a stage before the next one starts. Tests run as a job in your CI. */
+export type GateSpec =
+  | { kind: "soak"; seconds: number }
+  | { kind: "tests"; job: string }
+  | { kind: "approval"; by: string[] };
+
+/** One environment on a service's path, as release.ras.yaml writes it. */
+export type PathEntry = { environment: string; rollout: RolloutSpec | null; checks: CheckSpec[]; gates: GateSpec[] };
+
+/** A gate as planned: from the path, or added by the environment's rules, which the path can't remove. */
+export type PlannedGate = (GateSpec | { kind: "requires"; environments: string[] }) & { from: "path" | "environment" };
+
+/** One stage of the planned path: a ring, or an environment with one ring. Its targets roll out in parallel. */
+export type PlannedStage = {
+  environment: string;
+  group: string | null;
+  rollout: RolloutSpec;
+  /** default: the workload type's default, since the path didn't set one. */
+  rolloutFrom: "path" | "default";
+  checks: CheckSpec[];
+  /** What must pass before this stage starts. */
+  gatesBefore: PlannedGate[];
 };
 
 /** A Git host RAS reads from, with a read-only token. RAS never writes to repos. */

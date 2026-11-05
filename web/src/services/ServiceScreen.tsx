@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ExternalLink, SearchX } from "lucide-react";
+import { ArrowDown, ArrowLeft, ExternalLink, SearchX } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import { placeService } from "../api/client";
@@ -20,7 +20,7 @@ import { Skeleton } from "../ui/Skeleton";
 import { StatusDot } from "../ui/StatusDot";
 import { toast } from "../ui/Toast";
 import { PlacementPicker } from "./PlacementPicker";
-import { latestRelease, reach, type Stage, stagesOf, versionsOf, workloadLabel } from "./service";
+import { checkSource, gateText, latestRelease, reach, rolloutText, type Stage, stagesOf, versionsOf, workloadLabel } from "./service";
 import { WorkloadBadge } from "./WorkloadBadge";
 import styles from "./ServiceScreen.module.css";
 
@@ -106,12 +106,32 @@ export function ServiceScreen() {
       <div className={styles.stack}>
         <StatusLine service={svc} latest={latest} />
 
-        <Section title="Where it runs">
-          <div className={styles.path}>
-            {stages.map((stage, i) => (
-              <StageCard key={stage.label} stage={stage} first={i === 0 || stages[i - 1].environment !== stage.environment} targets={targets.data} workloads={running} service={svc} />
+        {svc.rejected && (
+          <Notice tone="warning" title={`RAS didn't apply the newest release.ras.yaml (${svc.rejected.commit})`}>
+            {svc.rejected.reason} Until it's fixed, RAS keeps using {svc.sync?.commit ?? "the last good file"}.
+          </Notice>
+        )}
+
+        <Section title="Path">
+          <ol className={styles.path}>
+            {stages.map((stage) => (
+              <li key={stage.label} className={styles.pathItem}>
+                {stage.gatesBefore.length > 0 && (
+                  <p className={styles.gates}>
+                    <ArrowDown aria-hidden="true" className={styles.gateIcon} />
+                    {stage.gatesBefore.map((gate, i) => (
+                      <span key={gateText(gate)} className={styles.gate}>
+                        {i > 0 && <span className={styles.ruleOf}>· </span>}
+                        {gateText(gate)}
+                        {gate.from === "environment" && <span className={styles.ruleOf}> ({stage.environment}'s rule)</span>}
+                      </span>
+                    ))}
+                  </p>
+                )}
+                <StageCard stage={stage} targets={targets.data} workloads={running} service={svc} />
+              </li>
             ))}
-          </div>
+          </ol>
         </Section>
 
         <Section title="Versions">
@@ -181,55 +201,62 @@ function StatusLine({ service, latest }: { service: Service; latest: Release | u
   );
 }
 
-/** One stage of the path, with the targets the service runs on there and the version on each. */
-function StageCard({ stage, first, targets, workloads, service }: { stage: Stage; first: boolean; targets: Target[]; workloads: Workload[]; service: Service }) {
+/** One stage of the path: how it rolls out, what it watches, and the version on each target it's placed on. */
+function StageCard({ stage, targets, workloads, service }: { stage: Stage; targets: Target[]; workloads: Workload[]; service: Service }) {
   const byId = new Map(targets.map((t) => [t.id, t]));
-  const serviceId = service.id;
-  const members = stage.environment.groups.find((g) => (stage.group ?? stage.environment.name) === g.name)?.targetIds ?? [];
+  const members = stage.env.groups.find((g) => (stage.group ?? stage.env.name) === g.name)?.targetIds ?? [];
   const canRun = members.some((id) => byId.get(id)?.runs.includes(service.runs));
-  // An environment's own rules guard the way into it, so they show before its first stage.
-  const gate = first && [stage.environment.approval && "approval", stage.environment.requires.length > 0 && `after ${stage.environment.requires.join(", ")}`].filter(Boolean).join(" · ");
 
   return (
-    <div className={styles.stage}>
-      {/* Every stage keeps the row, so the cards line up whether or not a gate guards them. */}
-      <p className={styles.gate} aria-hidden={!gate}>
-        {gate && (
-          <>
-            <ArrowRight aria-hidden="true" className={styles.gateIcon} /> {gate}
-          </>
-        )}
-      </p>
-      <p className={styles.stageName}>{stage.label}</p>
-      <Card padding="none">
-        {stage.targetIds.length === 0 ? (
-          <p className={styles.empty}>{canRun ? "Not placed here" : `Nothing here can run a ${workloadLabel[service.runs]}`}</p>
-        ) : (
-          stage.targetIds.map((id) => {
-            const target = byId.get(id);
-            const workload = workloads.find((w) => w.serviceId === serviceId && w.targetId === id);
-            const status = target && targetStatus[target.status];
-            return (
-              <p key={id} className={styles.placed}>
-                <span className={styles.placedName}>
-                  {status && target.status !== "ready" && <StatusDot state={status.state} />}
-                  {target?.name ?? id}
-                </span>
-                <span className={styles.mono}>
-                  {workload ? workload.stable.tag : "—"}
-                  {workload?.candidate && workload.state === "progressing" && (
-                    <span className={styles.rolling}>
-                      {" "}
-                      → {workload.candidate.version.tag} {workload.candidate.weight}%
-                    </span>
-                  )}
-                </span>
-              </p>
-            );
-          })
-        )}
-      </Card>
-    </div>
+    <Card padding="none">
+      <div className={styles.stageHead}>
+        <span className={styles.stageName}>{stage.label}</span>
+        <span className={styles.rollout}>
+          {rolloutText(stage.rollout)}
+          {stage.rolloutFrom === "default" && <span className={styles.ruleOf}> · default</span>}
+        </span>
+      </div>
+      {stage.checks.length > 0 && (
+        <p className={styles.checks}>
+          Watching{" "}
+          {stage.checks.map((check, i) => (
+            <span key={check.name} title={check.query ?? undefined}>
+              {i > 0 && " · "}
+              <span className={styles.check}>
+                {check.name} {check.limit}
+              </span>{" "}
+              <span className={styles.ruleOf}>({checkSource[check.source]})</span>
+            </span>
+          ))}
+        </p>
+      )}
+      {stage.targetIds.length === 0 ? (
+        <p className={styles.empty}>{canRun ? "Not placed here" : `Nothing here can run a ${workloadLabel[service.runs]}`}</p>
+      ) : (
+        stage.targetIds.map((id) => {
+          const target = byId.get(id);
+          const workload = workloads.find((w) => w.serviceId === service.id && w.targetId === id);
+          const status = target && targetStatus[target.status];
+          return (
+            <p key={id} className={styles.placed}>
+              <span className={styles.placedName}>
+                {status && target.status !== "ready" && <StatusDot state={status.state} />}
+                {target?.name ?? id}
+              </span>
+              <span className={styles.mono}>
+                {workload ? workload.stable.tag : "—"}
+                {workload?.candidate && workload.state === "progressing" && (
+                  <span className={styles.rolling}>
+                    {" "}
+                    → {workload.candidate.version.tag} {workload.candidate.weight}%
+                  </span>
+                )}
+              </span>
+            </p>
+          );
+        })
+      )}
+    </Card>
   );
 }
 

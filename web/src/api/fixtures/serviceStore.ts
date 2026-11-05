@@ -3,7 +3,20 @@
  * "repos" from a pretend GitLab connection, and plays a new service's first
  * sync forward by elapsed time, so the add flow can be tried end to end.
  */
-import type { Actor, AddServiceRequest, AddServiceResponse, GitConnection, GitRepo, Service, ServiceDraft } from "../contract";
+import type {
+  Actor,
+  AddServiceRequest,
+  AddServiceResponse,
+  GitConnection,
+  GitRepo,
+  PathEntry,
+  PlannedGate,
+  PlannedStage,
+  RolloutSpec,
+  Service,
+  ServiceDraft,
+  WorkloadType,
+} from "../contract";
 import { at } from "./clock";
 import { environmentStore } from "./environmentStore";
 import { targetStore } from "./targetStore";
@@ -37,16 +50,18 @@ const repos: (GitRepo & { draft: ServiceDraft | null })[] = [
   draft: runs ? { id: name as string, runs: runs as Service["runs"], owner, path: ["staging", "production"] } : null,
 }));
 
+type Stored = Omit<Service, "stages">;
+
 function seeded(
   id: string,
   runs: Service["runs"],
   owner: string,
   connected: Service["connection"],
   repoUrl: string,
-  staging: string[],
-  production: string[],
+  placement: { staging: string[]; production: string[] },
+  path: PathEntry[],
   syncedAt: string,
-): Service {
+): Stored {
   const commit = Math.abs([...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)).toString(16).padStart(7, "0").slice(0, 7);
   return {
     id,
@@ -61,35 +76,184 @@ function seeded(
       at: syncedAt,
       by: connected === "gitlab" ? gitlabWebhook : ci,
     },
-    path: ["staging", "production"],
+    rejected: null,
+    path,
     placement: [
-      { environment: "staging", targetIds: staging },
-      { environment: "production", targetIds: production },
+      { environment: "staging", targetIds: placement.staging },
+      { environment: "production", targetIds: placement.production },
     ],
     status: "ready",
     availableActions: ["place"],
   };
 }
 
-const store = new Map<string, Service>(
+const minutes = (n: number) => n * 60;
+const entry = (environment: string, more: Partial<PathEntry> = {}): PathEntry => ({ environment, rollout: null, checks: [], gates: [], ...more });
+
+const store = new Map<string, Stored>(
   [
-    seeded("checkout-api", "systemd", "payments-team", "gitlab", `${gitlabUrl}/acme/checkout-api`, ["metal/lab"], ["metal/fra-dc1", "metal/ams-dc1", "metal/iad-dc1", "metal/sin-vms", "metal/lon-vms"], at("2026-11-03T07:40:00Z")),
-    seeded("web-frontend", "systemd", "web-team", "ci", "https://github.com/acme/web-frontend", ["metal/lab"], ["metal/fra-dc1", "metal/iad-dc1", "metal/sin-vms", "metal/syd-vms"], at("2026-11-03T09:55:00Z")),
-    seeded("search-api", "systemd", "search-team", "gitlab", `${gitlabUrl}/acme/search-api`, ["metal/lab"], ["metal/fra-dc1", "metal/ams-dc1", "metal/iad-dc1", "metal/sin-vms"], at("2026-11-02T16:10:00Z")),
-    seeded("payments", "systemd", "payments-team", "gitlab", `${gitlabUrl}/acme/payments`, ["metal/lab"], ["metal/fra-dc1", "metal/iad-dc1", "metal/sin-vms", "metal/lon-vms", "metal/syd-vms"], at("2026-11-02T11:00:00Z")),
-    seeded("edge-router", "worker", "edge-team", "gitlab", `${gitlabUrl}/acme/edge-router`, ["cloudflare/edge-staging"], ["cloudflare/edge"], at("2026-11-03T06:20:00Z")),
-  ].map((s) => [s.id, s]),
+    seeded(
+      "checkout-api",
+      "systemd",
+      "payments-team",
+      "gitlab",
+      `${gitlabUrl}/acme/checkout-api`,
+      { staging: ["metal/lab"], production: ["metal/fra-dc1", "metal/ams-dc1", "metal/iad-dc1", "metal/sin-vms", "metal/lon-vms"] },
+      [
+        entry("staging", { gates: [{ kind: "tests", job: "smoke-tests" }] }),
+        entry("production", {
+          rollout: { strategy: "canary", steps: [10, 50, 100], holdSeconds: minutes(10) },
+          checks: [
+            { name: "HTTP 5xx rate", source: "ras-agent", limit: "< 1%", query: null },
+            { name: "p95 latency", source: "ras-agent", limit: "< +20% vs stable", query: null },
+          ],
+          gates: [{ kind: "soak", seconds: minutes(60) }],
+        }),
+      ],
+      at("2026-11-03T07:40:00Z"),
+    ),
+    {
+      ...seeded(
+        "web-frontend",
+        "systemd",
+        "web-team",
+        "ci",
+        "https://github.com/acme/web-frontend",
+        { staging: ["metal/lab"], production: ["metal/fra-dc1", "metal/iad-dc1", "metal/sin-vms", "metal/syd-vms"] },
+        [
+          entry("staging", { gates: [{ kind: "tests", job: "e2e" }] }),
+          entry("production", {
+            rollout: { strategy: "canary", steps: [25, 50, 100], holdSeconds: minutes(15) },
+            checks: [{ name: "HTTP health", source: "ras-agent", limit: "200 on /healthz", query: null }],
+          }),
+        ],
+        at("2026-11-03T09:55:00Z"),
+      ),
+      rejected: {
+        commit: "c81f0e2",
+        at: at("2026-11-03T10:31:00Z"),
+        reason: "production asks for blue-green, which a systemd service can't run: hosts have no load balancer to switch traffic at once. Use rolling or canary.",
+      },
+    },
+    seeded(
+      "search-api",
+      "systemd",
+      "search-team",
+      "gitlab",
+      `${gitlabUrl}/acme/search-api`,
+      { staging: ["metal/lab"], production: ["metal/fra-dc1", "metal/ams-dc1", "metal/iad-dc1", "metal/sin-vms"] },
+      [
+        entry("staging"),
+        entry("production", {
+          rollout: { strategy: "canary", steps: [5, 25, 100], holdSeconds: minutes(15) },
+          checks: [
+            {
+              name: "search p99 latency",
+              source: "prometheus",
+              limit: "< 300ms",
+              query: 'histogram_quantile(0.99, sum(rate(search_request_seconds_bucket{version="$candidate"}[5m])) by (le))',
+            },
+          ],
+          gates: [{ kind: "soak", seconds: minutes(30) }],
+        }),
+      ],
+      at("2026-11-02T16:10:00Z"),
+    ),
+    seeded(
+      "payments",
+      "systemd",
+      "payments-team",
+      "gitlab",
+      `${gitlabUrl}/acme/payments`,
+      { staging: ["metal/lab"], production: ["metal/fra-dc1", "metal/iad-dc1", "metal/sin-vms", "metal/lon-vms", "metal/syd-vms"] },
+      [
+        entry("staging", { gates: [{ kind: "tests", job: "payments-contract" }] }),
+        entry("production", {
+          rollout: { strategy: "canary", steps: [10, 25, 50, 100], holdSeconds: minutes(15) },
+          checks: [
+            { name: "HTTP 5xx rate", source: "ras-agent", limit: "< 0.5%", query: null },
+            { name: "payment failures", source: "prometheus", limit: "< 0.2%", query: 'sum(rate(payment_failed_total{version="$candidate"}[5m])) / sum(rate(payment_total{version="$candidate"}[5m]))' },
+          ],
+          gates: [
+            { kind: "soak", seconds: minutes(60) },
+            { kind: "approval", by: ["payments-leads"] },
+          ],
+        }),
+      ],
+      at("2026-11-02T11:00:00Z"),
+    ),
+    seeded(
+      "edge-router",
+      "worker",
+      "edge-team",
+      "gitlab",
+      `${gitlabUrl}/acme/edge-router`,
+      { staging: ["cloudflare/edge-staging"], production: ["cloudflare/edge"] },
+      [
+        entry("staging"),
+        entry("production", {
+          rollout: { strategy: "canary", steps: [1, 10, 50, 100], holdSeconds: minutes(5) },
+          checks: [
+            { name: "error rate", source: "cloudflare", limit: "< 0.5%", query: null },
+            { name: "CPU time p99", source: "cloudflare", limit: "< 50ms", query: null },
+          ],
+        }),
+      ],
+      at("2026-11-03T06:20:00Z"),
+    ),
+  ].map((svc) => [svc.id, svc]),
 );
+
+/** What a stage does when the path doesn't say: hosts roll a quarter at a time, a Worker canaries by traffic. */
+const defaultRollout: Record<WorkloadType, RolloutSpec> = {
+  systemd: { strategy: "rolling", batchPercent: 25 },
+  worker: { strategy: "canary", steps: [10, 50, 100], holdSeconds: minutes(5) },
+};
+
+/**
+ * The path as RAS will run it: one stage per ring, in order. A stage waits for
+ * the gates of the stage before it, and an environment's first stage also for
+ * that environment's rules, which the path can add to but never remove.
+ */
+function plan(service: Stored): PlannedStage[] {
+  const stages: PlannedStage[] = [];
+  let previous: PathEntry["gates"] = [];
+  for (const pathEntry of service.path) {
+    const environment = environmentStore.get(pathEntry.environment);
+    if (!environment) continue;
+    environment.groups.forEach((group, i) => {
+      const rules: PlannedGate[] =
+        i === 0
+          ? [
+              ...(environment.requires.length > 0 ? [{ kind: "requires" as const, environments: environment.requires, from: "environment" as const }] : []),
+              ...(environment.approval ? [{ kind: "approval" as const, by: environment.approval.by, from: "environment" as const }] : []),
+            ]
+          : [];
+      stages.push({
+        environment: environment.name,
+        group: environment.groups.length > 1 ? group.name : null,
+        rollout: pathEntry.rollout ?? defaultRollout[service.runs],
+        rolloutFrom: pathEntry.rollout ? "path" : "default",
+        checks: pathEntry.checks,
+        gatesBefore: [...previous.map((g) => ({ ...g, from: "path" as const })), ...rules],
+      });
+      previous = pathEntry.gates;
+    });
+  }
+  return stages;
+}
+
+const withPlan = (service: Stored): Service => ({ ...service, stages: plan(service) });
 
 /** When each waiting service's first sync arrives: the commit and webhook, or the CI run. */
 const syncsAt = new Map<string, number>();
 const firstSyncSeconds = 8;
 
-function playForward(service: Service): Service {
+function playForward(service: Stored): Stored {
   const due = syncsAt.get(service.id);
   if (due === undefined || Date.now() < due) return service;
   const commit = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 7);
-  const synced: Service = {
+  const synced: Stored = {
     ...service,
     sync: {
       file: "release.ras.yaml",
@@ -123,7 +287,9 @@ function releaseFile(draft: ServiceDraft): string {
     `service: ${draft.id}`,
     `runs: ${draft.runs}`,
     ...(draft.owner ? [`owner: ${draft.owner}`] : []),
-    `path: [${draft.path.join(", ")}]`,
+    "path:",
+    ...draft.path.map((env) => `  - environment: ${env}`),
+    "# Rollout, checks and gates are optional per environment; RAS uses safe defaults.",
   ].join("\n");
 }
 
@@ -132,7 +298,7 @@ function joinToken(): string {
   return `rst_${Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 20)}`;
 }
 
-function waiting(draft: ServiceDraft, connected: Service["connection"], repo: Service["repo"]): Service {
+function waiting(draft: ServiceDraft, connected: Service["connection"], repo: Service["repo"]): Stored {
   return {
     id: draft.id,
     runs: draft.runs,
@@ -140,7 +306,8 @@ function waiting(draft: ServiceDraft, connected: Service["connection"], repo: Se
     repo,
     connection: connected,
     sync: null,
-    path: draft.path,
+    rejected: null,
+    path: draft.path.map((environment) => entry(environment)),
     placement: draft.path.map((environment) => ({ environment, targetIds: [] })),
     status: "waiting-for-sync",
     availableActions: [],
@@ -149,12 +316,12 @@ function waiting(draft: ServiceDraft, connected: Service["connection"], repo: Se
 
 export const serviceStore = {
   list(): Service[] {
-    return [...store.values()].map(playForward);
+    return [...store.values()].map((svc) => withPlan(playForward(svc)));
   },
 
   get(id: string): Service | null {
     const service = store.get(id);
-    return service ? playForward(service) : null;
+    return service ? withPlan(playForward(service)) : null;
   },
 
   connections(): GitConnection[] {
@@ -177,14 +344,14 @@ export const serviceStore = {
         const service = waiting(found, "gitlab", { name: repo.name, url: repo.url, path });
         store.set(service.id, service);
         syncsAt.set(service.id, Date.now());
-        return { service: playForward(service), setup: null };
+        return { service: withPlan(playForward(service)), setup: null };
       }
       if (!request.draft) throw new Error(`There's no release.ras.yaml in ${repo.name} at ${path}. Describe the service and RAS writes one for you to commit.`);
       validateDraft(request.draft);
       const service = waiting(request.draft, "gitlab", { name: repo.name, url: repo.url, path });
       store.set(service.id, service);
       syncsAt.set(service.id, Date.now() + firstSyncSeconds * 1000);
-      return { service, setup: { file: releaseFile(request.draft), ciJob: null, token: null, tokenExpiresAt: null } };
+      return { service: withPlan(service), setup: { file: releaseFile(request.draft), ciJob: null, token: null, tokenExpiresAt: null } };
     }
 
     if (!/^https?:\/\/\S+\/\S+$/.test(request.repoUrl.trim())) throw new Error("Paste the repo's web address, for example https://github.com/acme/checkout-api.");
@@ -195,7 +362,7 @@ export const serviceStore = {
     syncsAt.set(service.id, Date.now() + firstSyncSeconds * 1000);
     const token = joinToken();
     return {
-      service,
+      service: withPlan(service),
       setup: {
         file: releaseFile(request.draft),
         ciJob: `ras sync --server ${serverUrl} --token "$RAS_TOKEN"${path === "/" ? "" : ` --dir ${path.replace(/^\//, "")}`}`,
@@ -211,7 +378,7 @@ export const serviceStore = {
     if (!service) throw new Error(`There's no service ${id}.`);
     if (service.status !== "ready") throw new Error(`${id} hasn't synced yet. Place it once RAS has read its release.ras.yaml.`);
     for (const entry of placement) {
-      if (!service.path.includes(entry.environment)) throw new Error(`${entry.environment} isn't on ${id}'s path.`);
+      if (!service.path.some((p) => p.environment === entry.environment)) throw new Error(`${entry.environment} isn't on ${id}'s path.`);
       const environment = environmentStore.get(entry.environment);
       const members = new Set(environment?.groups.flatMap((g) => g.targetIds));
       for (const targetId of entry.targetIds) {
@@ -221,8 +388,8 @@ export const serviceStore = {
         if (!target.runs.includes(service.runs)) throw new Error(`${target.name} can't run a ${service.runs === "worker" ? "Worker" : "systemd service"}.`);
       }
     }
-    const next = { ...service, placement };
-    store.set(id, next);
-    return next;
+    const { stages: _, ...stored } = { ...service, placement };
+    store.set(id, stored);
+    return withPlan(stored);
   },
 };

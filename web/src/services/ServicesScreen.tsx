@@ -73,7 +73,8 @@ export function ServicesScreen() {
 function ServiceLine({ service, environments, releases, workloads }: { service: Service; environments: Environment[]; releases: Release[]; workloads: Workload[] }) {
   const latest = latestRelease(service, releases);
   const status = serviceStatus(service, latest);
-  const where = latest && reach(latest.version.tag, stagesOf(service, environments), workloads);
+  const runningOn = workloads.filter((w) => w.serviceId === service.id && w.stable.tag === latest?.version.tag).map((w) => w.targetId);
+  const where = latest && reach(runningOn, stagesOf(service, environments));
 
   return (
     <Link to={`/services/${service.id}`} className={styles.line}>

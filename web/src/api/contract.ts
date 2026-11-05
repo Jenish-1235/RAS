@@ -252,6 +252,27 @@ export type PlannedStage = {
   gatesBefore: PlannedGate[];
 };
 
+/**
+ * One build of a service, as CI pushed it: a tag people use, and the exact bits
+ * behind it. Versions never change: pushing a known tag with other bits is
+ * refused. RAS stores no files; the driver fetches the artifact and checks its
+ * digest before anything runs.
+ */
+export type ServiceVersion = {
+  serviceId: string;
+  tag: string;
+  /** An archive for a systemd service, a Worker bundle for a Worker. */
+  artifact: { kind: "archive" | "worker-bundle"; url: string; digest: string; sizeBytes: number };
+  commit: { sha: string; message: string; url: string };
+  /** The CI run that built it. */
+  builtBy: { name: string; url: string };
+  pushedAt: string;
+  /** Targets it runs on now, as the stable version or one rolling out. Worked out by the API. */
+  runningOn: string[];
+  /** Releases of this version, newest first. */
+  releaseIds: string[];
+};
+
 /** A Git host RAS reads from, with a read-only token. RAS never writes to repos. */
 export type GitConnection = { id: string; provider: "gitlab"; url: string; account: string; scopes: string[]; connectedAt: string };
 

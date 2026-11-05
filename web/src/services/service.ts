@@ -1,4 +1,4 @@
-import type { CheckSpec, Environment, PlannedGate, PlannedStage, Release, RolloutSpec, Service, Workload, WorkloadType } from "../api/contract";
+import type { CheckSpec, Environment, PlannedGate, PlannedStage, Release, RolloutSpec, Service, WorkloadType } from "../api/contract";
 import { formatDuration } from "../lib/format";
 import { isActive, needsYou, statusOf } from "../releases/release";
 import type { StatusDotState } from "../ui/StatusDot";
@@ -55,28 +55,20 @@ export const checkSource: Record<CheckSpec["source"], string> = {
 };
 
 /**
- * Where a version runs now, as one phrase. An environment it covers fully is
- * named once ("staging, production"); otherwise its rings are ("production · ring-1").
+ * Where a version runs, as one phrase, from the targets it runs on. An
+ * environment it covers fully is named once ("staging, production");
+ * otherwise its rings are ("production · ring-1").
  */
-export function reach(tag: string, stages: Stage[], workloads: Workload[]): string | null {
-  const runsHere = (s: Stage) => workloads.some((w) => s.targetIds.includes(w.targetId) && w.stable.tag === tag);
+export function reach(runningOn: string[], stages: Stage[]): string | null {
+  const on = new Set(runningOn);
   const parts: string[] = [];
   for (const name of new Set(stages.map((s) => s.environment))) {
     const placed = stages.filter((s) => s.environment === name && s.targetIds.length > 0);
-    const hits = placed.filter(runsHere);
+    const hits = placed.filter((s) => s.targetIds.some((id) => on.has(id)));
     if (hits.length === 0) continue;
     parts.push(hits.length === placed.length ? name : hits.map((s) => s.label).join(", "));
   }
   return parts.length > 0 ? parts.join(", ") : null;
-}
-
-/** Every version the service runs now or released lately, newest release first, then versions still running from before. */
-export function versionsOf(service: Service, releases: Release[], workloads: Workload[]): { tag: string; release: Release | null }[] {
-  const released = releases.filter((r) => r.serviceId === service.id);
-  const placed = new Set(service.placement.flatMap((p) => p.targetIds));
-  const running = workloads.filter((w) => w.serviceId === service.id && placed.has(w.targetId)).map((w) => w.stable.tag);
-  const older = [...new Set(running)].filter((tag) => !released.some((r) => r.version.tag === tag));
-  return [...released.map((r) => ({ tag: r.version.tag, release: r })), ...older.map((tag) => ({ tag, release: null }))];
 }
 
 /** The service's most recent release. Releases arrive newest first. */

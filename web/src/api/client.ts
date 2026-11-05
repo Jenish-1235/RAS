@@ -21,6 +21,7 @@ import type {
   Release,
   ReleaseEvent,
   Service,
+  ServiceVersion,
   Target,
   Workload,
   Workspace,
@@ -30,6 +31,7 @@ import { environmentStore } from "./fixtures/environmentStore";
 import { events } from "./fixtures/events";
 import { releases } from "./fixtures/releases";
 import { serviceStore } from "./fixtures/serviceStore";
+import { versionStore } from "./fixtures/serviceVersions";
 import { targetStore } from "./fixtures/targetStore";
 import { workloads } from "./fixtures/workloads";
 import { workspace } from "./fixtures/workspace";
@@ -63,6 +65,15 @@ export function listServices(): Promise<Service[]> {
 
 export function getService(id: string): Promise<Service | null> {
   return respond(serviceStore.get(id));
+}
+
+/** Newest first. */
+export function listVersions(serviceId: string): Promise<ServiceVersion[]> {
+  return respond(versionStore.list(serviceId));
+}
+
+export function getVersion(serviceId: string, tag: string): Promise<ServiceVersion | null> {
+  return respond(versionStore.get(serviceId, tag));
 }
 
 export function listGitConnections(): Promise<GitConnection[]> {

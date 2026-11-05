@@ -3,8 +3,8 @@ import { ArrowDown, ArrowLeft, ExternalLink, SearchX } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import { placeService } from "../api/client";
-import type { Environment, Release, Service, Target, Workload } from "../api/contract";
-import { queryKeys, useEnvironments, useReleases, useService, useTargets, useWorkloads } from "../api/queries";
+import type { Environment, Release, Service, ServiceVersion, Target, Workload } from "../api/contract";
+import { queryKeys, useEnvironments, useReleases, useService, useTargets, useVersions, useWorkloads } from "../api/queries";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { cx } from "../lib/cx";
 import { useNow } from "../lib/useNow";
@@ -20,7 +20,7 @@ import { Skeleton } from "../ui/Skeleton";
 import { StatusDot } from "../ui/StatusDot";
 import { toast } from "../ui/Toast";
 import { PlacementPicker } from "./PlacementPicker";
-import { checkSource, gateText, latestRelease, reach, rolloutText, type Stage, stagesOf, versionsOf, workloadLabel } from "./service";
+import { checkSource, gateText, latestRelease, reach, rolloutText, type Stage, stagesOf, workloadLabel } from "./service";
 import { WorkloadBadge } from "./WorkloadBadge";
 import styles from "./ServiceScreen.module.css";
 
@@ -76,7 +76,6 @@ export function ServiceScreen() {
   const latest = latestRelease(svc, releases.data ?? []);
   const stages = stagesOf(svc, environments.data);
   const running = workloads.data ?? [];
-  const versions = versionsOf(svc, releases.data ?? [], running);
 
   return (
     <Page>
@@ -135,15 +134,7 @@ export function ServiceScreen() {
         </Section>
 
         <Section title="Versions">
-          {versions.length === 0 ? (
-            <p className={styles.muted}>No versions yet. Versions arrive from CI; design 0005 settles how.</p>
-          ) : (
-            <Card padding="none">
-              {versions.map((v) => (
-                <VersionLine key={v.tag} tag={v.tag} release={v.release} stages={stages} workloads={running} now={now} />
-              ))}
-            </Card>
-          )}
+          <Versions service={svc} stages={stages} releases={releases.data ?? []} now={now} />
         </Section>
 
         <p className={styles.source}>
@@ -260,33 +251,38 @@ function StageCard({ stage, targets, workloads, service }: { stage: Stage; targe
   );
 }
 
-function VersionLine({ tag, release, stages, workloads, now }: { tag: string; release: Release | null; stages: Stage[]; workloads: Workload[]; now: number }) {
-  const where = reach(tag, stages, workloads);
-  const placeText = <span className={styles.muted}>{where ? `in ${where}` : "not running anywhere"}</span>;
-  if (!release) {
-    return (
-      <div className={styles.version}>
-        <span className={styles.tag}>{tag}</span>
-        {placeText}
-        <span className={styles.versionStatus}>
-          <StatusDot state="idle" />
-          Running
-        </span>
-        <span className={styles.when}>earlier</span>
-      </div>
-    );
+/** The versions CI pushed, newest first: where each runs now and what its latest release did. */
+function Versions({ service, stages, releases, now }: { service: Service; stages: Stage[]; releases: Release[]; now: number }) {
+  const versions = useVersions(service.id);
+  if (!versions.data) return <Skeleton height="var(--space-12)" radius="md" />;
+  if (versions.data.length === 0) {
+    return <p className={styles.muted}>No versions yet. CI pushes each build with ras version push.</p>;
   }
-  const status = statusOf(release);
   return (
-    <Link to={`/releases/${release.id}`} className={cx(styles.version, styles.linked)}>
-      <span className={styles.tag}>{tag}</span>
-      {placeText}
+    <Card padding="none">
+      {versions.data.map((version) => (
+        <VersionLine key={version.tag} version={version} stages={stages} release={releases.find((r) => r.id === version.releaseIds[0])} now={now} />
+      ))}
+    </Card>
+  );
+}
+
+function VersionLine({ version, stages, release, now }: { version: ServiceVersion; stages: Stage[]; release: Release | undefined; now: number }) {
+  const where = reach(version.runningOn, stages);
+  const status = release ? statusOf(release) : { state: "idle" as const, label: where ? "Running" : "Not running" };
+  return (
+    <Link to={`/services/${version.serviceId}/versions/${version.tag}`} className={cx(styles.version, styles.linked)}>
+      <span className={styles.tag}>{version.tag}</span>
+      <span className={styles.versionText}>
+        <span className={styles.commit}>{version.commit.message}</span>
+        <span className={styles.muted}>{where ? `in ${where}` : "not running anywhere"}</span>
+      </span>
       <span className={styles.versionStatus}>
         <StatusDot state={status.state} />
         {status.label}
       </span>
-      <time dateTime={release.startedAt} title={formatDayAndClock(release.startedAt)} className={styles.when}>
-        {formatRelative(release.startedAt, now)}
+      <time dateTime={version.pushedAt} title={formatDayAndClock(version.pushedAt)} className={styles.when}>
+        {formatRelative(version.pushedAt, now)}
       </time>
     </Link>
   );

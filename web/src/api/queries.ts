@@ -6,6 +6,8 @@ export const queryKeys = {
   workspace: ["workspace"],
   services: ["services"],
   service: (id: string) => ["services", id],
+  versions: (serviceId: string) => ["services", serviceId, "versions"],
+  version: (serviceId: string, tag: string) => ["services", serviceId, "versions", tag],
   gitConnections: ["git-connections"],
   gitRepos: (connectionId: string) => ["git-connections", connectionId, "repos"],
   environments: ["environments"],
@@ -51,6 +53,12 @@ export const useService = (id: string) =>
     queryFn: () => api.getService(id),
     refetchInterval: (query) => (query.state.data?.status === "waiting-for-sync" ? 1000 : false),
   });
+
+export const useVersions = (serviceId: string) =>
+  useQuery({ queryKey: queryKeys.versions(serviceId), queryFn: () => api.listVersions(serviceId) });
+
+export const useVersion = (serviceId: string, tag: string) =>
+  useQuery({ queryKey: queryKeys.version(serviceId, tag), queryFn: () => api.getVersion(serviceId, tag) });
 
 export const useRelease = (id: string) => useQuery({ queryKey: queryKeys.release(id), queryFn: () => api.getRelease(id) });
 

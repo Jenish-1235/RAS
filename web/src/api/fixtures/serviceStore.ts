@@ -61,6 +61,7 @@ function seeded(
   placement: { staging: string[]; production: string[] },
   path: PathEntry[],
   syncedAt: string,
+  releaseOn: Service["releaseOn"] = "manual",
 ): Stored {
   const commit = Math.abs([...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)).toString(16).padStart(7, "0").slice(0, 7);
   return {
@@ -77,6 +78,7 @@ function seeded(
       by: connected === "gitlab" ? gitlabWebhook : ci,
     },
     rejected: null,
+    releaseOn,
     path,
     placement: [
       { environment: "staging", targetIds: placement.staging },
@@ -107,7 +109,10 @@ const store = new Map<string, Stored>(
             { name: "HTTP 5xx rate", source: "ras-agent", limit: "< 1%", query: null },
             { name: "p95 latency", source: "ras-agent", limit: "< +20% vs stable", query: null },
           ],
-          gates: [{ kind: "soak", seconds: minutes(60) }],
+          gates: [
+            { kind: "soak", seconds: minutes(60) },
+            { kind: "approval", by: ["release-managers"] },
+          ],
         }),
       ],
       at("2026-11-03T07:40:00Z"),
@@ -124,10 +129,11 @@ const store = new Map<string, Stored>(
           entry("staging", { gates: [{ kind: "tests", job: "e2e" }] }),
           entry("production", {
             rollout: { strategy: "canary", steps: [25, 50, 100], holdSeconds: minutes(15) },
-            checks: [{ name: "HTTP health", source: "ras-agent", limit: "200 on /healthz", query: null }],
+            checks: [{ name: "HTTP 5xx rate", source: "ras-agent", limit: "< 1%", query: null }],
           }),
         ],
         at("2026-11-03T09:55:00Z"),
+        "push",
       ),
       rejected: {
         commit: "c81f0e2",
@@ -200,6 +206,7 @@ const store = new Map<string, Stored>(
         }),
       ],
       at("2026-11-03T06:20:00Z"),
+      "push",
     ),
   ].map((svc) => [svc.id, svc]),
 );
@@ -287,6 +294,7 @@ function releaseFile(draft: ServiceDraft): string {
     `service: ${draft.id}`,
     `runs: ${draft.runs}`,
     ...(draft.owner ? [`owner: ${draft.owner}`] : []),
+    "release: manual   # or on-push, to release every version CI pushes from main",
     "path:",
     ...draft.path.map((env) => `  - environment: ${env}`),
     "# Rollout, checks and gates are optional per environment; RAS uses safe defaults.",
@@ -307,6 +315,7 @@ function waiting(draft: ServiceDraft, connected: Service["connection"], repo: Se
     connection: connected,
     sync: null,
     rejected: null,
+    releaseOn: "manual",
     path: draft.path.map((environment) => entry(environment)),
     placement: draft.path.map((environment) => ({ environment, targetIds: [] })),
     status: "waiting-for-sync",

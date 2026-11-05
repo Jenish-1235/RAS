@@ -92,6 +92,7 @@ export function ServiceScreen() {
               </a>
               {svc.repo.path !== "/" && ` ${svc.repo.path}`}
               {svc.owner && ` · ${svc.owner}`}
+              {svc.releaseOn === "push" ? " · releases every push to main" : " · releases when someone starts one"}
             </span>
           </span>
         }

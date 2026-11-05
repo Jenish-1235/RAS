@@ -1,10 +1,10 @@
-.wave + .wave {
+.stage + .stage {
   border-top: 1px solid var(--border);
 }
 
 .row {
   display: grid;
-  grid-template-columns: var(--icon-md) minmax(0, 7rem) minmax(0, 1fr) auto;
+  grid-template-columns: var(--icon-md) minmax(0, 11rem) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
   width: 100%;
@@ -33,6 +33,7 @@
 
 .name {
   font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
 
 .targets {
@@ -98,4 +99,12 @@
   .detail {
     padding-left: var(--space-4);
   }
+}
+
+.link {
+  color: var(--fg-muted);
+}
+
+.link:hover {
+  color: var(--fg);
 }

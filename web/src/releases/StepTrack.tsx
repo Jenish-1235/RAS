@@ -32,7 +32,7 @@ type StepTrackProps = {
   steps: Step[];
   /** The target's name, for the list's accessible name. */
   target: string;
-  /** The wave halted, so its pending steps won't run. */
+  /** The stage halted, so its pending steps won't run. */
   halted?: boolean;
 };
 
@@ -42,7 +42,7 @@ export function StepTrack({ strategy, steps, target, halted = false }: StepTrack
     <ol className={styles.track} aria-label={`Steps on ${target}`}>
       {steps.map((step, i) => {
         const label = stepLabel(strategy, step.weight);
-        // A halted wave won't reach its pending steps, so they say so rather than "pending".
+        // A halted stage won't reach its pending steps, so they say so rather than "pending".
         const wontRun = halted && step.status === "pending";
         const detail = wontRun ? "won't run" : hold(step);
         return (

@@ -1,17 +1,16 @@
 import { Check as CheckIcon, X } from "lucide-react";
-import type { Check, Release, Target, Wave } from "../api/contract";
+import type { Check, Release, Target, ReleaseStage } from "../api/contract";
 import { useAgentActions } from "../api/queries";
 import { cx } from "../lib/cx";
 import { formatDayAndClock, formatDuration, formatRelative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { Card } from "../ui/Card";
-import { Notice } from "../ui/Notice";
-import { formatIncrease, formatLimit, formatMeasure, stepLabel, waitingApproval, waveProgress, whatStarts } from "./release";
+import { formatIncrease, formatLimit, formatMeasure, stepLabel, waitingApproval, stageProgress, whatStarts } from "./release";
 import styles from "./ReleaseFocus.module.css";
 
 /** The checks from the most recent step that has any: the evidence a person decides on. */
-function latestChecks(wave: Wave): Check[] {
-  for (const rollout of wave.rollouts) {
+function latestChecks(stage: ReleaseStage): Check[] {
+  for (const rollout of stage.rollouts) {
     const steps = [...rollout.steps].reverse();
     const step = steps.find((s) => (s.status === "failed" || s.status === "active" || s.status === "passed") && s.checks.length > 0);
     if (step) return step.checks;
@@ -27,20 +26,20 @@ type ReleaseFocusProps = {
 /** The one thing that matters about this release right now, with the few numbers behind it. */
 export function ReleaseFocus({ release, targets }: ReleaseFocusProps) {
   const waiting = waitingApproval(release);
-  const active = release.waves.find((w) => w.status === "progressing");
-  const failed = release.waves.find((w) => w.status === "rolled-back");
-  const lastDone = release.waves.filter((w) => w.status === "completed").at(-1);
+  const active = release.stages.find((w) => w.status === "progressing");
+  const failed = release.stages.find((w) => w.status === "rolled-back");
+  const lastDone = release.stages.filter((w) => w.status === "completed").at(-1);
 
   if (waiting) {
-    const soak = waiting.wave.gates.find((g) => g.kind === "soak");
+    const soak = waiting.stage.gates.find((g) => g.kind === "soak");
     return (
       <Card padding="lg" className={styles.focus}>
-        <h2 className={styles.title}>{waiting.wave.name} is waiting for approval</h2>
+        <h2 className={styles.title}>{waiting.stage.name} is waiting for approval</h2>
         {lastDone && <Metrics checks={latestChecks(lastDone)} />}
         <p className={styles.line}>
           {lastDone && <>Every check passed in {lastDone.name}. </>}
           {soak?.kind === "soak" && soak.status === "passed" && <>The {formatDuration(soak.seconds)} soak is done. </>}
-          Approving: {whatStarts(waiting.wave, release.version.tag, targets)}
+          Approving: {whatStarts(waiting.stage, release.version.tag, targets)}
         </p>
         <AgentAttempts releaseId={release.id} />
       </Card>
@@ -48,18 +47,40 @@ export function ReleaseFocus({ release, targets }: ReleaseFocusProps) {
   }
 
   if (failed) {
+    // A failed check names the stage it failed in; a rollback by hand returns every stage at once.
+    const byCheck = release.stages.find((w) => w.status === "rolled-back" && latestChecks(w).some((c) => c.result === "fail"));
+    if (!byCheck) {
+      return (
+        <Card padding="lg" className={styles.focus}>
+          <h2 className={styles.title}>Rolled back</h2>
+          <p className={styles.line}>Rolled back by hand. Every stage that ran {release.version.tag} is back on {release.replaces.tag}, and the rest didn't start.</p>
+        </Card>
+      );
+    }
     return (
       <Card padding="lg" className={styles.focus}>
-        <h2 className={styles.title}>Rolled back in {failed.name}</h2>
-        <Metrics checks={latestChecks(failed)} />
-        <p className={styles.line}>
-          Traffic is back on {release.replaces.tag}. Waves after {failed.name} didn't start.
-        </p>
-        {release.status === "revert-needed" && release.trigger.kind === "git" && (
-          <Notice tone="warning" title={`Revert ${release.trigger.commit} in Git`}>
-            Git still declares {release.version.tag}. RAS doesn't change Git, so revert the commit to match what's running.
-          </Notice>
-        )}
+        <h2 className={styles.title}>Rolled back in {byCheck.name}</h2>
+        <Metrics checks={latestChecks(byCheck)} />
+        <p className={styles.line}>A check failed, so RAS rolled it back. Traffic is back on {release.replaces.tag}, and the stages after it didn't start.</p>
+      </Card>
+    );
+  }
+
+  if (release.status === "paused") {
+    const at = active ?? release.stages.find((w) => w.status === "pending");
+    return (
+      <Card padding="lg" className={styles.focus}>
+        <h2 className={styles.title}>Paused{at ? ` at ${at.name}` : ""}</h2>
+        <p className={styles.line}>Every target keeps its traffic where it is. Nothing moves forward until someone resumes it; rolling back still works.</p>
+      </Card>
+    );
+  }
+
+  if (release.status === "superseded") {
+    return (
+      <Card padding="lg" className={styles.focus}>
+        <h2 className={styles.title}>Superseded{release.supersededBy ? ` by ${release.supersededBy}` : ""}</h2>
+        <p className={styles.line}>A newer version took over. Stages this one finished keep it until the newer release reaches them.</p>
       </Card>
     );
   }
@@ -70,7 +91,7 @@ export function ReleaseFocus({ release, targets }: ReleaseFocusProps) {
     return (
       <Card padding="lg" className={styles.focus}>
         <h2 className={styles.title}>
-          {active.name} at {waveProgress(active)}%
+          {active.name} at {stageProgress(active)}%
         </h2>
         <Metrics checks={latestChecks(active)} />
         {step && (
@@ -85,12 +106,15 @@ export function ReleaseFocus({ release, targets }: ReleaseFocusProps) {
 
   if (release.status === "completed" && release.finishedAt) {
     const seconds = (Date.parse(release.finishedAt) - Date.parse(release.startedAt)) / 1000;
+    const ran = release.stages.filter((w) => w.status !== "skipped");
+    const skipped = release.stages.filter((w) => w.status === "skipped");
     return (
       <Card padding="lg" className={styles.focus}>
         <h2 className={styles.title}>Live everywhere</h2>
         <p className={styles.line}>
-          Finished in {formatDuration(Math.round(seconds))} across {release.waves.length}{" "}
-          {release.waves.length === 1 ? "wave" : "waves"}, on {formatDayAndClock(release.finishedAt)}.
+          Finished in {formatDuration(Math.round(seconds))} across {ran.length} {ran.length === 1 ? "stage" : "stages"}, on{" "}
+          {formatDayAndClock(release.finishedAt)}.
+          {skipped.length > 0 && <> Skipped {skipped.map((w) => w.name).join(", ")}: not placed there.</>}
         </p>
       </Card>
     );

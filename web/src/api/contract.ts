@@ -27,8 +27,6 @@ export type Version = {
  * Rollout. In GitOps mode Git declares the version and RAS only decides when
  * each wave's Argo CD application syncs it.
  */
-export type ReleaseMode = "push" | "gitops";
-
 /**
  * How RAS controls a target (design 0001). platform: the platform's API does the
  * rollout. hosts: ras-agent on each machine does it. cloud services and
@@ -199,6 +197,8 @@ export type Service = {
   sync: { file: string; commit: string; fileUrl: string; at: string; by: Actor } | null;
   /** A newer file RAS refused, and why. RAS keeps using the last good one. */
   rejected: { commit: string; at: string; reason: string } | null;
+  /** push: a release starts when CI pushes a version from main. manual (the default): a person, the CLI or an agent starts it. */
+  releaseOn: "push" | "manual";
   /** The release path as written in release.ras.yaml: environments in order, with optional rollout, checks and gates. */
   path: PathEntry[];
   /** The path as RAS will run it, worked out by the API: one stage per ring, defaults filled in, environment rules added as gates. */
@@ -302,65 +302,71 @@ export type WorkloadState = "steady" | "progressing" | "paused" | "aborted" | "u
 export type Workload = {
   serviceId: string;
   targetId: string;
-  mode: ReleaseMode;
-  rollout: { namespace: string; name: string };
   state: WorkloadState;
   stable: Version;
   /** The version being rolled out here, if any. Weight 0 after an abort. */
   candidate: { version: Version; weight: number; releaseId: string } | null;
 };
 
+/** Who started a release, and why: CI pushing a version from main (on-push), a person, or an agent with its stated reason. */
 export type ReleaseTrigger =
-  | { kind: "api"; actor: Actor }
-  | { kind: "git"; commit: string; author: string };
+  | { kind: "push"; by: Actor; commit: string }
+  | { kind: "person"; by: Actor }
+  | { kind: "agent"; by: Actor; reason: string };
 
-/** A soak counts as progressing: time is passing and nobody needs to act. */
-export type ReleaseStatus =
-  | "planned"
-  | "progressing"
-  | "waiting-for-approval"
-  | "completed"
-  | "rolled-back"
-  /** GitOps only: traffic is back on stable, but Git still declares the new version. */
-  | "revert-needed";
+/**
+ * A soak or a canary hold counts as progressing: time is passing and nobody needs to act.
+ * paused: someone holds it at its current step. superseded: a newer version took over.
+ */
+export type ReleaseStatus = "planned" | "progressing" | "waiting-for-approval" | "paused" | "completed" | "rolled-back" | "superseded";
 
-/** Something the caller may do to a release right now. */
-export type ReleaseAction = "approve" | "pause" | "rollback";
+/**
+ * Something the caller may do to a release right now. Rolling back is always
+ * offered while a release is under way, even in a freeze. skip-wait ends a soak
+ * or canary hold early; only people get it, with a reason. Checks, tests and
+ * approvals are never skipped.
+ */
+export type ReleaseAction = "approve" | "pause" | "resume" | "skip-wait" | "rollback";
 
-/** One version of one service moving through its waves, in order. */
+/** One version of one service moving through its stages, in order. */
 export type Release = {
   id: string;
   serviceId: string;
   version: Version;
   replaces: Version;
-  mode: ReleaseMode;
   trigger: ReleaseTrigger;
   status: ReleaseStatus;
-  waves: Wave[];
+  /** Set when a newer release of the same service took over this one. */
+  supersededBy: string | null;
+  stages: ReleaseStage[];
   /** Decided by the API for the caller, so no surface works out permissions itself. */
   availableActions: ReleaseAction[];
   startedAt: string;
   finishedAt: string | null;
 };
 
-export type WaveStatus = "pending" | "progressing" | "completed" | "rolled-back" | "halted";
+/** skipped: no target there can run the service, or it isn't placed there. halted: an earlier stage rolled back. */
+export type StageStatus = "pending" | "progressing" | "completed" | "rolled-back" | "halted" | "skipped";
 
-/** An ordered group of targets. Every gate must pass before the wave starts. */
-export type Wave = {
+/** One stage of the release's path (design 0004). Its gates must pass before it starts; its targets roll out in parallel. */
+export type ReleaseStage = {
+  /** "staging", "production · ring-1". */
   name: string;
-  status: WaveStatus;
+  environment: string;
+  group: string | null;
+  status: StageStatus;
   gates: Gate[];
-  rollouts: WaveRollout[];
+  rollouts: StageRollout[];
 };
 
 /** rolling moves host batches on bare metal; weights are the share of hosts. */
 export type Strategy = "canary" | "blue-green" | "rolling";
 
-/** The release's progress on one target. Targets in the same wave progress in parallel. */
-export type WaveRollout = {
+/** The release's progress on one target: one deployment (design 0007). Targets in the same stage progress in parallel. */
+export type StageRollout = {
   targetId: string;
   strategy: Strategy;
-  status: WaveStatus;
+  status: StageStatus;
   steps: Step[];
 };
 
@@ -393,24 +399,27 @@ export type Check = {
 
 export type GateStatus = "pending" | "evaluating" | "waiting-for-approval" | "passed" | "failed";
 
+/** A gate as it runs. from: the service's path, or the environment's own rules, which the path can't remove. */
 export type Gate =
-  | { kind: "soak"; name: string; status: GateStatus; seconds: number; elapsedSeconds: number }
-  | { kind: "metric"; name: string; status: GateStatus; checks: Check[] }
-  | {
-      kind: "approval";
-      name: string;
-      status: GateStatus;
-      approvers: string;
-      approvedBy: Actor | null;
-    };
+  | { kind: "soak"; name: string; status: GateStatus; from: "path"; seconds: number; elapsedSeconds: number; skipped: { by: Actor; reason: string } | null }
+  | { kind: "tests"; name: string; status: GateStatus; from: "path"; job: string; runUrl: string | null }
+  | { kind: "requires"; name: string; status: GateStatus; from: "environment"; environments: string[] }
+  | { kind: "approval"; name: string; status: GateStatus; from: "path" | "environment"; approvers: string; approvedBy: Actor | null };
+
+/** What a person gives when ending a wait early. */
+export type SkipWaitRequest = { reason: string };
 
 export type ReleaseEventType =
   | "release.planned"
-  | "wave.started"
+  | "stage.started"
   | "step.applied"
   | "step.promoted"
   | "gate.evaluated"
   | "gate.approved"
+  | "wait.skipped"
+  | "release.paused"
+  | "release.resumed"
+  | "release.superseded"
   | "release.rolled_back"
   | "release.completed";
 

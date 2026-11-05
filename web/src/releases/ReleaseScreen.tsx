@@ -14,8 +14,8 @@ import { ReleaseActions } from "./ReleaseActions";
 import { ReleaseFocus } from "./ReleaseFocus";
 import { TriggerLabel } from "./TriggerLabel";
 import { VersionTag } from "./VersionTag";
-import { WaveList } from "./WaveList";
-import { WaveTrack } from "./WaveTrack";
+import { StageList } from "./StageList";
+import { StageTrack } from "./StageTrack";
 import styles from "./ReleaseScreen.module.css";
 
 const back = (
@@ -95,11 +95,11 @@ export function ReleaseScreen() {
       />
 
       <div className={styles.stack}>
-        <WaveTrack release={release} />
+        <StageTrack release={release} />
         <ReleaseFocus release={release} targets={targets} />
 
-        <Section title="Waves">
-          <WaveList release={release} targets={targets} />
+        <Section title="Stages">
+          <StageList release={release} targets={targets} />
         </Section>
 
         <Section title="Activity">
@@ -113,15 +113,18 @@ export function ReleaseScreen() {
               <dd>{release.id}</dd>
             </div>
             <div>
-              <dt>Mode</dt>
-              <dd>{release.mode === "push" ? "Push" : "GitOps"}</dd>
+              <dt>Started by</dt>
+              <dd>
+                <TriggerLabel trigger={release.trigger} />
+                {release.trigger.kind === "agent" && <p className={styles.reason}>“{release.trigger.reason}”</p>}
+              </dd>
             </div>
             <div>
               <dt>Started</dt>
               <dd>{formatDayAndClock(release.startedAt)}</dd>
             </div>
             <div>
-              <dt>Image</dt>
+              <dt>Version</dt>
               <dd>
                 <VersionTag tag={release.version.tag} digest={release.version.digest} />
               </dd>

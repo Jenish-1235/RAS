@@ -51,3 +51,9 @@
 .details dd {
   margin: 0;
 }
+
+.reason {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}

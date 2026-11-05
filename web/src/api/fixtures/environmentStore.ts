@@ -15,12 +15,11 @@ import type {
   FreezeEnvironmentRequest,
   FreezeWindow,
 } from "../contract";
+import { priya, sam } from "./actors";
 import { at } from "./clock";
 import { targetStore } from "./targetStore";
 
 const you: Actor = { kind: "person", id: "u-you", name: "You" };
-const sam: Actor = { kind: "person", id: "u-sam", name: "Sam Rivera" };
-const priya: Actor = { kind: "person", id: "u-priya", name: "Priya Nair" };
 
 type Stored = {
   name: string;

@@ -118,41 +118,25 @@ export function OverviewScreen() {
   );
 }
 
-/** A release waiting on a person, as one sentence and one action. */
+/** A release waiting on a person's approval, as one sentence and one action. */
 function AttentionItem({ release, primary }: { release: Release; primary: boolean }) {
-  const name = (
-    <strong className={styles.name}>
-      {release.serviceId} <span className={styles.version}>{release.version.tag}</span>
-    </strong>
-  );
   const waiting = waitingApproval(release);
-  const passed = release.waves.filter((w) => w.status === "completed").at(-1);
+  const passed = release.stages.filter((w) => w.status === "completed").at(-1);
 
   return (
     <li className={styles.item}>
-      {/* A pending approval needs a person now; a revert is housekeeping, since traffic is already safe. */}
-      <StatusDot state={waiting ? "danger" : "warning"} />
+      <StatusDot state="danger" />
       <div className={styles.itemText}>
-        {waiting ? (
-          <>
-            <p>
-              {name} is waiting for approval to reach {waiting.wave.name}
-            </p>
-            {passed && <p className={styles.sub}>Every check passed in {passed.name}.</p>}
-          </>
-        ) : (
-          <>
-            <p>
-              {name} was rolled back, but Git still declares it
-            </p>
-            {release.trigger.kind === "git" && (
-              <p className={styles.sub}>Revert {release.trigger.commit} so Git matches what's running.</p>
-            )}
-          </>
-        )}
+        <p>
+          <strong className={styles.name}>
+            {release.serviceId} <span className={styles.version}>{release.version.tag}</span>
+          </strong>{" "}
+          is waiting for approval{waiting ? ` to enter ${waiting.stage.name}` : ""}
+        </p>
+        {passed && <p className={styles.sub}>Every check passed in {passed.name}.</p>}
       </div>
-      <Button asChild variant={primary && waiting ? "primary" : "secondary"}>
-        <Link to={`/releases/${release.id}`}>{waiting ? "Review" : "Open"}</Link>
+      <Button asChild variant={primary ? "primary" : "secondary"}>
+        <Link to={`/releases/${release.id}`}>Review</Link>
       </Button>
     </li>
   );

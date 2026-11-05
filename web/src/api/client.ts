@@ -22,6 +22,7 @@ import type {
   ReleaseEvent,
   Service,
   ServiceVersion,
+  SkipWaitRequest,
   Target,
   Workload,
   Workspace,
@@ -29,6 +30,7 @@ import type {
 import { agentActions, agents } from "./fixtures/agents";
 import { environmentStore } from "./fixtures/environmentStore";
 import { events } from "./fixtures/events";
+import { releaseStore } from "./fixtures/releaseStore";
 import { releases } from "./fixtures/releases";
 import { serviceStore } from "./fixtures/serviceStore";
 import { versionStore } from "./fixtures/serviceVersions";
@@ -223,16 +225,25 @@ function notConnected(): Promise<never> {
   );
 }
 
-export function approveRelease(_releaseId: string): Promise<Release> {
-  return notConnected();
+/** Release actions run against the sample-data store, which writes a ledger event for each. */
+export function approveRelease(releaseId: string): Promise<Release> {
+  return run(() => releaseStore.approve(releaseId));
 }
 
-export function pauseRelease(_releaseId: string): Promise<Release> {
-  return notConnected();
+export function pauseRelease(releaseId: string): Promise<Release> {
+  return run(() => releaseStore.pause(releaseId));
 }
 
-export function rollBackRelease(_releaseId: string): Promise<Release> {
-  return notConnected();
+export function resumeRelease(releaseId: string): Promise<Release> {
+  return run(() => releaseStore.resume(releaseId));
+}
+
+export function skipReleaseWait(releaseId: string, request: SkipWaitRequest): Promise<Release> {
+  return run(() => releaseStore.skipWait(releaseId, request));
+}
+
+export function rollBackRelease(releaseId: string): Promise<Release> {
+  return run(() => releaseStore.rollBack(releaseId));
 }
 
 export function pauseAgent(_agentId: string): Promise<Agent> {

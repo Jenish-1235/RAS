@@ -3,14 +3,14 @@ import type { ReleaseTrigger } from "../api/contract";
 import { ActorLabel } from "./ActorLabel";
 import styles from "./TriggerLabel.module.css";
 
-/** How a release started: the actor who called the API, or the Git commit and its author. Sized for dense rows. */
+/** Who started a release: CI pushing a commit from main, a person, or an agent. Sized for dense rows; an agent's reason shows on the release page. */
 export function TriggerLabel({ trigger }: { trigger: ReleaseTrigger }) {
-  if (trigger.kind === "api") return <ActorLabel actor={trigger.actor} size="sm" />;
+  if (trigger.kind !== "push") return <ActorLabel actor={trigger.by} size="sm" />;
   return (
-    <span className={styles.git}>
+    <span className={styles.push}>
       <GitCommitHorizontal className={styles.icon} aria-hidden="true" />
       <span className={styles.text}>
-        Git <span className={styles.commit}>{trigger.commit}</span> · {trigger.author}
+        Pushed from main <span className={styles.commit}>{trigger.commit}</span>
       </span>
     </span>
   );

@@ -4,7 +4,7 @@ import type { Release } from "../api/contract";
 import { formatDayAndClock, formatRelative } from "../lib/format";
 import { StatusDot } from "../ui/StatusDot";
 import { statusOf } from "./release";
-import { WaveBar } from "./WaveBar";
+import { StageBar } from "./StageBar";
 import styles from "./ReleaseLine.module.css";
 
 type ReleaseLineProps = {
@@ -25,7 +25,7 @@ export function ReleaseLine({ release, now }: ReleaseLineProps) {
         <span className={styles.version}>{release.version.tag}</span>
       </span>
       <span className={styles.progress}>
-        <WaveBar waves={release.waves} />
+        <StageBar stages={release.stages} />
       </span>
       <span className={styles.state}>
         {status.label}

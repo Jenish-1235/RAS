@@ -239,7 +239,7 @@ func TestReleaseSendsWhatTheManifestOfThisCommitSaysAboutRunningTheService(t *te
 		t.Fatal(err)
 	}
 	v := server.versions[0]
-	if v.Listens == nil || v.Listens.Port != 8080 || !slices.Equal(v.Before, []string{"migrate"}) || len(v.After) != 0 {
+	if v.Listens == nil || v.Listens.Port != 8080 || len(v.Jobs) != 1 || v.Jobs[0].Name != "migrate" || v.Jobs[0].After {
 		t.Fatalf("version = %+v, want where the manifest says it listens and its migration before traffic", v)
 	}
 	if want := []engine.Setting{{Name: "API_KEY", Secret: "api-key", Generate: true}, {Name: "REDIS_ADDR", From: "redis"}}; !slices.Equal(v.Settings, want) {

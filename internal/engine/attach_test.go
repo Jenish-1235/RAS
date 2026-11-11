@@ -121,7 +121,7 @@ func TestAVersionsOwnJobsRunBeforeAndAfterEveryStagesTraffic(t *testing.T) {
 	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, now); err != nil {
 		t.Fatal(err)
 	}
-	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Before: []string{"migrate"}, After: []string{"smoke"},
+	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Jobs: []engine.Job{{Name: "migrate"}, {Name: "smoke", After: true}},
 		Parts: map[string]string{"migrate": "img-migrate"}}
 	if _, err := e.PushVersion(ctx, ci, build, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "without a part named smoke") {
 		t.Fatalf("a build without the part for one of its jobs was taken: %v", err)
@@ -147,7 +147,7 @@ func TestAVersionWithJobsIsRefusedWhereATargetCannotRunThem(t *testing.T) {
 	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, start); err != nil {
 		t.Fatal(err)
 	}
-	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Before: []string{"migrate"}, Parts: map[string]string{"migrate": "img-migrate"}}
+	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Jobs: []engine.Job{{Name: "migrate"}}, Parts: map[string]string{"migrate": "img-migrate"}}
 	if _, err := e.PushVersion(context.Background(), ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "Production can't run jobs") {
 		t.Fatalf("got %v, want the build refused at hand-over, not at production", err)
 	}
@@ -251,7 +251,7 @@ func TestAVersionsSettingsReachItsTargetWithEveryAddressTheStageCanGive(t *testi
 	e := shopOn(t, staging)
 	ctx := context.Background()
 	build := engine.Version{Service: "cart", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 7070},
-		Before: []string{"migrate"}, Parts: map[string]string{"migrate": "img-migrate"},
+		Jobs: []engine.Job{{Name: "migrate"}}, Parts: map[string]string{"migrate": "img-migrate"},
 		Settings: []engine.Setting{
 			{Name: "LOG_LEVEL", Value: "info"},
 			{Name: "REDIS_ADDR", From: "redis"},
@@ -429,5 +429,48 @@ func TestAnAddressCanBeWrittenInTheFormItsSettingNeeds(t *testing.T) {
 		if _, err := e.PushVersion(ctx, ci, bad, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want a refusal about %q", err, want)
 		}
+	}
+}
+
+func TestAJobRunsOnlyOnTheStagesItNamesAndAServiceCanAskForItsOwnAddress(t *testing.T) {
+	staging, production := &scripted{}, &scripted{}
+	e := platform(t, ledger.Memory(), staging, production)
+	ctx := context.Background()
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, start); err != nil {
+		t.Fatal(err)
+	}
+	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080},
+		Parts: map[string]string{"smoke": "img-smoke", "load": "img-load"},
+		Jobs:  []engine.Job{{Name: "smoke", After: true}, {Name: "load", After: true, On: []string{"staging"}}},
+		// The tests are told where the service they test is: itself.
+		Settings: []engine.Setting{{Name: "TARGET", From: "api", As: "http://{address}"}},
+	}
+	r, err := e.PushVersion(ctx, ci, build, start)
+	if err != nil {
+		t.Fatalf("a service that asks for its own address was refused: %v", err)
+	}
+	ran := func(stage engine.Stage) string {
+		var names []string
+		for _, step := range stage.Steps {
+			if step.Run != "" {
+				names = append(names, step.Run)
+			}
+		}
+		return strings.Join(names, ",")
+	}
+	if got := [2]string{ran(r.Stages[0]), ran(r.Stages[1])}; got != [2]string{"smoke,load", "smoke"} {
+		t.Fatalf("staging and production run %v, want the load test on staging only", got)
+	}
+	e.FastForward(ctx, r.ID, start, &you)
+	if len(staging.jobs) == 0 || len(production.applied) == 0 {
+		t.Fatal("the release waited for itself and never started")
+	}
+	if got := staging.jobs[0].Spec.Settings; len(got) != 1 || got[0].Peer != "api" || got[0].PeerPort != 20000 || got[0].Form != "http://{address}" {
+		t.Fatalf("the test was to run with %+v, want the address of the service it tests", got)
+	}
+
+	build.Tag, build.Jobs = "1.0.1", []engine.Job{{Name: "load", After: true, On: []string{"stagging"}}}
+	if _, err := e.PushVersion(ctx, ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "runs on stagging, which isn't a stage") {
+		t.Fatalf("got %v, want a job on a stage that doesn't exist refused, not silently never run", err)
 	}
 }

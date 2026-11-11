@@ -378,7 +378,7 @@ func (e *Engine) ref(service, tag, target string) string {
 // brings a database, a bridge and an app comes up in that order.
 func (e *Engine) awaits(s *state, r *Release, target string) string {
 	for _, setting := range r.Version.Settings {
-		if _, provided := e.cfg.Provides[target][setting.From]; setting.From == "" || provided {
+		if _, provided := e.cfg.Provides[target][setting.From]; setting.From == "" || setting.From == r.Service || provided {
 			continue
 		}
 		if s.live[driver.Workload{Target: target, Service: setting.From}] == "" {

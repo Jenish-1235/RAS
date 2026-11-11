@@ -71,8 +71,8 @@ func (e *Engine) settled(svc Service, v Version) error {
 			return invalid("The setting %s says how an address is written, so it names one with from and has %s once.", s.Name, driver.Placeholder)
 		case s.Secret != "" && !shortName.MatchString(s.Secret), s.Generate && s.Secret == "":
 			return invalid("The setting %s names its secret in lower-case letters, digits and dashes, and only a secret can be made by the target.", s.Name)
-		case s.From == "":
-			continue
+		case s.From == "" || s.From == v.Service:
+			continue // its own address needs nobody else: a test of itself asks for it
 		}
 		for _, st := range svc.Path {
 			if _, provided := e.cfg.Provides[st.Target][s.From]; !provided && e.services[s.From].Port == 0 {
@@ -162,7 +162,7 @@ func (e *Engine) drillBuild(service string) (Version, error) {
 	return Version{
 		Service: service, Tag: fmt.Sprintf("%s-drill.%d", tag, drills), Commit: running.Commit,
 		Artifact: running.Artifact, Parts: running.Parts, Env: svc.Drill.Env, Drill: true,
-		Listens: running.Listens, Before: running.Before, After: running.After, Settings: running.Settings,
+		Listens: running.Listens, Jobs: running.Jobs, Settings: running.Settings,
 		Command: running.Command, Data: running.Data,
 	}, nil
 }
@@ -227,8 +227,17 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	if _, exists := e.state.version(v.Service, v.Tag); exists {
 		return nil, invalid("%s %s was already pushed. Versions never change; push a new tag.", v.Service, v.Tag)
 	}
-	if len(v.Parts) > maxParts || len(v.Before)+len(v.After) > maxParts {
+	if len(v.Parts) > maxParts || len(v.Jobs) > maxParts {
 		return nil, invalid("A version has at most %d parts.", maxParts)
+	}
+	// A job on a stage the path doesn't have would never run, and nobody
+	// would be told.
+	for _, job := range v.Jobs {
+		for _, stage := range job.On {
+			if !slices.ContainsFunc(svc.Path, func(st StageSpec) bool { return st.Name == stage }) {
+				return nil, invalid("The %s job runs on %s, which isn't a stage %s goes through.", job.Name, stage, svc.Name)
+			}
+		}
 	}
 	if l := v.Listens; l != nil && (l.Port < 1 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && !strings.HasPrefix(l.Health, "/"))) {
 		return nil, invalid("A version that says where it listens needs a port, and its health is a path such as /healthz.")

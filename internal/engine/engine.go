@@ -94,8 +94,7 @@ type Version struct {
 	Refs     map[string]string `json:"refs,omitempty"`     // by target: the name RAS got when it uploaded the build there
 	Parts    map[string]string `json:"parts,omitempty"`    // what else was built with it, by name: a migration's image
 	Listens  *Listens          `json:"listens,omitempty"`  // where it answers, as its manifest says; nil when its target was set up by hand
-	Before   []string          `json:"before,omitempty"`   // its parts that every stage runs before it moves traffic: a migration
-	After    []string          `json:"after,omitempty"`    // its parts that every stage runs once it has all the traffic: a test
+	Jobs     []Job             `json:"jobs,omitempty"`     // its parts that stages run to their end: a migration, a test
 	Settings []Setting         `json:"settings,omitempty"` // the environment it runs with, as its manifest says
 	// OnRequest keeps the version from releasing when it is handed over:
 	// it waits for a person, or an agent with a grant, to start it.
@@ -106,6 +105,23 @@ type Version struct {
 	Drill     bool              `json:"drill,omitempty"`   // deliberately broken, to prove the path catches it
 	PushedAt  time.Time         `json:"pushedAt"`
 	PushedBy  string            `json:"pushedBy"`
+}
+
+// Job is one of a version's parts that a stage runs to its end.
+type Job struct {
+	Name string `json:"name"`
+	// After runs it once the stage has moved all its traffic: a test of
+	// the new version. Otherwise it runs before any traffic moves: a
+	// migration.
+	After bool `json:"after,omitempty"`
+	// On names the stages that run it. Every stage does when left out. A
+	// load test belongs on staging and nowhere near production.
+	On []string `json:"on,omitempty"`
+}
+
+// runsOn reports whether the stage runs the job.
+func (j Job) runsOn(stage string) bool {
+	return len(j.On) == 0 || slices.Contains(j.On, stage)
 }
 
 // Listens is where a version answers, inside its container.
@@ -308,9 +324,10 @@ func (s Service) validate(hasDriver, hasMeter, runsJobs func(target string) bool
 }
 
 // plan turns a service's path into the stages of a release of v. A drill
-// runs only where the path says drills run, or on the first stage. Every
-// stage runs the version's own jobs: those it names before, ahead of the
-// stage's steps, and those it names after, behind them.
+// runs only where the path says drills run, or on the first stage. Each
+// stage runs the version's own jobs that belong on it: those that come
+// before traffic ahead of the stage's steps, and those that come after
+// behind them.
 func (s Service) plan(v Version) []Stage {
 	specs := s.Path
 	if v.Drill {
@@ -329,17 +346,18 @@ func (s Service) plan(v Version) []Stage {
 		if v.Drill {
 			spec.Approval, spec.SoakSeconds = false, 0
 		}
-		spec.Steps = slices.Concat(jobs(v.Before), spec.Steps, jobs(v.After))
+		var before, after []Step
+		for _, job := range v.Jobs {
+			switch {
+			case !job.runsOn(spec.Name):
+			case job.After:
+				after = append(after, Step{Run: job.Name})
+			default:
+				before = append(before, Step{Run: job.Name})
+			}
+		}
+		spec.Steps = slices.Concat(before, spec.Steps, after)
 		stages[i] = Stage{StageSpec: spec, Status: StagePending}
 	}
 	return stages
-}
-
-// jobs are the steps that run the named jobs, in order.
-func jobs(names []string) []Step {
-	steps := make([]Step, len(names))
-	for i, name := range names {
-		steps[i] = Step{Run: name}
-	}
-	return steps
 }

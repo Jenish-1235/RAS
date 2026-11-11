@@ -148,6 +148,9 @@ const (
 type Job struct {
 	Dockerfile string `yaml:"dockerfile"`
 	When       string `yaml:"when"` // before or after
+	// On names the stages that run the job. Every stage does when left
+	// out. A load test belongs on staging and nowhere near production.
+	On []string `yaml:"on,omitempty"`
 }
 
 var (
@@ -237,6 +240,8 @@ func (m Manifest) validate() error {
 			return fmt.Errorf("jobs.%s: a job has a short name and the Dockerfile of what it runs", job)
 		case j.When != Before && j.When != After:
 			return fmt.Errorf("jobs.%s.when: say whether it runs before or after the stage's traffic moves", job)
+		case slices.ContainsFunc(j.On, func(stage string) bool { return !name.MatchString(stage) }):
+			return fmt.Errorf("jobs.%s.on: it lists the stages that run the job, by name", job)
 		}
 	}
 	return nil

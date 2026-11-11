@@ -49,7 +49,7 @@ func TestAManifestSaysWhatAServiceIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := Parse(written)
-	if err != nil || again.Service != "cart" || again.Checks["test"].Image != m.Checks["test"].Image || again.Jobs["migrate"] != m.Jobs["migrate"] {
+	if err != nil || again.Service != "cart" || again.Checks["test"].Image != m.Checks["test"].Image || !reflect.DeepEqual(again.Jobs, m.Jobs) {
 		t.Fatalf("written and read back: %+v, %v\n%s", again, err, written)
 	}
 }
@@ -217,12 +217,17 @@ settings:
 	if m.Release != OnRequest || m.Listens.Expect != "Master Shop" || m.Settings["REDIS_URL"] != (Setting{From: "redis", As: "redis://{address}/0"}) {
 		t.Fatalf("read %+v", m)
 	}
+	staged, err := Parse([]byte("service: shop\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 3000}\njobs: {load: {dockerfile: Dockerfile.load, when: after, on: [staging]}}\n"))
+	if err != nil || len(staged.Jobs["load"].On) != 1 || staged.Jobs["load"].On[0] != "staging" {
+		t.Fatalf("read %+v, %v; want the load test on staging only", staged.Jobs, err)
+	}
 	least := "service: shop\nbuild: {dockerfile: Dockerfile}\n"
 	for content, want := range map[string]string{
-		least + "listens: {port: 3000, expect: Master Shop}\n":                             "listens.expect",
-		least + "listens: {port: 3000}\nrelease: sometimes\n":                              "release:",
-		least + "listens: {port: 3000}\nsettings:\n  X: {value: v, as: \"{address}\"}\n":   "settings.X.as",
-		least + "listens: {port: 3000}\nsettings:\n  X: {from: redis, as: \"redis://\"}\n": "settings.X.as",
+		least + "listens: {port: 3000}\njobs: {load: {dockerfile: Dockerfile.load, when: after, on: [Staging One]}}\n": "jobs.load.on",
+		least + "listens: {port: 3000, expect: Master Shop}\n":                                                         "listens.expect",
+		least + "listens: {port: 3000}\nrelease: sometimes\n":                                                          "release:",
+		least + "listens: {port: 3000}\nsettings:\n  X: {value: v, as: \"{address}\"}\n":                               "settings.X.as",
+		least + "listens: {port: 3000}\nsettings:\n  X: {from: redis, as: \"redis://\"}\n":                             "settings.X.as",
 	} {
 		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want it to name %s", content, err, want)

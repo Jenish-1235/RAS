@@ -126,12 +126,15 @@ listens:
   health: /healthz                # leave out for a service that doesn't speak HTTP
   expect: Cart is ready           # a text that page must show
 jobs:
-  migrate: { dockerfile: Dockerfile.migrate, when: before }   # or after, for a test of the new version
+  migrate: { dockerfile: Dockerfile.migrate, when: before }          # before the new version takes traffic
+  smoke:   { dockerfile: Dockerfile.smoke, when: after }             # a test of it, once it has
+  load:    { dockerfile: Dockerfile.load, when: after, on: [staging] }   # only where it belongs
 settings:
   LOG_LEVEL: info                 # a plain value
   REDIS_ADDR: { from: redis }     # the address of something the stage provides
   CATALOG_ADDR: { from: catalog } # or of another service
   CACHE_URL: { from: redis, as: "redis://{address}/0" }   # written the way the program wants it
+  SELF_URL: { from: cart, as: "http://{address}" }        # its own address, for its tests
   PAYMENT_KEY: { secret: payment-key }                    # a person puts it on the machine
   TOKEN_SECRET: { secret: token-secret, generate: true }  # the machine makes it, once
 ```

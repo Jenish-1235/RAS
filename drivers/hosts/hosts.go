@@ -376,6 +376,12 @@ func (f *Fleet) Apply(_ context.Context, w driver.Workload, s driver.Split) erro
 	}
 	run, ok := f.runs[w.Service]
 	if !ok {
+		// A service this target was never told how to run, and that no host
+		// says it runs, already runs nothing: a first release that was
+		// replaced or rolled back before its version started anywhere.
+		if s.RunsNothing() && !f.reported(w.Service) {
+			return nil
+		}
 		return fmt.Errorf("target %s doesn't know how %s runs: its version came without its manifest, and it isn't in the target's services in the settings", w.Target, w.Service)
 	}
 	online := f.online()
@@ -426,6 +432,16 @@ func (f *Fleet) Apply(_ context.Context, w driver.Workload, s driver.Split) erro
 		return &driver.Pending{Detail: fmt.Sprintf("%d of %d hosts are ready", switched, len(online))}
 	}
 	return nil
+}
+
+// reported reports whether some host says it has the service, running or not.
+func (f *Fleet) reported(service string) bool {
+	for _, host := range f.hosts {
+		if status, has := host.report.Services[service]; has && status.State != Stopped {
+			return true
+		}
+	}
+	return false
 }
 
 // Run has one host run the job to its end, once for the whole target: what

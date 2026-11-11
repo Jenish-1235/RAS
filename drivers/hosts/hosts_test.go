@@ -483,3 +483,25 @@ func TestAWorkerPublishesNoPortAndIsKnownToItsNeighboursByTheNameTheyUse(t *test
 		t.Fatalf("the host was ordered %+v, want the store known as db on the same network", got)
 	}
 }
+
+func TestAServiceThatNeverStartedAlreadyRunsNothing(t *testing.T) {
+	f := newFleet()
+	reader := driver.Workload{Target: "vms", Service: "reader"}
+	f.Sync("a", Report{})
+
+	// A first release replaced before its version started anywhere is
+	// rolled back by telling the target to run nothing. Nothing ever ran,
+	// so that is already so, and the rollback must not wait for it.
+	if err := f.Apply(context.Background(), reader, driver.Split{}); err != nil {
+		t.Fatalf("got %v, want it done: nothing of reader runs on vms", err)
+	}
+	// A split that names a version still needs to be told how it runs.
+	if err := f.Apply(context.Background(), reader, driver.Split{Stable: "v1"}); err == nil || !strings.Contains(err.Error(), "doesn't know how reader runs") {
+		t.Fatalf("got %v, want it refused: a version came without how it runs", err)
+	}
+	// And a host that says it runs the service can't be taken for stopped.
+	f.Sync("a", Report{Services: map[string]Status{"reader": {Version: "v0", State: Running}}})
+	if err := f.Apply(context.Background(), reader, driver.Split{}); err == nil {
+		t.Fatal("a service a host says it runs was taken for one that runs nothing")
+	}
+}

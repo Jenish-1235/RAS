@@ -1,0 +1,30 @@
+# internal/manifest
+
+Reads the file in which a service says what it is: `ras.yaml`, in the service's folder. RAS follows that file and guesses nothing. Layer: core.
+
+## Owns
+- `Manifest`: one service as its repository describes it: its name, how it is built (`Build`), what must pass first (`Checks`), where it answers (`Listens`) and what is run to its end for a release (`Jobs`).
+- `Parse(raw)`: reads one manifest and checks it. `Manifest.Write()`: the same manifest as the file it is read from.
+- `Located`: a manifest and the folder it was found in. `Dockerfile()`, `Context()` and `JobDockerfile(job)` are its paths from the repository's root.
+- `Find(repo fs.FS)`: every service of a repository: each folder that holds a manifest.
+- `Touched(services, changed)`: the services a push changed.
+
+## Rules
+- A manifest names no machine, host path or container flag. `Listens.Port` is the port inside the container; which port of a machine a service gets is the platform's business. Each kind of target turns the manifest into its own terms.
+- A key the manifest doesn't know is an error, and so is a value that can't be followed. The error names the key, such as `listens.port`. In a file people review, a misspelt key must not pass as nothing.
+- Paths in a manifest are relative to its folder and may point anywhere in the repository, so a Dockerfile can stay where it is. A path outside the repository, or one that isn't there, is refused.
+- `Find` fails for the whole repository when one manifest can't be followed, with the file named. Two manifests may not describe the same service.
+- A folder without a manifest is not a service, whatever else it holds.
+- A push touches a service when it changes a file in the service's folder or in the folder its build reads. A service built from the whole repository is touched by every push. When what changed can't be told (`changed` is nil), every service is touched.
+- `Before` and `After` are the two moments of a stage a job can run at: before the new version takes traffic, or once it takes all of it.
+- Names of services, checks and jobs are lower-case letters, digits and dashes, at most 31 characters: they become job names, image names and container names.
+- The package is pure: it reads an `fs.FS` and runs nothing.
+
+## Connections
+- Imports: `go.yaml.in/yaml/v3`, RAS's one dependency, pinned in `go.mod`. People edit this file by hand and comment it, which JSON doesn't allow.
+- Used by: `internal/plan` (drafts a manifest for a service that has none), `forges/gitlab` (`Render` writes the pipeline a manifest describes) and `cmd/ras` (`ras plan`, `ras attach`).
+
+## Gotchas
+- Hidden folders, `node_modules`, `vendor`, `third_party` and `testdata` are not searched, and nothing deeper than six folders is.
+- A manifest larger than 64 KB is refused.
+- `Health` is for `http` only. A `grpc` or `tcp` service is healthy when it takes a connection.

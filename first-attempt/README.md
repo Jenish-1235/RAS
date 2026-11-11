@@ -8,7 +8,7 @@ ras release -service links
 
 RAS takes the build, uploads it to where it runs, gives it to a few users, watches its numbers against the version it replaces, and either carries on to everyone or takes it back out, with nobody awake. People and AI agents use it through the same door, and everything either of them does is on the record.
 
-One Go binary. No dependencies beyond the standard library and no database. It releases to **Cloudflare Workers** and to **bare metal and VMs**, as systemd units or as Docker containers.
+One Go binary and no database. Its one dependency beyond the standard library is a YAML parser, for the file a service describes itself in. It releases to **Cloudflare Workers** and to **bare metal and VMs**, as systemd units or as Docker containers.
 
 ## See what it makes of your repository
 
@@ -16,7 +16,7 @@ One Go binary. No dependencies beyond the standard library and no database. It r
 go run ./cmd/ras plan -dir /path/to/a/repository
 ```
 
-RAS reads the repository and says what its pipeline should run and why, with the file behind each step. It needs no settings, no token and no running RAS, and it changes nothing. What it can't tell, it says. A repository that holds several services, each in a folder with its own Dockerfile, is listed one line per service, and its pipeline checks, builds and releases only the services a push changed.
+RAS reads the repository and shows the `ras.yaml` it would write for each service: what it is built from, what is checked first, where it listens, and what runs before its traffic. Beside each file it says why each line is what it is, and what it couldn't tell. It needs no settings, no token and no running RAS, and it changes nothing. `-write` puts the files in the checkout for you to review and commit.
 
 ## What it does
 
@@ -99,15 +99,30 @@ The host pulls the image with its own registry login, replaces the container nam
 
 A stage's steps are done in order, and a step is either a traffic weight or a job that is run to its end: `"steps": [{"run": "migrate"}, {"weight": 50, "holdSeconds": 60}, {"weight": 100, "holdSeconds": 60}]`. A job is one of the version's parts. A `Dockerfile.migrate` beside the service's Dockerfile is built as the part `migrate` and handed over with the service (`-part migrate=<image>`), and a job after a traffic step is a test of the new version. One host of the stage runs the job, once, with the service's settings. If it fails the release rolls back, and a version that came without the part is refused at hand-over. Going back never reruns a job and never undoes it, so a migration must suit both the old version and the new one.
 
-### No pipeline to write
+### A service says what it is
 
-RAS reads a repository and works out its checks and its build. Run it anywhere to see what it understood, with the file behind each step:
+Each service has one file, `ras.yaml`, in its own folder. RAS follows it and guesses nothing, so a pipeline never changes because a file moved.
 
-```sh
-ras plan
+```yaml
+service: cart
+build:
+  dockerfile: src/Dockerfile      # anywhere in the repository; nothing has to move
+  context: src
+checks:
+  test:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    run: [dotnet test]
+listens:
+  port: 7070                      # inside the container
+jobs:
+  migrate: { dockerfile: Dockerfile.migrate, when: before }
 ```
 
-With a forge in the settings, RAS serves one pipeline for every project at `/forge/gitlab/pipeline.yml`. A project whose CI/CD configuration file is that address needs no pipeline file: each run reads the code, writes its own pipeline and runs it. `ras attach` sets it for you. Python, Node and Go are understood, and the build is the image a `Dockerfile` at the root describes.
+`ras plan -write` drafts it from the code for every service that has none, and lists what it guessed and what it couldn't tell. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
+
+### No pipeline to write
+
+With a forge in the settings, RAS serves one pipeline for every project at `/forge/gitlab/pipeline.yml`. A project whose CI/CD configuration file is that address needs no pipeline file: each run reads the manifests and writes its own pipeline, for the services the push changed. `ras attach` sets that address for you. A repository with no manifest gets no pipeline and is told how to draft one.
 
 ### Attach a repository in one step
 
@@ -118,7 +133,7 @@ Say once which stages a service goes through, in RAS's settings:
          { "name": "production", "target": "vms", "approval": true }]
 ```
 
-Then, in a checkout of any repository on your GitLab:
+Then, in a checkout of a repository that describes its services:
 
 ```sh
 export RAS_URL=https://ras.example.com RAS_TOKEN=…   # yours, as a person
@@ -126,9 +141,9 @@ export GITLAB_TOKEN=…                                # yours: api scope, Maint
 ras attach
 ```
 
-RAS reads the checkout, and every folder with a Dockerfile becomes a service, named after its folder. A repository that is one service is named after its project, or `-service NAME`. Each service takes the path above, with the port its Dockerfile exposes published and probed, and a `Dockerfile.migrate` beside it run as a job before each stage's traffic. The project's pipeline becomes RAS's, so the next push to the default branch is checked, built and released. Nothing is written to the repository, RAS isn't restarted, and your GitLab token goes to GitLab only.
+Every service the repository describes takes the path above. The project's pipeline becomes RAS's, so the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
 
-What no file shows, the repository says once in `.ras.json`, in the service's folder: `{"run": {"container": {"publish": ["80:8080"], "envFile": "/etc/shop/shop.env"}, "health": "http://127.0.0.1/healthz"}}`. `ras attach` prints each service it left out and what it needs: one with no Dockerfile, one that exposes no port, or several that expose the same one. Run it again whenever the repository gains a service.
+Today each service's port is published on the machine under the same number, so `ras attach` leaves out services of one repository that listen on the same port, and says so.
 
 Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
 

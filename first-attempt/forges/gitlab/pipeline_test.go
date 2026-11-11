@@ -5,22 +5,34 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jenish-1235/ras/first-attempt/internal/plan"
+	"github.com/Jenish-1235/ras/first-attempt/internal/manifest"
 )
 
-var greeter = plan.Plan{
-	Languages: []string{"Python"},
-	Steps: []plan.Step{
-		{Name: "lint", Image: "python:3.13-slim", Commands: []string{"python -m compileall -q ."}},
-		{Name: "test", Image: "python:3.13-slim", Commands: []string{"python -m unittest"}},
+// checkout is a service in a folder of its repository, with two checks, a
+// migration, and a Dockerfile that is not beside its manifest.
+var checkout = manifest.Located{Dir: "src/checkout", Manifest: manifest.Manifest{
+	Service: "checkout",
+	Build:   manifest.Build{Dockerfile: "docker/Dockerfile", Context: "."},
+	Checks: map[string]manifest.Check{
+		"lint": {Image: "golang:1.26", Run: []string{"go vet ./..."}},
+		"test": {Image: "golang:1.26", Run: []string{"go test ./..."}, Env: map[string]string{"DB_URL": "postgres://db/test"},
+			Beside: []manifest.Beside{{Name: "db", Image: "postgres:16", Env: map[string]string{"POSTGRES_PASSWORD": "it's a test"}}}},
 	},
-	Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"},
-}
+	Listens: manifest.Listens{Port: 5050},
+	Jobs:    map[string]manifest.Job{"migrate": {Dockerfile: "Dockerfile.migrate", When: manifest.Before}},
+}}
+
+// mail is a service at its repository's root that says the least it can.
+var mail = manifest.Located{Dir: ".", Manifest: manifest.Manifest{
+	Service: "mail", Build: manifest.Build{Dockerfile: "Dockerfile"}, Listens: manifest.Listens{Port: 8080},
+}}
+
+var releasing = Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"checkout", "mail"}}
 
 // render returns the pipeline's jobs by name.
-func render(t *testing.T, p plan.Plan, run Run) map[string]map[string]any {
+func render(t *testing.T, run Run, services ...manifest.Located) map[string]map[string]any {
 	t.Helper()
-	raw, err := Render([]plan.Service{{Dir: ".", Plan: p}}, run)
+	raw, err := Render(services, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,197 +54,139 @@ func render(t *testing.T, p plan.Plan, run Run) map[string]map[string]any {
 	return jobs
 }
 
+// script returns a job's commands as one text.
 func script(job map[string]any) string {
-	var lines []string
-	for _, line := range job["script"].([]any) {
-		lines = append(lines, line.(string))
+	lines, _ := job["script"].([]any)
+	var text []string
+	for _, line := range lines {
+		text = append(text, line.(string))
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(text, "\n")
 }
 
 func TestARunOnTheProtectedDefaultBranchChecksBuildsPushesAndHandsOver(t *testing.T) {
-	jobs := render(t, greeter, Run{Service: "greeter", RAS: "https://ras.example.com", Release: true})
+	jobs := render(t, releasing, checkout)
 	if len(jobs) != 4 {
-		t.Fatalf("jobs = %v, want lint, test, build and release", jobs)
+		t.Fatalf("jobs = %v, want checkout's lint, test, build and release", jobs)
 	}
-	if jobs["test"]["stage"] != "verify" || jobs["test"]["image"] != "python:3.13-slim" {
-		t.Fatalf("test = %v, want the plan's step in the verify stage", jobs["test"])
+	if lint := script(jobs["checkout lint"]); lint != "cd 'src/checkout'\ngo vet ./..." {
+		t.Fatalf("lint runs %q, want the manifest's commands in the service's folder", lint)
 	}
-	build := script(jobs["build"])
-	for _, want := range []string{"docker login", "docker build --file 'Dockerfile'", "docker push", "RepoDigests"} {
-		if !strings.Contains(build, want) {
-			t.Fatalf("build runs:\n%s\nwant it to include %q", build, want)
+
+	build := jobs["checkout build"]
+	if needs := build["needs"].([]any); len(needs) != 2 || needs[0] != "checkout lint" || needs[1] != "checkout test" {
+		t.Fatalf("the build needs %v, want the service's own checks", needs)
+	}
+	text := script(build)
+	for _, want := range []string{
+		`docker build --file 'src/checkout/docker/Dockerfile' --build-arg "VERSION=$CI_COMMIT_SHORT_SHA" --tag "$CI_REGISTRY_IMAGE/checkout:$CI_COMMIT_SHORT_SHA" 'src/checkout'`,
+		`docker push "$CI_REGISTRY_IMAGE/checkout:$CI_COMMIT_SHORT_SHA"`,
+		`> image-checkout.txt`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the build runs:\n%s\nwant it to run %s", text, want)
 		}
 	}
-	release := jobs["release"]
+
+	release := jobs["checkout release"]
+	if needs := release["needs"].([]any); len(needs) != 1 || needs[0] != "checkout build" {
+		t.Fatalf("the release needs %v, want its own build", needs)
+	}
+	if text := script(release); !strings.Contains(text, `ras release -service 'checkout' -image "$(cat image-checkout.txt)" -part migrate="$(cat image-checkout-migrate.txt)" -wait`) {
+		t.Fatalf("the release runs:\n%s\nwant the image and its migration handed over by digest", text)
+	}
 	token := release["id_tokens"].(map[string]any)["RAS_ID_TOKEN"].(map[string]any)
-	if token["aud"] != "https://ras.example.com" || !strings.Contains(script(release), `ras release -service 'greeter' -image "$(cat image.txt)" -wait`) {
-		t.Fatalf("release = %v, want an ID token issued for RAS and the image handed over by digest", release)
+	if token["aud"] != "https://ras.example.com" || release["variables"].(map[string]any)["RAS_URL"] != "https://ras.example.com" {
+		t.Fatalf("the release job is %v, want an ID token made out to RAS and no other credential", release)
+	}
+}
+
+func TestAJobsImageIsBuiltAndPushedUnderItsService(t *testing.T) {
+	text := script(render(t, releasing, checkout)["checkout build"])
+	for _, want := range []string{
+		`docker build --file 'src/checkout/Dockerfile.migrate' --build-arg "VERSION=$CI_COMMIT_SHORT_SHA" --tag "$CI_REGISTRY_IMAGE/checkout/migrate:$CI_COMMIT_SHORT_SHA" 'src/checkout'`,
+		`docker push "$CI_REGISTRY_IMAGE/checkout/migrate:$CI_COMMIT_SHORT_SHA"`,
+		`> image-checkout-migrate.txt`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the build runs:\n%s\nwant it to run %s", text, want)
+		}
 	}
 }
 
 func TestARunThatMayNotReleaseBuildsAndPushesNothing(t *testing.T) {
-	jobs := render(t, greeter, Run{Service: "greeter", RAS: "https://ras.example.com"})
-	if _, has := jobs["release"]; has {
-		t.Fatal("a run that may not release has a release job")
+	jobs := render(t, Run{}, checkout)
+	if len(jobs) != 3 || jobs["checkout release"] != nil {
+		t.Fatalf("jobs = %v, want the checks and the build and no release", jobs)
 	}
-	build := script(jobs["build"])
-	if !strings.Contains(build, "docker build") || strings.Contains(build, "docker push") || strings.Contains(build, "docker login") {
-		t.Fatalf("build runs:\n%s\nwant a build and nothing pushed", build)
-	}
-}
-
-func TestARepositoryRASCannotBuildFailsAndSaysWhy(t *testing.T) {
-	gap := "There is no Dockerfile at the root, so RAS can't tell how to build this. It's needed."
-	jobs := render(t, plan.Plan{Unknown: []string{gap}}, Run{Service: "x", RAS: "https://ras.example.com", Release: true})
-	understand := script(jobs["understand"])
-	if len(jobs) != 1 || !strings.HasSuffix(understand, "exit 1") || !strings.Contains(understand, `can'\''t tell how to build this`) {
-		t.Fatalf("jobs = %v, want one failing job that prints the gap, safely quoted", jobs)
+	if text := script(jobs["checkout build"]); !strings.Contains(text, "docker build") || strings.Contains(text, "docker push") || strings.Contains(text, "docker login") {
+		t.Fatalf("the build runs:\n%s\nwant it built and nothing pushed", text)
 	}
 }
 
-func TestOnlyAPipelineThatReleasesNeedsItsServiceAndRASsAddress(t *testing.T) {
-	one := []plan.Service{{Dir: ".", Plan: greeter}}
-	if _, err := Render(one, Run{RAS: "https://ras.example.com", Release: true}); err == nil {
-		t.Fatal("rendered a releasing pipeline without a service")
+func TestACheckGetsItsSettingsAndWhatItNeedsBesideIt(t *testing.T) {
+	test := render(t, Run{}, checkout)["checkout test"]
+	if test["variables"].(map[string]any)["DB_URL"] != "postgres://db/test" {
+		t.Fatalf("the test runs with %v, want its settings", test["variables"])
 	}
-	if _, err := Render(one, Run{}); err != nil {
-		t.Fatalf("a merge request's run asks RAS for nothing: %v", err)
+	beside := test["services"].([]any)[0].(map[string]any)
+	if beside["name"] != "postgres:16" || beside["alias"] != "db" || beside["variables"].(map[string]any)["POSTGRES_PASSWORD"] != "it's a test" {
+		t.Fatalf("beside the test runs %v, want the database it names", beside)
+	}
+}
+
+func TestEachServiceIsItsOwnChainAndTheSameManifestsMakeTheSamePipeline(t *testing.T) {
+	jobs := render(t, releasing, checkout, mail)
+	if len(jobs) != 6 {
+		t.Fatalf("jobs = %v, want checkout's four and mail's build and release", jobs)
+	}
+	if needs := jobs["mail build"]["needs"].([]any); len(needs) != 0 {
+		t.Fatalf("mail's build needs %v, want nothing of checkout's", needs)
+	}
+	if text := script(jobs["mail build"]); !strings.Contains(text, `--file 'Dockerfile'`) || !strings.Contains(text, `"$CI_REGISTRY_IMAGE/mail:$CI_COMMIT_SHORT_SHA" '.'`) {
+		t.Fatalf("mail's build runs:\n%s\nwant it built from the root under its own name", text)
+	}
+	first, _ := Render([]manifest.Located{checkout, mail}, releasing)
+	second, _ := Render([]manifest.Located{checkout, mail}, releasing)
+	if string(first) != string(second) {
+		t.Fatal("the same manifests made two different pipelines")
+	}
+}
+
+func TestAServiceRASWasNeverToldAboutIsBuiltAndNotReleased(t *testing.T) {
+	jobs := render(t, Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"checkout"}}, checkout, mail)
+	if jobs["checkout release"] == nil || jobs["mail release"] != nil {
+		t.Fatalf("jobs = %v, want only checkout released", jobs)
+	}
+	if text := script(jobs["mail build"]); text == "" || strings.Contains(text, "docker push") {
+		t.Fatalf("mail's build runs %q, want it built and nothing pushed", text)
+	}
+}
+
+func TestAPushThatChangedNoServiceGetsAPipelineThatSaysSo(t *testing.T) {
+	jobs := render(t, releasing)
+	if len(jobs) != 1 || !strings.Contains(script(jobs["nothing to do"]), "No service changed") {
+		t.Fatalf("jobs = %v, want one job that says nothing changed", jobs)
+	}
+}
+
+func TestOnlyAPipelineThatReleasesNeedsRASsAddress(t *testing.T) {
+	if _, err := Render([]manifest.Located{mail}, Run{Release: true, Takes: []string{"mail"}}); err == nil {
+		t.Fatal("a pipeline that releases was written without RAS's address")
+	}
+	if _, err := Render([]manifest.Located{mail}, Run{}); err != nil {
+		t.Fatalf("a pipeline that only checks and builds: %v", err)
 	}
 }
 
 func TestTheSharedEntryPipelineNamesRASAndRunsWhatThePlanJobWrote(t *testing.T) {
 	entry := string(Entry("https://ras.example.com"))
-	for _, want := range []string{"aud: https://ras.example.com", "RAS_URL: https://ras.example.com", "ras plan -pipeline gitlab > pipeline.yml", "artifact: pipeline.yml", "strategy: depend"} {
+	for _, want := range []string{"RAS_URL: https://ras.example.com", "aud: https://ras.example.com", "ras plan -pipeline gitlab > pipeline.yml", "artifact: pipeline.yml", "strategy: depend"} {
 		if !strings.Contains(entry, want) {
-			t.Fatalf("the entry pipeline lacks %q:\n%s", want, entry)
+			t.Errorf("the entry pipeline lacks %q:\n%s", want, entry)
 		}
 	}
 	if strings.Contains(entry, "{ras}") {
 		t.Fatal("the entry pipeline still has a placeholder")
-	}
-}
-
-func TestAPartIsBuiltPushedAndHandedOverWithTheService(t *testing.T) {
-	withMigration := greeter
-	withMigration.Build = &plan.Build{Kind: "image", Dockerfile: "deploy/Dockerfile", Parts: []plan.Part{{Name: "migrate", Dockerfile: "deploy/Dockerfile.migrate"}}}
-	jobs := render(t, withMigration, Run{Service: "api", RAS: "https://ras.example.com", Release: true})
-
-	build := script(jobs["build"])
-	for _, want := range []string{
-		`docker build --file 'deploy/Dockerfile.migrate'`, `--tag "$CI_REGISTRY_IMAGE/migrate:$CI_COMMIT_SHORT_SHA"`,
-		`docker push "$CI_REGISTRY_IMAGE/migrate:$CI_COMMIT_SHORT_SHA"`, "> image-migrate.txt",
-	} {
-		if !strings.Contains(build, want) {
-			t.Fatalf("build runs:\n%s\nwant it to include %q", build, want)
-		}
-	}
-	if paths := jobs["build"]["artifacts"].(map[string]any)["paths"].([]any); len(paths) != 2 {
-		t.Fatalf("the build keeps %v, want both digests", paths)
-	}
-	if release := script(jobs["release"]); !strings.Contains(release, `-image "$(cat image.txt)" -part migrate="$(cat image-migrate.txt)" -wait`) {
-		t.Fatalf("release runs:\n%s\nwant the migration handed over as a part", release)
-	}
-
-	branch := script(render(t, withMigration, Run{})["build"])
-	if !strings.Contains(branch, "Dockerfile.migrate") || strings.Contains(branch, "docker push") {
-		t.Fatalf("on a branch the build runs:\n%s\nwant both images built and nothing pushed", branch)
-	}
-}
-
-func TestATestStepGetsWhatItNeedsBesideItOrFailsSayingWhy(t *testing.T) {
-	needy := plan.Plan{Build: greeter.Build, Steps: []plan.Step{{
-		Name: "test", Image: "golang:1.26", Commands: []string{"go test ./..."},
-		Env:    map[string]string{"TEST_DATABASE_URL": "postgres://app:app@postgres:5432/app"},
-		Beside: []plan.Backing{{Name: "postgres", Image: "postgres:17-alpine", Env: map[string]string{"POSTGRES_USER": "app"}}},
-	}}}
-	test := render(t, needy, Run{})["test"]
-	service := test["services"].([]any)[0].(map[string]any)
-	if service["name"] != "postgres:17-alpine" || service["alias"] != "postgres" || test["variables"].(map[string]any)["TEST_DATABASE_URL"] == nil {
-		t.Fatalf("test = %v, want the database beside it and the setting that points at it", test)
-	}
-
-	needy.Steps[0].Blocked = "The tests read TEST_DATABASE_URL and skip without it."
-	blocked := script(render(t, needy, Run{})["test"])
-	if !strings.Contains(blocked, "skip without it") || !strings.HasSuffix(blocked, "exit 1") || strings.Contains(blocked, "go test") {
-		t.Fatalf("a step that can't be trusted runs:\n%s\nwant it to say why and fail, without running", blocked)
-	}
-}
-
-// several returns the jobs of a pipeline for a repository of several services.
-func several(t *testing.T, services []plan.Service, run Run) map[string]map[string]any {
-	t.Helper()
-	raw, err := Render(services, run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pipeline map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &pipeline); err != nil {
-		t.Fatal(err)
-	}
-	jobs := map[string]map[string]any{}
-	for name, body := range pipeline {
-		if name != "stages" {
-			var j map[string]any
-			if err := json.Unmarshal(body, &j); err != nil {
-				t.Fatal(err)
-			}
-			jobs[name] = j
-		}
-	}
-	return jobs
-}
-
-func TestEachServiceOfARepositoryIsItsOwnChainOfJobs(t *testing.T) {
-	services := []plan.Service{
-		{Name: "checkout", Dir: "src/checkout", Plan: greeter},
-		{Name: "email", Dir: "src/email", Plan: plan.Plan{Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"}}},
-	}
-	jobs := several(t, services, Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"checkout", "email"}})
-	if len(jobs) != 6 {
-		t.Fatalf("jobs = %v, want checkout's lint, test, build and release, and email's build and release", jobs)
-	}
-
-	build := jobs["checkout build"]
-	if needs := build["needs"].([]any); len(needs) != 2 || needs[0] != "checkout lint" || needs[1] != "checkout test" {
-		t.Fatalf("checkout's build needs %v, want its own checks and no other service's", needs)
-	}
-	text := script(build)
-	if !strings.HasPrefix(text, "cd 'src/checkout'") || !strings.Contains(text, `--tag "$CI_REGISTRY_IMAGE/checkout:$CI_COMMIT_SHORT_SHA" .`) {
-		t.Fatalf("checkout builds with:\n%s\nwant it built from its own folder, under its own name", text)
-	}
-	if paths := build["artifacts"].(map[string]any)["paths"].([]any); paths[0] != "src/checkout/image.txt" {
-		t.Fatalf("checkout's build keeps %v, want its digest where the release job will read it", paths)
-	}
-	release := jobs["checkout release"]
-	if !strings.Contains(script(release), `ras release -service 'checkout' -image "$(cat src/checkout/image.txt)" -wait`) || release["needs"].([]any)[0] != "checkout build" {
-		t.Fatalf("checkout's release = %v, want its own image handed over under its own name, after its own build", release)
-	}
-	if !strings.HasPrefix(script(jobs["checkout test"]), "cd 'src/checkout'") {
-		t.Fatalf("checkout's test runs:\n%s\nwant it run in its own folder", script(jobs["checkout test"]))
-	}
-	if needs := jobs["email build"]["needs"].([]any); len(needs) != 0 {
-		t.Fatalf("email's build needs %v, want nothing: it has no checks and must not wait for checkout's", needs)
-	}
-}
-
-func TestAPushThatChangedNoServiceGetsAPipelineThatSaysSo(t *testing.T) {
-	jobs := several(t, nil, Run{RAS: "https://ras.example.com", Release: true})
-	if len(jobs) != 1 || !strings.Contains(script(jobs["nothing to do"]), "No service changed") {
-		t.Fatalf("jobs = %v, want one job that says nothing changed, and passes", jobs)
-	}
-}
-
-func TestAFolderRASWasNeverToldIsAServiceIsBuiltAndNotReleased(t *testing.T) {
-	services := []plan.Service{
-		{Name: "checkout", Dir: "src/checkout", Plan: plan.Plan{Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"}}},
-		{Name: "loadgenerator", Dir: "src/loadgenerator", Plan: plan.Plan{Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"}}},
-	}
-	jobs := several(t, services, Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"checkout"}})
-	if jobs["checkout release"] == nil || jobs["loadgenerator release"] != nil {
-		t.Fatalf("jobs = %v, want only checkout released", jobs)
-	}
-	if text := script(jobs["loadgenerator build"]); text == "" || strings.Contains(text, "docker push") {
-		t.Fatalf("loadgenerator's build runs %q, want it built and nothing pushed", text)
 	}
 }

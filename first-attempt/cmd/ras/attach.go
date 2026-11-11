@@ -3,15 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
-	"path"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,21 +16,15 @@ import (
 	"github.com/Jenish-1235/ras/first-attempt/forges/gitlab"
 	"github.com/Jenish-1235/ras/first-attempt/internal/config"
 	"github.com/Jenish-1235/ras/first-attempt/internal/engine"
-	"github.com/Jenish-1235/ras/first-attempt/internal/plan"
+	"github.com/Jenish-1235/ras/first-attempt/internal/manifest"
 )
 
-// migration is the one job RAS knows where to put without being told:
-// before a new version takes traffic.
-const migration = "migrate"
-
 // runAttach is `ras attach`: put a repository under RAS in one step. It
-// reads the checkout for its services, tells RAS about them, and makes the
-// project's pipeline RAS's. Nothing is written to the repository.
+// reads the manifests the checkout holds, tells RAS about each service, and
+// makes the project's pipeline RAS's. Nothing is written to the repository.
 func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
 	dir := flags.String("dir", ".", "a checkout of the repository")
-	name := flags.String("service", "", "what to call a repository that is one service; the project's own name when left out")
-	skip := flags.String("skip", "", "services of the repository to leave out, separated by commas")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -45,6 +36,13 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	found, err := manifest.Find(os.DirFS(*dir))
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return fmt.Errorf("this checkout has no %s, so RAS doesn't know what its services are. Run `ras plan -write` to draft one for each service, review and commit them, then attach", manifest.File)
+	}
 	forge, projectPath, err := remote(ctx, *dir)
 	if err != nil {
 		return err
@@ -55,12 +53,6 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
-	found := plan.Services(os.DirFS(*dir))
-	if len(found) == 1 && found[0].Name == "" {
-		if found[0].Name = *name; *name == "" {
-			found[0].Name = path.Base(project.Path)
-		}
-	}
 	origin := &engine.Origin{ID: project.ID, Path: project.Path}
 	var services []engine.Service
 	var notes, left []string
@@ -68,12 +60,10 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	for _, s := range found {
 		service, note, err := described(s, origin)
 		switch {
-		case slices.Contains(strings.Split(*skip, ","), s.Name):
-			left = append(left, fmt.Sprintf("  %-26s you said to skip it", s.Name))
 		case err != nil:
-			left = append(left, fmt.Sprintf("  %-26s %v", s.Name, err))
-		case clash[s.Name] != "":
-			left = append(left, fmt.Sprintf("  %-26s %s", s.Name, clash[s.Name]))
+			left = append(left, fmt.Sprintf("  %-26s %v", s.Service, err))
+		case clash[s.Service] != "":
+			left = append(left, fmt.Sprintf("  %-26s %s", s.Service, clash[s.Service]))
 		default:
 			services, notes = append(services, service), append(notes, note)
 		}
@@ -95,66 +85,55 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "\nLeft out:\n%s\n", strings.Join(left, "\n"))
 	}
 
-	pipeline := strings.TrimSuffix(settings.URL, "/") + "/forge/gitlab/pipeline.yml"
-	if err := projects.UsePipeline(ctx, project.ID, pipeline); err != nil {
-		return fmt.Errorf("RAS has the services, but the project still runs its old pipeline: %w. In the project's CI/CD settings, set the CI/CD configuration file to %s", err, pipeline)
+	address := strings.TrimSuffix(settings.URL, "/") + "/forge/gitlab/pipeline.yml"
+	if err := projects.UsePipeline(ctx, project.ID, address); err != nil {
+		return fmt.Errorf("RAS has the services, but the project still runs its old pipeline: %w. In the project's CI/CD settings, set the CI/CD configuration file to %s", err, address)
 	}
 	fmt.Fprintf(out, "\nThe project's pipeline is now RAS's. The next push to its default branch is checked, built and released.\n")
 	return nil
 }
 
-// described turns one service of a repository into what RAS is told about
-// it, and a line that says the same to a person. It returns an error for a
-// service RAS could not release, which says what is missing.
+// described turns one service's manifest into what RAS is told about it,
+// and a line that says the same to a person.
 //
 // How it runs is written for hosts, the one kind of target that has to be
-// told. A target that needs no telling ignores it.
-func described(s plan.Service, origin *engine.Origin) (engine.Service, string, error) {
-	build := s.Plan.Build
-	if build == nil {
-		return engine.Service{}, "", errors.New("RAS found no Dockerfile, so it can't build it")
+// told, with its own port published on the machine. A target that needs no
+// telling ignores it.
+func described(s manifest.Located, origin *engine.Origin) (engine.Service, string, error) {
+	port := s.Listens.Port
+	health := fmt.Sprintf("tcp://127.0.0.1:%d", port)
+	if s.Listens.Health != "" {
+		health = fmt.Sprintf("http://127.0.0.1:%d%s", port, s.Listens.Health)
 	}
-	service := engine.Service{Name: s.Name, Origin: origin, Run: s.Plan.Run}
-	note := "runs as its " + path.Join(s.Dir, ".ras.json") + " says"
-	if len(service.Run) == 0 {
-		if build.Port == 0 {
-			return engine.Service{}, "", fmt.Errorf("its Dockerfile exposes no port, so RAS can't tell how to check that it runs; say how in %s, such as %s", path.Join(s.Dir, ".ras.json"), example)
-		}
-		run, err := json.Marshal(hosts.Run{
-			Container: &hosts.Container{Publish: []string{fmt.Sprintf("%d:%d", build.Port, build.Port)}},
-			Health:    fmt.Sprintf("tcp://127.0.0.1:%d", build.Port),
-		})
-		if err != nil {
-			return engine.Service{}, "", err
-		}
-		service.Run, note = run, fmt.Sprintf("listens on %d", build.Port)
+	run, err := json.Marshal(hosts.Run{Container: &hosts.Container{Publish: []string{fmt.Sprintf("%d:%d", port, port)}}, Health: health})
+	if err != nil {
+		return engine.Service{}, "", err
 	}
-	if slices.ContainsFunc(build.Parts, func(p plan.Part) bool { return p.Name == migration }) {
-		service.Before = []string{migration}
-		note += ", and runs its " + migration + " job before each stage's traffic"
+	service := engine.Service{Name: s.Service, Origin: origin, Run: run}
+	note := fmt.Sprintf("listens on %d", port)
+	for _, job := range sortedNames(s.Jobs) {
+		if s.Jobs[job].When != manifest.Before {
+			return engine.Service{}, "", fmt.Errorf("its %s job runs after a stage's traffic, which RAS can't place yet", job)
+		}
+		service.Before = append(service.Before, job)
+		note += fmt.Sprintf(", runs %s before each stage's traffic", job)
 	}
 	return service, note, nil
 }
 
-// example is what a repository writes to say how a service runs on a host.
-const example = `{"run": {"container": {"publish": ["8080:8080"]}, "health": "http://127.0.0.1:8080/healthz"}}`
-
-// clashes finds the services RAS would publish on the same port of a host,
-// which has each port once. It returns, by service, what to say about it. A
-// service that says how it runs has chosen its own port and is left alone.
-func clashes(found []plan.Service) map[string]string {
+// clashes finds the services that listen on the same port, which RAS would
+// publish on the same port of a machine. It returns, by service, what to
+// say about it.
+func clashes(found []manifest.Located) map[string]string {
 	byPort := map[int][]string{}
 	for _, s := range found {
-		if s.Plan.Build != nil && s.Plan.Build.Port != 0 && len(s.Plan.Run) == 0 {
-			byPort[s.Plan.Build.Port] = append(byPort[s.Plan.Build.Port], s.Name)
-		}
+		byPort[s.Listens.Port] = append(byPort[s.Listens.Port], s.Service)
 	}
 	said := map[string]string{}
 	for port, names := range byPort {
 		for _, name := range names {
 			if len(names) > 1 {
-				said[name] = fmt.Sprintf("%s all listen on %d and a host has that port once; say where this one is published in its .ras.json, such as %s",
-					strings.Join(names, ", "), port, example)
+				said[name] = fmt.Sprintf("%s all listen on %d, and RAS can't yet give each its own port on a machine", strings.Join(names, ", "), port)
 			}
 		}
 	}

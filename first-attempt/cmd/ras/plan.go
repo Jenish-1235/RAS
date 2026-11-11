@@ -8,74 +8,88 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Jenish-1235/ras/first-attempt/forges/gitlab"
 	"github.com/Jenish-1235/ras/first-attempt/internal/config"
 	"github.com/Jenish-1235/ras/first-attempt/internal/engine"
+	"github.com/Jenish-1235/ras/first-attempt/internal/manifest"
 	"github.com/Jenish-1235/ras/first-attempt/internal/plan"
 )
 
-// runPlan is `ras plan`: read a repository and say what its pipeline should
-// run and why. With -pipeline it writes that pipeline for a forge instead,
-// which is how a project gets a pipeline nobody wrote.
+// runPlan is `ras plan`: say what a repository's services are. A service is
+// what its ras.yaml says. For a service that has none, RAS reads the code
+// and shows the manifest it would write, with -write writes it, and never
+// acts on it: a pipeline follows only what the repository holds.
 func runPlan(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("plan", flag.ContinueOnError)
 	dir := flags.String("dir", ".", "the repository to read")
-	forge := flags.String("pipeline", "", "write the pipeline for this forge instead of describing it: gitlab")
-	service := flags.String("service", "", "the service the build belongs to; RAS is asked when left out")
+	forge := flags.String("pipeline", "", "write the pipeline for this forge instead: gitlab")
+	write := flags.Bool("write", false, "write a ras.yaml for each service that has none")
+	name := flags.String("service", "", "what to call a repository that is one service when drafting; its folder's name when left out")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if _, err := os.Stat(*dir); err != nil {
 		return fmt.Errorf("read the repository: %w", err)
 	}
-	services := plan.Services(os.DirFS(*dir))
-	p := services[0].Plan
-
+	repo := os.DirFS(*dir)
+	found, err := manifest.Find(repo)
+	if err != nil {
+		return err
+	}
 	switch *forge {
 	case "":
-		if len(services) > 1 {
-			list(out, services)
-		} else {
-			describe(out, p)
-		}
-		return nil
 	case "gitlab":
+		return pipeline(ctx, *dir, found, out)
 	default:
 		return fmt.Errorf("RAS can't write a pipeline for %q yet; it knows gitlab", *forge)
 	}
 
+	if *name == "" {
+		if full, err := filepath.Abs(*dir); err == nil {
+			*name = strings.ToLower(filepath.Base(full))
+		}
+	}
+	drafts := plan.Drafts(repo, *name)
+	if *write {
+		return writeDrafts(out, *dir, drafts)
+	}
+	describe(out, found)
+	return propose(out, drafts)
+}
+
+// pipeline writes the pipeline the repository's manifests describe, for
+// the services this push changed.
+func pipeline(ctx context.Context, dir string, found []manifest.Located, out io.Writer) error {
+	if len(found) == 0 {
+		return fmt.Errorf("this repository has no %s, so RAS doesn't know what its services are. Run `ras plan -write` in a checkout, review what it wrote, and merge it", manifest.File)
+	}
 	settings, err := config.ClientFromEnv()
 	if err != nil {
 		return err
 	}
 	// Only a run that may release asks RAS, and only that run is believed
 	// by RAS: a merge request's run asks it for nothing. RAS says which
-	// services it takes from this project, and a repository that is one
-	// service is called what RAS calls it.
-	run := gitlab.Run{Service: *service, RAS: strings.TrimSuffix(settings.URL, "/"), Release: settings.MayRelease}
+	// services it takes from this project.
+	run := gitlab.Run{RAS: strings.TrimSuffix(settings.URL, "/"), Release: settings.MayRelease}
 	if settings.MayRelease {
 		var view engine.View
 		if err := (client{settings, out}).call(ctx, http.MethodGet, "/api/state", nil, &view); err != nil {
 			return err
 		}
 		run.Takes = view.Me.Services
-		if run.Service == "" && services[0].Name == "" {
-			if len(run.Takes) != 1 {
-				return fmt.Errorf("say which service this repository builds: ras plan -pipeline gitlab -service NAME")
-			}
-			run.Service = run.Takes[0]
-		}
 	}
-	touched := plan.Touched(services, changed(ctx, *dir, settings.Before, settings.Commit))
-	pipeline, err := gitlab.Render(touched, run)
+	touched := manifest.Touched(found, changed(ctx, dir, settings.Before, settings.Commit))
+	written, err := gitlab.Render(touched, run)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "%s\n", pipeline)
+	_, err = fmt.Fprintf(out, "%s\n", written)
 	return err
 }
 
@@ -103,59 +117,94 @@ func changed(ctx context.Context, dir, before, after string) []string {
 	return files
 }
 
-// list prints a repository that holds several services: one line each, and
-// how to see the whole plan of one.
-func list(out io.Writer, services []plan.Service) {
-	fmt.Fprintf(out, "This repository holds %d services.\n\n", len(services))
-	for _, s := range services {
-		steps := make([]string, 0, len(s.Plan.Steps)+1)
-		for _, step := range s.Plan.Steps {
-			steps = append(steps, step.Name)
-		}
-		if s.Plan.Build != nil {
-			steps = append(steps, "build")
-		}
-		does := strings.Join(steps, ", ")
-		if does == "" {
-			does = "nothing yet"
-		}
-		gaps := ""
-		if n := len(s.Plan.Unknown); n == 1 {
-			gaps = "1 thing RAS couldn't tell"
-		} else if n > 1 {
-			gaps = fmt.Sprintf("%d things RAS couldn't tell", n)
-		}
-		fmt.Fprintf(out, "  %-26s %-8s %-20s %s\n", s.Name, strings.Join(s.Plan.Languages, "+"), does, gaps)
+// describe prints the services a repository describes: one line each.
+func describe(out io.Writer, found []manifest.Located) {
+	if len(found) == 0 {
+		return
 	}
-	fmt.Fprintf(out, "\nFor the whole plan of one, and the file behind each step: ras plan -dir %s\n", services[0].Dir)
+	fmt.Fprintf(out, "This repository describes %s.\n\n", count(len(found), "service"))
+	for _, s := range found {
+		does := append(sortedNames(s.Checks), "build")
+		for _, job := range sortedNames(s.Jobs) {
+			does = append(does, fmt.Sprintf("%s (%s traffic)", job, s.Jobs[job].When))
+		}
+		fmt.Fprintf(out, "  %-22s %-34s %s; listens on %d\n", s.Service, filepath.Join(s.Dir, manifest.File), strings.Join(does, ", "), s.Listens.Port)
+	}
+	fmt.Fprintln(out)
 }
 
-// describe prints a plan for a person: each step, what it runs and the file
-// that made RAS choose it.
-func describe(out io.Writer, p plan.Plan) {
-	if len(p.Languages) > 0 {
-		fmt.Fprintf(out, "This is a %s project.\n", strings.Join(p.Languages, " and "))
-	}
-	for _, step := range p.Steps {
-		fmt.Fprintf(out, "\n  %-6s %s\n", step.Name, step.Commands[len(step.Commands)-1])
-		fmt.Fprintf(out, "         in %s, because %s\n", step.Image, step.Why)
-		for _, service := range step.Beside {
-			fmt.Fprintf(out, "         with %s beside it, as %s, because %s says so\n", service.Image, service.Name, ".ras.json")
+// propose prints the manifest RAS would write for each service that has
+// none: the file, why each part is what it is, and what is left to answer.
+func propose(out io.Writer, drafts []plan.Draft) error {
+	for _, d := range drafts {
+		file, err := d.Manifest.Write()
+		if err != nil {
+			return err
 		}
-		if step.Blocked != "" {
-			fmt.Fprintf(out, "         NOT TRUSTED: %s\n", step.Blocked)
-		}
+		fmt.Fprintf(out, "%s has no %s. RAS would write %s:\n\n%s\n", d.Manifest.Service, manifest.File, d.File(), indent(string(file)))
+		notes(out, "RAS guessed", d.Guessed)
+		notes(out, "What RAS couldn't tell", d.Asks)
 	}
-	if p.Build != nil {
-		fmt.Fprintf(out, "\n  %-6s the image %s describes\n         because %s\n", "build", p.Build.Dockerfile, p.Build.Why)
-		for _, part := range p.Build.Parts {
-			fmt.Fprintf(out, "\n  %-6s the %s image %s describes\n         because %s\n", "build", part.Name, part.Dockerfile, part.Why)
-		}
+	if len(drafts) > 0 {
+		fmt.Fprintln(out, "Write these with `ras plan -write`, then review and commit them.")
 	}
-	if len(p.Unknown) > 0 {
-		fmt.Fprint(out, "\nWhat RAS couldn't tell:\n")
-		for _, gap := range p.Unknown {
-			fmt.Fprintf(out, "  - %s\n", gap)
-		}
+	return nil
+}
+
+// writeDrafts writes each draft's manifest into the checkout. It never
+// replaces a file that is there.
+func writeDrafts(out io.Writer, dir string, drafts []plan.Draft) error {
+	if len(drafts) == 0 {
+		fmt.Fprintf(out, "Nothing to write: RAS found no service without a %s.\n", manifest.File)
+		return nil
 	}
+	for _, d := range drafts {
+		content, err := d.Manifest.Write()
+		if err != nil {
+			return err
+		}
+		file, err := os.OpenFile(filepath.Join(dir, d.File()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return fmt.Errorf("write %s: %w", d.File(), err)
+		}
+		_, err = file.Write(content)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return fmt.Errorf("write %s: %w", d.File(), err)
+		}
+		fmt.Fprintf(out, "Wrote %s\n", d.File())
+		notes(out, "What RAS couldn't tell", d.Asks)
+	}
+	fmt.Fprintln(out, "Review them like code and commit them. From then on RAS follows these files and guesses nothing.")
+	return nil
+}
+
+// notes prints a titled list, or nothing when the list is empty.
+func notes(out io.Writer, title string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "  %s:\n", title)
+	for _, line := range lines {
+		fmt.Fprintf(out, "    - %s\n", line)
+	}
+	fmt.Fprintln(out)
+}
+
+// indent sets text in from the margin, so a file reads apart from what is
+// said about it.
+func indent(text string) string {
+	return "    " + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n    ") + "\n"
+}
+
+// sortedNames returns a map's names in order.
+func sortedNames[V any](named map[string]V) []string {
+	names := make([]string, 0, len(named))
+	for name := range named {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }

@@ -222,30 +222,6 @@ func TestARepositoryWithNoDockerfileAnywhereIsStillOneServiceThatSaysSo(t *testi
 	}
 }
 
-func TestAPushTouchesOnlyTheServicesWhoseFoldersItChanged(t *testing.T) {
-	services := Services(repo(map[string]string{"src/cart/Dockerfile": "", "src/checkout/Dockerfile": "", "src/email/Dockerfile": "", "README.md": ""}))
-	names := func(list []Service) string {
-		var out []string
-		for _, s := range list {
-			out = append(out, s.Name)
-		}
-		return strings.Join(out, " ")
-	}
-	if got := names(Touched(services, []string{"src/cart/main.go", "src/email/templates/hi.html", "README.md"})); got != "cart email" {
-		t.Fatalf("touched = %q, want cart and email", got)
-	}
-	if got := names(Touched(services, []string{"README.md", "src/cartridge/x"})); got != "" {
-		t.Fatalf("touched = %q, want none: nothing in a service's folder changed", got)
-	}
-	if got := names(Touched(services, nil)); got != "cart checkout email" {
-		t.Fatalf("touched = %q, want every service when what changed can't be told", got)
-	}
-	one := Services(repo(map[string]string{"Dockerfile": "", "main.go": ""}))
-	if got := Touched(one, []string{"docs/notes.md"}); len(got) != 1 {
-		t.Fatalf("touched = %+v, want a repository that is one service touched by any change", got)
-	}
-}
-
 func TestAJavaProjectIsTestedWithItsOwnBuildTool(t *testing.T) {
 	gradle := Read(repo(map[string]string{"build.gradle": "sourceCompatibility = JavaVersion.VERSION_21\n", "gradlew": "", "src/test/java/AdTest.java": "", "Dockerfile": ""}))
 	if test := step(t, gradle, "test"); test.Commands[0] != "./gradlew test" || test.Image != "eclipse-temurin:21-jdk" || !strings.Contains(test.Why, "asks for Java 21") {
@@ -289,15 +265,5 @@ func TestTheDockerfileSaysWhichPortTheServiceListensOn(t *testing.T) {
 		if p.Build == nil || p.Build.Port != want {
 			t.Errorf("%q: build = %+v, want port %d", dockerfile, p.Build, want)
 		}
-	}
-}
-
-func TestARepositoryCanSayHowItsServiceRuns(t *testing.T) {
-	p := Read(fstest.MapFS{
-		"Dockerfile": {Data: []byte("FROM scratch\n")},
-		".ras.json":  {Data: []byte(`{"run": {"container": {"envFile": "/etc/api/api.env"}, "health": "http://127.0.0.1:8080/healthz"}}`)},
-	})
-	if !strings.Contains(string(p.Run), "/etc/api/api.env") {
-		t.Fatalf("run = %s, want what .ras.json says", p.Run)
 	}
 }

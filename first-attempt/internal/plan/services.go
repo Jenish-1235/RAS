@@ -64,22 +64,3 @@ func Services(repo fs.FS) []Service {
 
 // notCode names folders that hold no service of the repository's own.
 var notCode = []string{"vendor", "node_modules", "testdata", "third_party"}
-
-// Touched returns the services that hold at least one of the changed paths.
-// With no paths it returns them all: when what changed can't be told, every
-// service is treated as changed. A path outside every service's folder
-// touches none.
-func Touched(services []Service, changed []string) []Service {
-	if changed == nil {
-		return services
-	}
-	var touched []Service
-	for _, s := range services {
-		if slices.ContainsFunc(changed, func(file string) bool {
-			return s.Dir == "." || strings.HasPrefix(file, s.Dir+"/")
-		}) {
-			touched = append(touched, s)
-		}
-	}
-	return touched
-}

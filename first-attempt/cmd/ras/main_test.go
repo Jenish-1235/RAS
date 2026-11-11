@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ const pinned = "registry.example.com/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func repo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for name, content := range map[string]string{"go.mod": "module example.com/api\n\ngo 1.26\n", "Dockerfile": "FROM scratch\n", "Dockerfile.migrate": "FROM scratch\n"} {
+	for name, content := range map[string]string{"go.mod": "module example.com/api\n\ngo 1.26\n", "Dockerfile": "FROM scratch\nEXPOSE 8080\n", "Dockerfile.migrate": "FROM scratch\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -95,25 +96,62 @@ func say(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func TestPlanDescribesARepositoryWithoutARunningRASOrAToken(t *testing.T) {
-	said, err := say(t, "plan", "-dir", repo(t))
+// reviewed is repo with the manifest RAS itself drafts for it, as a
+// reviewed and committed one would be.
+func reviewed(t *testing.T) string {
+	t.Helper()
+	dir := repo(t)
+	if _, err := say(t, "plan", "-write", "-service", "api", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestPlanShowsTheManifestItWouldWriteWithoutARunningRASOrAToken(t *testing.T) {
+	dir := repo(t)
+	said, err := say(t, "plan", "-service", "api", "-dir", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"This is a Go project.", "go test ./...", "go.mod asks for Go 1.26", "the migrate image Dockerfile.migrate describes"} {
+	for _, want := range []string{"api has no ras.yaml. RAS would write ras.yaml:", "service: api", "go test ./...", "when: before", "RAS guessed:", "listens.port: Dockerfile exposes 8080"} {
 		if !strings.Contains(said, want) {
 			t.Fatalf("ras plan said:\n%s\nwant it to include %q", said, want)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(dir, "ras.yaml")); err == nil {
+		t.Fatal("ras plan wrote into the repository without being asked to")
+	}
 }
 
-func TestOnTheProtectedDefaultBranchThePipelineReleasesTheServiceRASNames(t *testing.T) {
+func TestPlanWritesAManifestOnceAndFromThenOnSaysWhatTheRepositorySays(t *testing.T) {
+	dir := reviewed(t)
+	written, err := os.ReadFile(filepath.Join(dir, "ras.yaml"))
+	if err != nil || !strings.Contains(string(written), "service: api") {
+		t.Fatalf("the manifest written is %q, %v", written, err)
+	}
+	// A person's edit is never written over.
+	if err := os.WriteFile(filepath.Join(dir, "ras.yaml"), append(written, "# reviewed\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := say(t, "plan", "-write", "-dir", dir); err != nil || !strings.Contains(said, "Nothing to write") {
+		t.Fatalf("writing again said %q, %v", said, err)
+	}
+	if kept, _ := os.ReadFile(filepath.Join(dir, "ras.yaml")); !strings.Contains(string(kept), "# reviewed") {
+		t.Fatal("the manifest a person edited was replaced")
+	}
+	said, err := say(t, "plan", "-dir", dir)
+	if err != nil || !strings.Contains(said, "This repository describes 1 service.") || !strings.Contains(said, "migrate (before traffic)") || strings.Contains(said, "would write") {
+		t.Fatalf("ras plan said:\n%s\n%v\nwant what the manifest says and no draft", said, err)
+	}
+}
+
+func TestOnTheProtectedDefaultBranchThePipelineReleasesWhatTheManifestDescribes(t *testing.T) {
 	server := newRAS(t)
 	t.Setenv("CI_COMMIT_BRANCH", "main")
 	t.Setenv("CI_DEFAULT_BRANCH", "main")
 	t.Setenv("CI_COMMIT_REF_PROTECTED", "true")
 
-	said, err := say(t, "plan", "-pipeline", "gitlab", "-dir", repo(t))
+	said, err := say(t, "plan", "-pipeline", "gitlab", "-dir", reviewed(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +159,8 @@ func TestOnTheProtectedDefaultBranchThePipelineReleasesTheServiceRASNames(t *tes
 	if err := json.Unmarshal([]byte(said), &pipeline); err != nil {
 		t.Fatalf("the pipeline isn't JSON: %v\n%s", err, said)
 	}
-	if !strings.Contains(string(pipeline["release"]), `ras release -service 'api'`) || !strings.Contains(string(pipeline["release"]), "-part migrate=") {
-		t.Fatalf("release = %s, want the service RAS named handed over with its migration", pipeline["release"])
+	if release := string(pipeline["api release"]); !strings.Contains(release, `ras release -service 'api'`) || !strings.Contains(release, "-part migrate=") {
+		t.Fatalf("release = %s, want the service handed over with its migration", release)
 	}
 	if len(server.asked) != 1 || server.asked[0] != "GET /api/state" {
 		t.Fatalf("RAS was asked %v, want only who the pipeline is", server.asked)
@@ -135,7 +173,7 @@ func TestOnAnyOtherBranchThePipelineChecksAndBuildsAndAsksRASNothing(t *testing.
 	t.Setenv("CI_DEFAULT_BRANCH", "main")
 	t.Setenv("CI_COMMIT_REF_PROTECTED", "false")
 
-	said, err := say(t, "plan", "-pipeline", "gitlab", "-dir", repo(t))
+	said, err := say(t, "plan", "-pipeline", "gitlab", "-dir", reviewed(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,11 +181,18 @@ func TestOnAnyOtherBranchThePipelineChecksAndBuildsAndAsksRASNothing(t *testing.
 	if err := json.Unmarshal([]byte(said), &pipeline); err != nil {
 		t.Fatal(err)
 	}
-	if _, releases := pipeline["release"]; releases || pipeline["build"] == nil || pipeline["test"] == nil {
+	if _, releases := pipeline["api release"]; releases || pipeline["api build"] == nil || pipeline["api test"] == nil {
 		t.Fatalf("jobs = %v, want checks and a build and no release", said)
 	}
 	if len(server.asked) != 0 {
 		t.Fatalf("RAS was asked %v, want nothing: an unprotected branch would be refused", server.asked)
+	}
+}
+
+func TestARepositoryWithoutAManifestGetsNoPipelineAndIsToldWhy(t *testing.T) {
+	newRAS(t)
+	if _, err := say(t, "plan", "-pipeline", "gitlab", "-dir", repo(t)); err == nil || !strings.Contains(err.Error(), "has no ras.yaml") {
+		t.Fatalf("got %v, want the pipeline refused: RAS guesses nothing", err)
 	}
 }
 
@@ -236,7 +281,9 @@ func TestOnlyTheServicesAPushChangedGetJobs(t *testing.T) {
 	}
 	git(t, dir, "init", "-q", "-b", "main")
 	write("src/cart/Dockerfile", "FROM scratch\n")
+	write("src/cart/ras.yaml", "service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\n")
 	write("src/checkout/Dockerfile", "FROM scratch\n")
+	write("src/checkout/ras.yaml", "service: checkout\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 5050}\n")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-q", "-m", "two services")
 	before := git(t, dir, "rev-parse", "HEAD")
@@ -332,21 +379,29 @@ func checkout(t *testing.T, f *lab, files map[string]string) string {
 	return dir
 }
 
-func TestAttachPutsEveryServiceOfARepositoryUnderRASInOneStep(t *testing.T) {
-	server, hub := newRAS(t), newLab(t)
-	dir := checkout(t, hub, map[string]string{
-		"src/cart/Dockerfile":             "FROM scratch\nEXPOSE 7070\n",
-		"src/checkout/Dockerfile":         "FROM scratch\nEXPOSE 5050\n",
-		"src/checkout/Dockerfile.migrate": "FROM scratch\n",
-		"src/frontend/Dockerfile":         "FROM scratch\nEXPOSE 8080\n",
-		"src/frontend/.ras.json":          `{"run": {"container": {"publish": ["80:8080"]}, "health": "http://127.0.0.1/healthz"}}`,
-		"src/loadgenerator/Dockerfile":    "FROM scratch\n",
-		"src/assistant/Dockerfile":        "FROM scratch\nEXPOSE 8080\n",
-		"src/ads/Dockerfile":              "FROM scratch\nEXPOSE 9555\n",
-		"src/mail/Dockerfile":             "FROM scratch\nEXPOSE 9555\n",
-	})
+// manifestOf is the least a service's manifest can say, and more when given.
+func manifestOf(service string, port int, more string) string {
+	return fmt.Sprintf("service: %s\nbuild: {dockerfile: Dockerfile}\nlistens: {port: %d%s\n", service, port, more)
+}
 
-	said, err := say(t, "attach", "-dir", dir, "-skip", "assistant")
+func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	files := map[string]string{
+		"src/cart/ras.yaml":     manifestOf("cart", 7070, "}"),
+		"src/checkout/ras.yaml": manifestOf("checkout", 5050, "}\njobs: {migrate: {dockerfile: Dockerfile, when: before}}"),
+		"src/frontend/ras.yaml": manifestOf("frontend", 8080, ", protocol: http, health: /healthz}"),
+		"src/ads/ras.yaml":      manifestOf("ads", 9555, "}"),
+		"src/mail/ras.yaml":     manifestOf("mail", 9555, "}"),
+		"src/search/ras.yaml":   manifestOf("search", 9200, "}\njobs: {smoke: {dockerfile: Dockerfile, when: after}}"),
+		// A folder that says nothing about itself is not a service.
+		"src/loadgenerator/Dockerfile": "FROM scratch\n",
+	}
+	for _, service := range []string{"cart", "checkout", "frontend", "ads", "mail", "search"} {
+		files["src/"+service+"/Dockerfile"] = "FROM scratch\n"
+	}
+	dir := checkout(t, hub, files)
+
+	said, err := say(t, "attach", "-dir", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,22 +416,25 @@ func TestAttachPutsEveryServiceOfARepositoryUnderRASInOneStep(t *testing.T) {
 		t.Fatalf("RAS was told of %v, want cart, checkout and frontend", keys(byName))
 	}
 	if got := string(byName["cart"].Run); !strings.Contains(got, `"7070:7070"`) || !strings.Contains(got, `"tcp://127.0.0.1:7070"`) {
-		t.Errorf("cart runs as %s, want its Dockerfile's port published and probed", got)
+		t.Errorf("cart runs as %s, want its port published and probed", got)
 	}
 	if got := byName["checkout"].Before; !slices.Equal(got, []string{"migrate"}) {
 		t.Errorf("checkout runs %v before its traffic, want its migration", got)
 	}
-	if got := string(byName["frontend"].Run); !strings.Contains(got, `"80:8080"`) {
-		t.Errorf("frontend runs as %s, want what its .ras.json says", got)
+	if got := string(byName["frontend"].Run); !strings.Contains(got, `"http://127.0.0.1:8080/healthz"`) {
+		t.Errorf("frontend runs as %s, want the health path its manifest names", got)
 	}
 
 	if hub.settings["ci_config_path"] != server.URL+"/forge/gitlab/pipeline.yml" {
 		t.Errorf("the project was set to %v, want RAS's pipeline", hub.settings)
 	}
-	for _, want := range []string{"Attached lab/shop to RAS: 3 services, released along staging, production.", "listens on 7070", "loadgenerator", "exposes no port", "you said to skip it", "ads, mail all listen on 9555", "pipeline is now RAS's"} {
+	for _, want := range []string{"Attached lab/shop to RAS: 3 services, released along staging, production.", "listens on 7070", "runs migrate before each stage's traffic", "ads, mail all listen on 9555", "its smoke job runs after", "pipeline is now RAS's"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("it said:\n%s\nwant it to say %q", said, want)
 		}
+	}
+	if strings.Contains(said, "loadgenerator") {
+		t.Errorf("it said:\n%s\nwant nothing about a folder with no manifest", said)
 	}
 	for _, sent := range server.tokens {
 		if strings.Contains(sent, "forge-token") {
@@ -385,31 +443,13 @@ func TestAttachPutsEveryServiceOfARepositoryUnderRASInOneStep(t *testing.T) {
 	}
 }
 
-func TestAttachNamesARepositoryThatIsOneServiceAfterItsProject(t *testing.T) {
+func TestAttachChangesNothingWhenTheRepositoryDescribesNoService(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
 	dir := checkout(t, hub, map[string]string{"Dockerfile": "FROM scratch\nEXPOSE 8080\n"})
 
-	if _, err := say(t, "attach", "-dir", dir); err != nil {
-		t.Fatal(err)
-	}
-	if len(server.attached) != 1 || server.attached[0].Name != "shop" {
-		t.Fatalf("RAS was told of %+v, want one service named after the project", server.attached)
-	}
-	if _, err := say(t, "attach", "-dir", dir, "-service", "storefront"); err != nil {
-		t.Fatal(err)
-	}
-	if server.attached[0].Name != "storefront" {
-		t.Fatalf("RAS was told of %q, want the name given", server.attached[0].Name)
-	}
-}
-
-func TestAttachChangesNothingWhenItCannotTellWhatToAttach(t *testing.T) {
-	server, hub := newRAS(t), newLab(t)
-	dir := checkout(t, hub, map[string]string{"main.go": "package main\n"})
-
 	_, err := say(t, "attach", "-dir", dir)
-	if err == nil || !strings.Contains(err.Error(), "no Dockerfile") {
-		t.Fatalf("got %v, want to be told there is nothing to build", err)
+	if err == nil || !strings.Contains(err.Error(), "ras plan -write") {
+		t.Fatalf("got %v, want to be told how to describe the service first", err)
 	}
 	if len(server.asked) != 0 || hub.settings != nil {
 		t.Fatalf("RAS was asked %v and the project set to %v, want neither touched", server.asked, hub.settings)

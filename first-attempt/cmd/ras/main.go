@@ -26,14 +26,15 @@ Run it
   ras token                     make a token and the hash to put in ras.json
   ras agent -dir /var/lib/ras   on each host of a hosts target (needs RAS_URL and RAS_AGENT_TOKEN)
 
-Put a repository under RAS (needs RAS_URL, RAS_TOKEN and your own GITLAB_TOKEN)
-  ras attach [-dir .] [-service NAME] [-skip a,b]
-                                reads the checkout for its services, tells RAS about them and
-                                makes the project's pipeline RAS's; nothing is written to the repository
+In any repository: what its services are
+  ras plan [-dir .]             lists the services it describes, each in a ras.yaml, and shows the
+                                one RAS would write for a service that has none
+  ras plan -write               writes those for you to review and commit; never replaces a file
+  ras plan -pipeline gitlab     writes the pipeline the manifests describe (needs RAS_URL and a token)
 
-In any repository: what its pipeline should run, and why
-  ras plan [-dir .]             reads the code and names its checks and its build
-  ras plan -pipeline gitlab     writes that pipeline for GitLab (needs RAS_URL and a token)
+Put a repository under RAS (needs RAS_URL, RAS_TOKEN and your own GITLAB_TOKEN)
+  ras attach [-dir .]           tells RAS about each service the repository describes and makes the
+                                project's pipeline RAS's; nothing is written to the repository
 
 In a pipeline (needs RAS_URL and RAS_TOKEN, or the job's RAS_ID_TOKEN): the whole release step
   ras release -service links [-dir .] [-tag 1.4.0] [-wait]

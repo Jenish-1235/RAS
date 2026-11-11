@@ -6,7 +6,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - `Identity`: checks ID tokens issued by one GitLab for one audience. `NewIdentity(url, audience, now)`.
 - `Identity.Verify`: returns the `Pipeline` a token proves, or why it proves nothing.
 - `Pipeline`: the project's ID and its full path today, the branch or tag, whether GitLab protects it, and who started the pipeline.
-- `Render(services, run)`: the pipeline for the services a run touches: for each, its checks, its build and the hand-over to RAS.
+- `Render(services, run)`: the pipeline for the services a run touches, as their manifests describe them: for each, its checks, its build and the hand-over to RAS.
 - `Remote(address)`: the GitLab a git remote is on and the project's path there, with any credentials in the address dropped.
 - `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID and path. `UsePipeline` sets its CI/CD configuration file and makes its ID lead the subject of its ID tokens.
 - `Entry(ras)`: the one pipeline every attached project shares. Its first job runs `ras plan -pipeline gitlab` and its second runs what that wrote.
@@ -21,19 +21,19 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - The fetch has a 10 second timeout and reads at most 1 MB. A token longer than 16 KB is refused unread.
 - The clock is injected through `NewIdentity`.
 - `Render` writes JSON, which GitLab reads as the YAML it is, so no value needs escaping by hand. Text that goes into a shell command passes through `quote`.
-- Each service is its own chain of jobs, tied by `needs`: its build waits for its own checks and its release for its own build, so a service that fails holds back only itself. In a repository of several services a job is named `<service> <step>`, runs in the service's folder, and pushes to `<project image>/<service>`.
+- Each service is its own chain of jobs, tied by `needs`: its build waits for its own checks and its release for its own build, so a service that fails holds back only itself. A job is named `<service> <check>`. A check runs in the service's folder. A build runs at the repository's root with the Dockerfile and the folder the manifest names, and pushes to `<project image>/<service>`.
+- The same manifests always make the same pipeline: checks and jobs are written in the order of their names.
 - A run that touches no service gets one job that says so and passes, because GitLab refuses a pipeline with no jobs.
 - A service of a repository of several is released only when `Run.Takes` names it: RAS takes it from this project. Any other folder with a Dockerfile is built and nothing more.
 - `Projects` holds a person's token for one command and sends it only to the GitLab. Its calls have a 30 second timeout and read at most 1 MB.
 - Only a run that may release logs in to the registry, pushes the image and gets a `release` job. Every other run builds the image and pushes nothing, so a broken Dockerfile is found before the merge.
 - What is released is the image's digest, read back after the push. A tag is never handed to RAS.
-- Every part of the build is built in the same job, pushed under the project's image as `<image>/<part>`, and handed over with the service as `-part <name>=<digest>`.
-- A step's `Beside` becomes the job's `services` and its `Env` the job's `variables`. A step that is `Blocked` renders as a job that prints why and fails, without running its commands.
-- A plan with no build renders one job that prints what RAS couldn't tell and fails. A repository RAS can't build must not look as if all is well.
+- The image of each of the service's jobs is built in the same job, pushed as `<project image>/<service>/<job>`, and handed over with the service as `-part <job>=<digest>`.
+- A check's `Beside` becomes the job's `services` and its `Env` the job's `variables`.
 - The `release` job carries an ID token made out to RAS and no other credential.
 
 ## Connections
-- Imports: `internal/plan`, for the plan `Render` turns into a pipeline.
+- Imports: `internal/manifest`, for the manifests `Render` turns into a pipeline.
 - Used by: `cmd/ras`, which calls `Remote` and `Projects` from `ras attach`, builds an `Identity` from the settings' `forge`, turns a `Pipeline` into a `policy.Actor`, serves `Entry` at `/forge/gitlab/pipeline.yml` and calls `Render` from `ras plan`.
 
 ## Gotchas

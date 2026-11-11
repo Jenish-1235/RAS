@@ -44,7 +44,6 @@ type Needs struct {
 		Beside []Backing         `json:"beside"`
 		Env    map[string]string `json:"env"`
 	} `json:"test"`
-	Run json.RawMessage `json:"run"`
 }
 
 // needsFile is where a repository says what the rules can't see.
@@ -73,10 +72,6 @@ type Plan struct {
 	Steps     []Step   `json:"steps"`             // the checks, in the order they run
 	Build     *Build   `json:"build,omitempty"`   // nil when RAS can't tell how to build it
 	Unknown   []string `json:"unknown,omitempty"` // what the rules couldn't tell, in words
-	// Run is how the repository says the service runs, in its target's own
-	// words, when .ras.json says. It is for what no file shows: where its
-	// settings live on a host, or a port the world reaches it by.
-	Run json.RawMessage `json:"run,omitempty"`
 }
 
 // detector recognises one language. It returns the language's name and its
@@ -105,7 +100,6 @@ func Read(repo fs.FS) Plan {
 			p.Unknown = append(p.Unknown, needsFile+" isn't valid JSON, so RAS ignores what it says: "+err.Error())
 		}
 	}
-	p.Run = needs.Run
 	for _, language := range p.Languages {
 		for _, step := range found[language] {
 			if step.Name == "test" {

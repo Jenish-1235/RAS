@@ -1,0 +1,274 @@
+// Package manifest reads the file in which a service says what it is:
+// ras.yaml, in the service's folder. RAS follows that file and guesses
+// nothing, so what a pipeline does never depends on where a file happens
+// to sit.
+//
+// A manifest names no machine, host path or container flag. Each kind of
+// target turns it into its own terms.
+package manifest
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// File is the manifest's name. A folder that holds one is a service.
+const File = "ras.yaml"
+
+const (
+	// maxSize bounds a manifest: it is a page, not a program.
+	maxSize = 64 << 10
+	// maxDepth is how far below the root a service's folder may be.
+	maxDepth = 6
+)
+
+// Manifest is one service as its repository describes it.
+type Manifest struct {
+	Service string           `yaml:"service"`          // what RAS calls it
+	Build   Build            `yaml:"build"`            // how it becomes an image
+	Checks  map[string]Check `yaml:"checks,omitempty"` // what must pass before it is built, by name: "lint", "test"
+	Listens Listens          `yaml:"listens"`          // where it answers once it runs
+	Jobs    map[string]Job   `yaml:"jobs,omitempty"`   // what is run to its end for a release, by name: "migrate"
+}
+
+// Build is the image a service is made into. Both paths are relative to
+// the manifest's folder and may point anywhere in the repository.
+type Build struct {
+	Dockerfile string `yaml:"dockerfile"`
+	Context    string `yaml:"context,omitempty"` // the folder the build may read; the manifest's own when left out
+}
+
+// Check is one thing a pipeline runs before the service is built. It runs
+// in the manifest's folder.
+type Check struct {
+	Image  string            `yaml:"image"`            // the container it runs in
+	Run    []string          `yaml:"run"`              // its commands, in order
+	Beside []Beside          `yaml:"beside,omitempty"` // what runs next to it, such as a database for the tests
+	Env    map[string]string `yaml:"env,omitempty"`    // settings it runs with
+}
+
+// Beside is a container a check needs next to it. The check reaches it by Name.
+type Beside struct {
+	Name  string            `yaml:"name"`
+	Image string            `yaml:"image"`
+	Env   map[string]string `yaml:"env,omitempty"`
+}
+
+// The protocols a service can say it speaks. They decide how its health is asked.
+const (
+	HTTP = "http"
+	GRPC = "grpc"
+	TCP  = "tcp"
+)
+
+// Listens is where a service answers. Port is the one inside its
+// container: which port of a machine it gets is the platform's business,
+// so two services may both say 8080.
+type Listens struct {
+	Port     int    `yaml:"port"`
+	Protocol string `yaml:"protocol,omitempty"` // http, grpc or tcp; tcp when left out
+	Health   string `yaml:"health,omitempty"`   // http only: the path that answers when the service is healthy
+	Public   bool   `yaml:"public,omitempty"`   // whether it is reached from outside the platform
+}
+
+// The moments of a stage a job can run at.
+const (
+	Before = "before" // before the new version takes any traffic: a migration
+	After  = "after"  // once it takes all of it: a test of the new version
+)
+
+// Job is an image built with the service and run to its end at one moment
+// of every stage.
+type Job struct {
+	Dockerfile string `yaml:"dockerfile"`
+	When       string `yaml:"when"` // before or after
+}
+
+var name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+
+// Parse reads one manifest. A key it doesn't know is an error: in a file
+// people review, a misspelt key must not pass as nothing.
+func Parse(raw []byte) (Manifest, error) {
+	var m Manifest
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&m); err != nil {
+		return Manifest{}, err
+	}
+	return m, m.validate()
+}
+
+func (m Manifest) validate() error {
+	switch {
+	case !name.MatchString(m.Service):
+		return fmt.Errorf("service: %q isn't a name RAS can use; lower-case letters, digits and dashes, at most 31", m.Service)
+	case m.Build.Dockerfile == "":
+		return errors.New("build.dockerfile: say where the service's Dockerfile is")
+	case m.Listens.Port < 1 || m.Listens.Port > 65535:
+		return errors.New("listens.port: say which port the service answers on inside its container")
+	case !slices.Contains([]string{"", HTTP, GRPC, TCP}, m.Listens.Protocol):
+		return fmt.Errorf("listens.protocol: %q isn't http, grpc or tcp", m.Listens.Protocol)
+	case m.Listens.Health != "" && (m.Listens.Protocol != HTTP || !strings.HasPrefix(m.Listens.Health, "/")):
+		return errors.New("listens.health: it is the path an http service answers on when healthy, such as /healthz")
+	}
+	for check, c := range m.Checks {
+		if !name.MatchString(check) || c.Image == "" || len(c.Run) == 0 {
+			return fmt.Errorf("checks.%s: a check has a short name, the image it runs in and the commands it runs", check)
+		}
+		for _, b := range c.Beside {
+			if !name.MatchString(b.Name) || b.Image == "" {
+				return fmt.Errorf("checks.%s.beside: what runs beside a check has a name to reach it by and an image", check)
+			}
+		}
+	}
+	for job, j := range m.Jobs {
+		switch {
+		case !name.MatchString(job) || j.Dockerfile == "":
+			return fmt.Errorf("jobs.%s: a job has a short name and the Dockerfile of what it runs", job)
+		case j.When != Before && j.When != After:
+			return fmt.Errorf("jobs.%s.when: say whether it runs before or after the stage's traffic moves", job)
+		}
+	}
+	return nil
+}
+
+// Write returns the manifest as the file it is read from.
+func (m Manifest) Write() ([]byte, error) {
+	var out bytes.Buffer
+	out.WriteString("# What this service is and what it needs. RAS follows this file and guesses\n# nothing. Change it like code: through review.\n")
+	encoder := yaml.NewEncoder(&out)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(m); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), encoder.Close()
+}
+
+// Located is a manifest and the folder of the repository it was found in.
+type Located struct {
+	Manifest
+	Dir string // "." for the repository's root
+}
+
+// Dockerfile is the service's Dockerfile, from the repository's root.
+func (l Located) Dockerfile() string { return path.Join(l.Dir, l.Build.Dockerfile) }
+
+// Context is the folder the service's build may read, from the repository's root.
+func (l Located) Context() string { return path.Join(l.Dir, l.Build.Context) }
+
+// JobDockerfile is the Dockerfile of one of the service's jobs, from the
+// repository's root.
+func (l Located) JobDockerfile(job string) string { return path.Join(l.Dir, l.Jobs[job].Dockerfile) }
+
+// notCode names folders that hold no service of the repository's own.
+var notCode = []string{"node_modules", "vendor", "third_party", "testdata"}
+
+// Find returns every service of a repository: each folder that holds a
+// manifest, in order. One manifest that can't be followed fails them all,
+// with the file named: half a repository must not be released by accident.
+func Find(repo fs.FS) ([]Located, error) {
+	var found []Located
+	seen := map[string]string{}
+	err := fs.WalkDir(repo, ".", func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			hidden := file != "." && strings.HasPrefix(entry.Name(), ".")
+			if hidden || slices.Contains(notCode, entry.Name()) || strings.Count(file, "/") >= maxDepth {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.Name() != File {
+			return nil
+		}
+		located, err := read(repo, file)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		if other, taken := seen[located.Service]; taken {
+			return fmt.Errorf("%s: the service %s is already described in %s", file, located.Service, other)
+		}
+		seen[located.Service] = file
+		found = append(found, located)
+		return nil
+	})
+	return found, err
+}
+
+// read parses the manifest at file and checks that what it points at is in
+// the repository.
+func read(repo fs.FS, file string) (Located, error) {
+	info, err := fs.Stat(repo, file)
+	if err != nil {
+		return Located{}, err
+	}
+	if info.Size() > maxSize {
+		return Located{}, fmt.Errorf("it is larger than %d KB", maxSize>>10)
+	}
+	raw, err := fs.ReadFile(repo, file)
+	if err != nil {
+		return Located{}, err
+	}
+	m, err := Parse(raw)
+	if err != nil {
+		return Located{}, err
+	}
+	located := Located{Manifest: m, Dir: path.Dir(file)}
+	if err := inside(repo, "build.dockerfile", located.Dockerfile(), false); err != nil {
+		return Located{}, err
+	}
+	if err := inside(repo, "build.context", located.Context(), true); err != nil {
+		return Located{}, err
+	}
+	for job := range m.Jobs {
+		if err := inside(repo, "jobs."+job+".dockerfile", located.JobDockerfile(job), false); err != nil {
+			return Located{}, err
+		}
+	}
+	return located, nil
+}
+
+// inside checks that a path a manifest names is in the repository and is
+// the kind of thing it should be.
+func inside(repo fs.FS, key, target string, folder bool) error {
+	if !fs.ValidPath(target) {
+		return fmt.Errorf("%s: %s is outside the repository", key, target)
+	}
+	info, err := fs.Stat(repo, target)
+	if err != nil || info.IsDir() != folder {
+		return fmt.Errorf("%s: the repository has no %s", key, target)
+	}
+	return nil
+}
+
+// Touched returns the services a push changed: those with a changed file
+// in their folder or in the folder their build reads. A nil changed means
+// the push can't be told apart from the whole repository, so every service
+// is touched.
+func Touched(services []Located, changed []string) []Located {
+	if changed == nil {
+		return services
+	}
+	var touched []Located
+	for _, s := range services {
+		if slices.ContainsFunc(changed, func(file string) bool { return under(file, s.Dir) || under(file, s.Context()) }) {
+			touched = append(touched, s)
+		}
+	}
+	return touched
+}
+
+// under reports whether file is in dir or below it.
+func under(file, dir string) bool {
+	return dir == "." || file == dir || strings.HasPrefix(file, dir+"/")
+}

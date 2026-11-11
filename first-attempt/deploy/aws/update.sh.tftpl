@@ -1,0 +1,25 @@
+#!/bin/bash
+# Puts the current RAS on this machine and restarts it: the server binary,
+# its settings, the ras binaries it offers to pipelines and hosts at /cli/,
+# and the Cloudflare token. Boot runs it once; run it again after
+# `terraform apply` has uploaded something new.
+set -euo pipefail
+
+aws s3 cp "s3://${bucket}/ras" /usr/local/bin/ras.new --region "${region}" --only-show-errors
+chmod 755 /usr/local/bin/ras.new
+mv /usr/local/bin/ras.new /usr/local/bin/ras
+
+install -d -m 755 /etc/ras /usr/local/share/ras/cli
+aws s3 cp "s3://${bucket}/ras.json" /etc/ras/ras.json --region "${region}" --only-show-errors
+chmod 644 /etc/ras/ras.json
+# Each file by name, so the machine needs no permission to list the bucket.
+%{ for name in cli ~}
+aws s3 cp "s3://${bucket}/cli/${name}" "/usr/local/share/ras/cli/${name}" --region "${region}" --only-show-errors
+%{ endfor ~}
+chmod 755 /usr/local/share/ras/cli/ras-*
+
+# The token goes into a file only root can read. systemd reads it before it
+# drops to the ras user, so the service gets the variable and nothing else can.
+umask 077
+printf 'CLOUDFLARE_API_TOKEN=%s\n' "$(aws ssm get-parameter --name "${parameter}" --with-decryption --region "${region}" --query Parameter.Value --output text)" > /etc/ras/env
+systemctl restart ras

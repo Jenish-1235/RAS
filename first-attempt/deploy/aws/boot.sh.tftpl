@@ -1,0 +1,66 @@
+#!/bin/bash
+# Runs once, as root, when the instance first boots.
+set -euo pipefail
+
+# ras-update puts the current RAS on this machine and restarts it. It lives
+# in the bucket, so it can change without replacing the machine.
+aws s3 cp "s3://${bucket}/ras-update" /usr/local/bin/ras-update --region "${region}" --only-show-errors
+chmod 755 /usr/local/bin/ras-update
+
+useradd --system --home-dir /var/lib/ras --shell /sbin/nologin ras
+install -d -o ras -g ras -m 750 /var/lib/ras
+install -d -m 755 /etc/ras /etc/caddy
+
+cat > /etc/systemd/system/ras.service <<'UNIT'
+[Unit]
+Description=RAS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ras
+EnvironmentFile=/etc/ras/env
+ExecStart=/usr/local/bin/ras serve -config /etc/ras/ras.json
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ras
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# Caddy terminates TLS and gets its own certificate for the hostname.
+curl -fsSL --retry 5 -o /tmp/caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.10.0/caddy_2.10.0_linux_arm64.tar.gz
+tar -xzf /tmp/caddy.tar.gz -C /usr/local/bin caddy
+useradd --system --home-dir /var/lib/caddy --create-home --shell /sbin/nologin caddy
+cat > /etc/caddy/Caddyfile <<'CADDY'
+${host} {
+	reverse_proxy 127.0.0.1:7300
+}
+CADDY
+cat > /etc/systemd/system/caddy.service <<'UNIT'
+[Unit]
+Description=Caddy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=caddy
+ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile
+Restart=always
+RestartSec=5
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now caddy
+systemctl enable ras
+/usr/local/bin/ras-update

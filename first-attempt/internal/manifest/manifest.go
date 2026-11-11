@@ -307,21 +307,14 @@ func inside(repo fs.FS, key, target string, folder bool) error {
 	return nil
 }
 
-// Touched returns the services a push changed: those with a changed file
-// in their folder or in the folder their build reads. A nil changed means
-// the push can't be told apart from the whole repository, so every service
-// is touched.
-func Touched(services []Located, changed []string) []Located {
-	if changed == nil {
-		return services
-	}
-	var touched []Located
-	for _, s := range services {
-		if slices.ContainsFunc(changed, func(file string) bool { return under(file, s.Dir) || under(file, s.Context()) }) {
-			touched = append(touched, s)
-		}
-	}
-	return touched
+// TouchedBy reports whether a change to the files named changed the
+// service: one of them is in its folder or in the folder its build reads.
+// A nil changed means what changed can't be told, and that touches every
+// service.
+func (l Located) TouchedBy(changed []string) bool {
+	return changed == nil || slices.ContainsFunc(changed, func(file string) bool {
+		return under(file, l.Dir) || under(file, l.Context())
+	})
 }
 
 // under reports whether file is in dir or below it.

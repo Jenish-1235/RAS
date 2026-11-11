@@ -102,22 +102,16 @@ func TestEveryFolderWithAManifestIsAServiceWhereverItsDockerfileIs(t *testing.T)
 		t.Fatalf("cart builds %s in %s", cart.Dockerfile(), cart.Context())
 	}
 
-	// A push touches a service through its own folder or the folder it is built from.
-	names := func(services []Located) string {
-		var out []string
-		for _, s := range services {
-			out = append(out, s.Service)
-		}
-		return strings.Join(out, ",")
-	}
-	// Mail is built from the whole repository, so every change touches it.
-	for changed, want := range map[string]string{"src/cart/main.cs": "mail,cart", "docker/mail.Dockerfile": "mail", "README.md": "mail"} {
-		if got := names(Touched(found, []string{changed})); got != want {
-			t.Errorf("a change to %s touches %q, want %q", changed, got, want)
+	// A change touches a service through its own folder or the folder it
+	// is built from. Mail is built from the whole repository, so every
+	// change touches it.
+	for changed, want := range map[string][2]bool{"src/cart/main.cs": {true, true}, "docker/mail.Dockerfile": {true, false}, "README.md": {true, false}} {
+		if got := [2]bool{mail.TouchedBy([]string{changed}), cart.TouchedBy([]string{changed})}; got != want {
+			t.Errorf("a change to %s touches mail and cart: %v, want %v", changed, got, want)
 		}
 	}
-	if got := names(Touched(found, nil)); got != "mail,cart" {
-		t.Errorf("a push that can't be told apart touches %q, want every service", got)
+	if !cart.TouchedBy(nil) || cart.TouchedBy([]string{}) {
+		t.Error("a change that can't be told must touch every service, and one of no files none")
 	}
 }
 

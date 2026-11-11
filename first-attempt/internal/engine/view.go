@@ -34,6 +34,7 @@ type ServiceView struct {
 	Service
 	Live    []string `json:"live"`              // tag on each stage of the path; "" when nothing runs
 	Latest  string   `json:"latest,omitempty"`  // newest pushed version
+	Commit  string   `json:"commit,omitempty"`  // the commit that version was built from, when it said
 	Waiting string   `json:"waiting,omitempty"` // newest version, when nobody has released it
 	Active  string   `json:"active,omitempty"`  // release under way
 	Proof   *Proof   `json:"proof,omitempty"`   // last drill; nil when the path is untested
@@ -122,7 +123,7 @@ func (e *Engine) Snapshot(actor policy.Actor, now time.Time, at *time.Time) (Vie
 		}
 		for _, ver := range s.versions[svc.Name] {
 			if !ver.Drill {
-				sv.Latest = ver.Tag
+				sv.Latest, sv.Commit = ver.Tag, ver.Commit
 			}
 		}
 		if sv.Latest != "" && sv.Active == "" && sv.Live[len(sv.Live)-1] != sv.Latest && !released(s, svc.Name, sv.Latest) {

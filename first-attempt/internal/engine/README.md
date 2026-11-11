@@ -9,7 +9,7 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - `Release`, `Stage`: one version moving along a path. The stage specs are copied into the release when it starts.
 - Commands: `PushVersion`, `Adopt`, `StartRelease`, `Drill`, `Approve`, `Pause`, `Resume`, `Rollback`, `SkipWait`, `Review`, `Retire`, `Attach`, `Grant`, `Revoke`.
 - `Tick` moves releases. `Observe` measures services against their `Objective`. `Reassert` tells targets their split again after a start.
-- Reads: `Snapshot` (a `View`, now or at a past moment), `Events`, `VerifyLedger`, `Format`, `Rehearse`.
+- Reads: `Snapshot` (a `View`, now or at a past moment), `Events`, `VerifyLedger`, `Format`, `Rehearse`. A service in a `View` carries the commit its newest version was built from, which is what a pipeline measures the next push against.
 - `Explanation`: the one sentence about a release that every surface shows.
 - `Error` with a `Kind` (`Invalid`, `Denied`, `NotFound`): a refusal each surface maps to its own answer.
 - Ports it declares: `Ledger` (`Append`, `Events`) and `Builds` (`Has`, `Open`).

@@ -65,7 +65,15 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // pipeline writes the pipeline the repository's manifests describe, for
-// the services this push changed.
+// the services that are due.
+//
+// On a run that may release, a service RAS takes from this project is due
+// when its files changed since the commit RAS last took a build of it
+// from, and always when RAS never took one. So a service whose last
+// pipeline failed is built again by the next push, whatever that push
+// changed, and a pipeline run again for a commit RAS already has does
+// nothing. Every other service, and every service on a run that may not
+// release, is due when this push or merge request changed it.
 func pipeline(ctx context.Context, dir string, found []manifest.Located, out io.Writer) error {
 	if len(found) == 0 {
 		return fmt.Errorf("this repository has no %s, so RAS doesn't know what its services are. Run `ras plan -write` in a checkout, review what it wrote, and merge it", manifest.File)
@@ -75,18 +83,30 @@ func pipeline(ctx context.Context, dir string, found []manifest.Located, out io.
 		return err
 	}
 	// Only a run that may release asks RAS, and only that run is believed
-	// by RAS: a merge request's run asks it for nothing. RAS says which
-	// services it takes from this project.
+	// by RAS: a merge request's run asks it for nothing.
 	run := gitlab.Run{RAS: strings.TrimSuffix(settings.URL, "/"), Release: settings.MayRelease}
+	built := map[string]string{}
 	if settings.MayRelease {
 		var view engine.View
 		if err := (client{settings, out}).call(ctx, http.MethodGet, "/api/state", nil, &view); err != nil {
 			return err
 		}
 		run.Takes = view.Me.Services
+		for _, s := range view.Services {
+			built[s.Name] = s.Commit
+		}
 	}
-	touched := manifest.Touched(found, changed(ctx, dir, settings.Before, settings.Commit))
-	written, err := gitlab.Render(touched, run)
+	var due []manifest.Located
+	for _, s := range found {
+		since := settings.Before
+		if slices.Contains(run.Takes, s.Service) {
+			since = built[s.Service]
+		}
+		if s.TouchedBy(changed(ctx, dir, since, settings.Commit)) {
+			due = append(due, s)
+		}
+	}
+	written, err := gitlab.Render(due, run)
 	if err != nil {
 		return err
 	}

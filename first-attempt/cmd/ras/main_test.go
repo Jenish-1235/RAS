@@ -41,6 +41,7 @@ func repo(t *testing.T) string {
 type ras struct {
 	*httptest.Server
 	takes    []string
+	built    map[string]string // by service: the commit RAS last took a build of it from
 	asked    []string
 	tokens   []string // what each caller sent to prove who it is
 	versions []engine.Version
@@ -55,8 +56,11 @@ func newRAS(t *testing.T) *ras {
 		r.tokens = append(r.tokens, req.Header.Get("Authorization"))
 		switch req.URL.Path {
 		case "/api/state":
-			me := policy.Actor{ID: "gitlab:project-42", Name: "platform/api pipeline", Kind: policy.CI, Services: r.takes}
-			if err := json.NewEncoder(w).Encode(map[string]policy.Actor{"me": me}); err != nil {
+			view := engine.View{Me: policy.Actor{ID: "gitlab:project-42", Name: "platform/api pipeline", Kind: policy.CI, Services: r.takes}}
+			for _, name := range r.takes {
+				view.Services = append(view.Services, engine.ServiceView{Service: engine.Service{Name: name}, Commit: r.built[name]})
+			}
+			if err := json.NewEncoder(w).Encode(view); err != nil {
 				t.Error(err)
 			}
 		case "/api/versions":
@@ -303,11 +307,14 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestOnlyTheServicesAPushChangedGetJobs(t *testing.T) {
+// shop is a git repository of two services, cart and checkout, with three
+// commits: both services, then a change to checkout, then one to cart.
+func shop(t *testing.T) (dir string, commits [3]string) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	dir := t.TempDir()
+	dir = t.TempDir()
 	write := func(name, content string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
@@ -317,44 +324,94 @@ func TestOnlyTheServicesAPushChangedGetJobs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	commit := func(message string) string {
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-q", "-m", message)
+		return git(t, dir, "rev-parse", "HEAD")
+	}
 	git(t, dir, "init", "-q", "-b", "main")
-	write("src/cart/Dockerfile", "FROM scratch\n")
-	write("src/cart/ras.yaml", "service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\n")
-	write("src/checkout/Dockerfile", "FROM scratch\n")
-	write("src/checkout/ras.yaml", "service: checkout\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 5050}\n")
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "two services")
-	before := git(t, dir, "rev-parse", "HEAD")
+	for _, service := range []string{"cart", "checkout"} {
+		write("src/"+service+"/Dockerfile", "FROM scratch\n")
+		write("src/"+service+"/ras.yaml", manifestOf(service, 8080))
+	}
+	commits[0] = commit("two services")
+	write("src/checkout/main.go", "package main\n")
+	commits[1] = commit("change checkout")
 	write("src/cart/main.go", "package main\n")
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "-m", "change the cart")
+	commits[2] = commit("change the cart")
+	return dir, commits
+}
 
-	newRAS(t).takes = []string{"cart", "checkout"}
+// jobsOf runs `ras plan -pipeline gitlab` in dir and returns the names of
+// the jobs it wrote.
+func jobsOf(t *testing.T, dir string) []string {
+	t.Helper()
+	said, err := say(t, "plan", "-pipeline", "gitlab", "-dir", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pipeline map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(said), &pipeline); err != nil {
+		t.Fatalf("the pipeline isn't JSON: %v\n%s", err, said)
+	}
+	delete(pipeline, "stages")
+	return slices.Sorted(maps.Keys(pipeline))
+}
+
+func TestAServiceIsBuiltWhenItChangedSinceRASLastTookABuildOfIt(t *testing.T) {
+	dir, commits := shop(t)
+	server := newRAS(t)
+	server.takes = []string{"cart", "checkout"}
 	t.Setenv("CI_COMMIT_BRANCH", "main")
 	t.Setenv("CI_DEFAULT_BRANCH", "main")
 	t.Setenv("CI_COMMIT_REF_PROTECTED", "true")
-	t.Setenv("CI_COMMIT_SHA", git(t, dir, "rev-parse", "HEAD"))
-	jobs := func() map[string]json.RawMessage {
-		t.Helper()
-		said, err := say(t, "plan", "-pipeline", "gitlab", "-dir", dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var pipeline map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(said), &pipeline); err != nil {
-			t.Fatalf("the pipeline isn't JSON: %v\n%s", err, said)
-		}
-		return pipeline
-	}
+	t.Setenv("CI_COMMIT_SHA", commits[2])
+	// This push changed the cart only.
+	t.Setenv("CI_COMMIT_BEFORE_SHA", commits[1])
+	both := []string{"cart build", "cart release", "checkout build", "checkout release"}
 
-	t.Setenv("CI_COMMIT_BEFORE_SHA", before)
-	if got := jobs(); got["cart release"] == nil || got["checkout build"] != nil {
-		t.Fatalf("jobs = %v, want the cart released and checkout left alone", slices.Sorted(maps.Keys(got)))
+	// Checkout's pipeline failed at the commit before, so RAS still has
+	// its build from the first commit. It is built again now, though this
+	// push didn't touch it.
+	server.built = map[string]string{"cart": commits[1], "checkout": commits[0]}
+	if got := jobsOf(t, dir); !slices.Equal(got, both) {
+		t.Fatalf("jobs = %v, want checkout built again along with the cart", got)
+	}
+	// RAS has checkout as of the commit before: only the cart is due.
+	server.built["checkout"] = commits[1]
+	if got := jobsOf(t, dir); !slices.Equal(got, []string{"cart build", "cart release"}) {
+		t.Fatalf("jobs = %v, want only the cart", got)
+	}
+	// The pipeline is run again for a commit RAS already has both from.
+	server.built = map[string]string{"cart": commits[2], "checkout": commits[2]}
+	if got := jobsOf(t, dir); !slices.Equal(got, []string{"nothing to do"}) {
+		t.Fatalf("jobs = %v, want nothing built twice", got)
+	}
+	// A service RAS never took a build of, or took from a commit this
+	// clone doesn't hold, is always due.
+	server.built = map[string]string{"cart": strings.Repeat("a", 40)}
+	if got := jobsOf(t, dir); !slices.Equal(got, both) {
+		t.Fatalf("jobs = %v, want both: RAS can't tell what changed, so it builds", got)
+	}
+}
+
+func TestOnABranchThatMayNotReleaseOnlyWhatThePushChangedIsChecked(t *testing.T) {
+	dir, commits := shop(t)
+	server := newRAS(t)
+	t.Setenv("CI_COMMIT_BRANCH", "try-something")
+	t.Setenv("CI_DEFAULT_BRANCH", "main")
+	t.Setenv("CI_COMMIT_SHA", commits[2])
+	t.Setenv("CI_COMMIT_BEFORE_SHA", commits[1])
+	if got := jobsOf(t, dir); !slices.Equal(got, []string{"cart build"}) {
+		t.Fatalf("jobs = %v, want the cart built and nothing released", got)
 	}
 	// A first push has no commit before it, so RAS can't tell what changed.
 	t.Setenv("CI_COMMIT_BEFORE_SHA", strings.Repeat("0", 40))
-	if got := jobs(); got["cart release"] == nil || got["checkout release"] == nil {
-		t.Fatalf("jobs = %v, want every service released when what changed can't be told", slices.Sorted(maps.Keys(got)))
+	if got := jobsOf(t, dir); !slices.Equal(got, []string{"cart build", "checkout build"}) {
+		t.Fatalf("jobs = %v, want every service treated as changed", got)
+	}
+	if len(server.asked) != 0 {
+		t.Fatalf("RAS was asked %v, want nothing", server.asked)
 	}
 }
 

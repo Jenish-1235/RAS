@@ -314,6 +314,36 @@ func (e *Engine) Events(release string, limit int, at *time.Time) []ledger.Event
 	return out
 }
 
+// news are the moments of a release people are told about as they happen:
+// the ones someone may have to act on, and how it ended.
+var news = []string{evReleaseStarted, evGateWaiting, evPaused, evRollbackStarted, evRolledBack, evCompleted}
+
+// News returns the events recorded after the one numbered after that
+// people are told about, oldest first.
+func (e *Engine) News(after int64) []ledger.Event {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	var out []ledger.Event
+	for i := len(e.events) - 1; i >= 0 && e.events[i].Seq > after; i-- {
+		if slices.Contains(news, e.events[i].Type) {
+			out = append(out, e.events[i])
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// Recorded returns the number of the last event recorded, or 0.
+func (e *Engine) Recorded() int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.events) == 0 {
+		return 0
+	}
+	return e.events[len(e.events)-1].Seq
+}
+
 // VerifyLedger checks that no recorded event was changed or removed.
 func (e *Engine) VerifyLedger() (int, error) {
 	e.mu.Lock()

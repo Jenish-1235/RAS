@@ -9,6 +9,7 @@ Reads RAS's settings: the settings file, and the environment variables the serve
 - `Target`: one place code runs (`simulator`, `cloudflare-workers` or `hosts`). `Provides` says where the target keeps what its services share and RAS doesn't release, by name, such as a database's address.
 - `Actor`: someone who may call RAS, known by the SHA-256 of their token (`person`, `agent`, `ci` or `host`).
 - `Forge`: where the code lives and its pipelines run. `Project`: one project, known by its ID on the forge, and the services its pipelines may release. Its path is only a label.
+- `Chat`: the channel RAS tells what happens to releases. The file names the variable that holds its incoming webhook (`webhookEnv`); `Load` reads it into `Chat.Webhook`, tagged `json:"-"`, and fails when it isn't an address.
 - `Client` and `ClientFromEnv`: where the CLI finds RAS and who it calls as (`RAS_URL`, `RAS_TOKEN` or the job's `RAS_ID_TOKEN`, `CI_COMMIT_SHA`).
 - `Host` and `HostFromEnv`: where a host's agent finds RAS and its token (`RAS_URL`, `RAS_AGENT_TOKEN`).
 

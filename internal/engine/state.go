@@ -21,6 +21,7 @@ const (
 	evPrepared        = "version.prepared"
 	evReviewed        = "release.reviewed"
 	evReleaseStarted  = "release.started"
+	evGateWaiting     = "gate.waiting"
 	evGateApproved    = "gate.approved"
 	evWaitSkipped     = "wait.skipped"
 	evStageStarted    = "stage.started"
@@ -207,6 +208,8 @@ func (s *state) apply(e ledger.Event) error {
 	switch e.Type {
 	case evReviewed:
 		r.Reviews = append(r.Reviews, Review{By: e.Actor, Go: p.Go, Note: p.Note, At: e.At})
+	case evGateWaiting:
+		st.AskedAt = e.At
 	case evGateApproved:
 		st.ApprovedBy = e.Actor
 	case evWaitSkipped:

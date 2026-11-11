@@ -163,6 +163,18 @@ func TestProductionWaitsForSoakThenApproval(t *testing.T) {
 	if got.Explanation.Needs != "approval" || got.Stages[1].Status != engine.StagePending {
 		t.Fatalf("explanation = %+v, want it waiting for approval with production untouched", got.Explanation)
 	}
+	// The moment it began to wait is recorded once, however long it waits,
+	// and is news: someone has to act on it.
+	w.engine.Tick(ctx, w.now.Add(time.Hour))
+	var waits []string
+	for _, ev := range w.engine.News(0) {
+		if ev.Release == r.ID && ev.Type == "gate.waiting" {
+			waits = append(waits, ev.Summary)
+		}
+	}
+	if len(waits) != 1 || waits[0] != "links 1.1.0 is ready for production and waits for a person to approve." {
+		t.Fatalf("recorded %q, want the wait for approval recorded once", waits)
+	}
 
 	if err := w.engine.Approve(agent, r.ID, w.now); !isKind(err, engine.Denied) {
 		t.Fatalf("agent approval error = %v, want denied", err)
@@ -170,9 +182,14 @@ func TestProductionWaitsForSoakThenApproval(t *testing.T) {
 	if err := w.engine.Approve(you, r.ID, w.now); err != nil {
 		t.Fatal(err)
 	}
+	told := w.engine.Recorded()
 	w.run(r.ID)
 	if got := w.release(r.ID).Status; got != engine.Completed {
 		t.Fatalf("status = %s, want completed after approval", got)
+	}
+	// What is told about the rest of it is how it ended, not each step.
+	if news := w.engine.News(told); len(news) != 1 || news[0].Type != "release.completed" || news[0].Seq <= told {
+		t.Fatalf("the news after the approval is %+v, want only that it completed", news)
 	}
 }
 

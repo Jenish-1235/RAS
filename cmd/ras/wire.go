@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jenish-1235/ras/chats/slack"
 	"github.com/Jenish-1235/ras/drivers/cloudflare"
 	"github.com/Jenish-1235/ras/drivers/hosts"
 	"github.com/Jenish-1235/ras/drivers/hosts/agent"
@@ -173,7 +174,13 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		mux.Handle("GET /cli/", http.StripPrefix("/cli/", http.FileServer(http.Dir(settings.CLI))))
 	}
 	fmt.Fprintf(out, "RAS is listening on http://%s with %d events in %s.\n", settings.Listen, len(log.Events()), settings.Ledger)
-	return serve(ctx, settings.Listen, e, mux)
+	var told func(context.Context)
+	if chat := settings.Chat; chat != nil {
+		told = func(ctx context.Context) {
+			tell(ctx, e, slack.Webhook{URL: chat.Webhook}, settings.PublicURL, logger)
+		}
+	}
+	return serve(ctx, settings.Listen, e, mux, told)
 }
 
 // forge returns what tells a pipeline of the settings' forge from anyone
@@ -261,8 +268,8 @@ func runAgent(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // serve runs the HTTP server and the engine's clock until ctx ends, then
-// stops both.
-func serve(ctx context.Context, listen string, e *engine.Engine, handler http.Handler) error {
+// stops both. told, when given, runs beside them: it keeps a chat told.
+func serve(ctx context.Context, listen string, e *engine.Engine, handler http.Handler, told func(context.Context)) error {
 	srv := &http.Server{
 		Addr: listen, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
@@ -313,6 +320,10 @@ func serve(ctx context.Context, listen string, e *engine.Engine, handler http.Ha
 			}
 		}
 	})
+
+	if told != nil {
+		working.Go(func() { told(ctx) })
+	}
 
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()

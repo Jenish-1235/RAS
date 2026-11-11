@@ -228,6 +228,16 @@ release:
 
 GitLab signs a short-lived statement of which project and branch the job runs for, and RAS checks the signature against the keys GitLab publishes. A project is known by its ID, never by its path: a path can be freed and taken by another project. A job on a branch GitLab doesn't protect is refused, and so is a project releasing a service that isn't its own. Nothing is copied into GitLab's variables, so there is nothing there to leak or rotate.
 
+### Telling your team's chat
+
+RAS tells one channel what happens to releases: one that starts, stands ready and waits for approval, is paused, is rolled back and why, or goes live. Make an incoming webhook for the channel (Slack's, or Mattermost's, which takes the same), put its address in an environment variable of the server, and name that variable:
+
+```json
+"chat": { "kind": "slack", "webhookEnv": "RAS_CHAT_WEBHOOK" }
+```
+
+The address is a secret, because whoever has it can post to the channel: it is never in the settings file, in a log or in an error. With `publicUrl` set, each message links back to RAS. RAS only posts. It takes no commands from the chat: people and agents act through the API and MCP, where every action is checked and recorded.
+
 ### Agents
 
 Point an MCP client at `https://your-ras/mcp` with the agent's token. `skills/release-reviewer/SKILL.md` is the playbook for reviewing a release.

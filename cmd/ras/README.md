@@ -6,6 +6,7 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - `run`: picks the command. `serve`, `token`, `agent`, `plan`, `attach`, `init`, `join` and `ledger verify` run here. The rest go to `client`.
 - `serveFile`: builds the drivers, meters, ledger, build store, engine, server and MCP handler from a `config.File`.
 - `serve`: runs the HTTP server, the `Tick` loop (every second) and the `Observe` loop (every two minutes) until the context ends.
+- `tell` and `announce`: with a `chat` in the settings, a third loop hands the engine's `News` to `chats/slack` every two seconds, in order. A message that can't be sent is tried again; news older than an hour, or recorded before this start, is not sent.
 - `client`: the CLI against a running RAS over its HTTP API (`status`, `release`, `drill`, `retire`, `version push`, `adopt`, `rehearse`).
 - `runAgent`: `ras agent`. It picks a `Runner`, gives the agent `agent.Docker` for container services and runs `agent.Agent`.
 - `runPlan`: `ras plan`. It lists the services the repository describes (`manifest.Find`) and, for a service with no manifest, shows the one RAS would write (`plan.Drafts`). `-write` writes those drafts and never replaces a file. `-pipeline gitlab` writes the pipeline the manifests describe with `gitlab.Render`.
@@ -32,7 +33,7 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - A token is `ras_` plus 24 bytes from `crypto/rand`, in hex. RAS keeps only its SHA-256.
 
 ## Connections
-- Imports: `internal/config` for settings and the environment, every other internal package except `internal/gates`, all four driver packages, `forges/gitlab` and `pkg/driver`, to wire them.
+- Imports: `internal/config` for settings and the environment, every other internal package except `internal/gates`, all four driver packages, `forges/gitlab`, `chats/slack` and `pkg/driver`, to wire them.
 - Used by: people, pipelines and hosts, as the `ras` binary.
 
 ## Gotchas

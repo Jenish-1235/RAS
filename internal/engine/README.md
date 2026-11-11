@@ -10,7 +10,7 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - Commands: `PushVersion`, `Adopt`, `StartRelease`, `Drill`, `Approve`, `Pause`, `Resume`, `Rollback`, `SkipWait`, `Review`, `Retire`, `Attach`, `Invite`, `Join`, `Grant`, `Revoke`.
 - `Tick` moves releases. `Observe` measures services against their `Objective`. `Reassert` tells targets their split again after a start.
 - Reads: `Snapshot` (a `View`, now or at a past moment), `Events`, `VerifyLedger`, `Format`, `Rehearse`. A service in a `View` carries the commit its newest version was built from, which is what a pipeline measures the next push against.
-- `Explanation`: the one sentence about a release that every surface shows.
+- `Explanation`: the one sentence about a release that every surface shows. `News` lists the events people are told as they happen (a release started, waiting for approval, paused, rolling back, rolled back, completed), after a given one; `Recorded` is the last event's number.
 - `Error` with a `Kind` (`Invalid`, `Denied`, `NotFound`): a refusal each surface maps to its own answer.
 - Ports it declares: `Ledger` (`Append`, `Events`) and `Builds` (`Has`, `Open`).
 - Ports it calls: `driver.Driver`, `driver.Meter`, and `driver.Preparer`, `driver.Jobs` and `driver.Inventory` when a driver has them.
@@ -31,18 +31,16 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - A version is refused when it is handed over, not at a stage, if a job of its release has no part of that name, would run on a target that can't run jobs, or names a stage its service doesn't go through.
 - A version that keeps data, or has a secret each machine makes for itself, is tied to one machine. It is refused when it is handed over if some stage of its path has more than one machine online (`driver.Inventory`), so nothing is switched and then switched back. The target refuses it too, for a machine that joins later.
 - A path whose job steps can't work is refused at startup: a target that can't run jobs, a job that is also a weight, or traffic steps that don't end at 100.
-- A first release on a stage drops every traffic step but the move to 100% and keeps its jobs.
 - State changes only in `(*state).apply`. A command validates, then calls `emit`, which appends one event and applies it. `fold` replays events into a fresh state.
 - Every command asks `policy.Decide` through `allow`. A refusal is recorded as `action.denied`.
-- The engine never reads the clock. Every method takes `now`.
-- A tag is pushed once per service. Versions never change.
+- The engine never reads the clock: every method takes `now`. A tag is pushed once per service, and versions never change.
 - Starting a release supersedes any release of the same service that is progressing or paused. A new stage waits while the service has a rollback under way.
-- A stage with nothing live goes straight to 100%: `apply` cuts its steps to the last one.
+- A stage with nothing live goes straight to 100%: `apply` drops every traffic step but the last and keeps its jobs.
 - A step is first judged after a quarter of its hold. A failed check rolls back only when the new version served `MinRequests` (50 when unset). Too little traffic or an unreadable meter keeps the step holding.
 - `SkipWait` ends a soak or hold early. A failing check still rolls back, but a skipped hold passes with too little traffic to judge.
 - `Apply` answers decide the move: `*driver.Pending` waits up to `applyTimeout` and then pauses, `*driver.Rejected` rolls back, any other error pauses after `maxApplyFailures` in a row. A rollback retries on every tick and never pauses.
 - A drill is refused while a release of the service is under way. One that passes every check is rolled back and recorded as `Proof{Caught: false}`; one a person stops, or that a push replaces, records no proof.
-- A release that is not a drill and starts while the service's error budget is `Spent` gets an approval on every stage. The reason is recorded in `Release.Guard`.
+- A release that is not a drill and starts while the service's error budget is `Spent` gets an approval on every stage. The reason is recorded in `Release.Guard`. A release that stands ready before a stage that needs approval records `gate.waiting` once, so people can be told and the wait measured.
 - `Rehearse` runs a second engine on a copy of the events with pretend targets. It records nothing and touches no target.
 - A past `Snapshot` replays the events up to that moment and leaves out actions, readings, health and targets.
 

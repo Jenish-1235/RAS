@@ -186,6 +186,7 @@ type Stage struct {
 	StageSpec
 	Status      StageStatus    `json:"status"`
 	Previous    string         `json:"previous,omitempty"` // tag it replaces; empty on a first deploy
+	AskedAt     time.Time      `json:"askedAt,omitzero"`   // when it stood ready and began to wait for approval
 	ApprovedBy  string         `json:"approvedBy,omitempty"`
 	SoakSkipped bool           `json:"soakSkipped,omitempty"`
 	HoldSkipped bool           `json:"holdSkipped,omitempty"`

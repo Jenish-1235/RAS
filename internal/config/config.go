@@ -6,6 +6,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 )
@@ -47,6 +48,7 @@ type File struct {
 	CLI       string `json:"cli,omitempty"`       // folder of ras binaries to offer at /cli/, so pipelines and hosts can fetch one
 
 	Forge    *Forge          `json:"forge,omitempty"`
+	Chat     *Chat           `json:"chat,omitempty"`
 	Targets  []Target        `json:"targets"`
 	Path     json.RawMessage `json:"path,omitempty"` // the stages a service goes through when it names none; the engine owns the shape
 	Services json.RawMessage `json:"services,omitempty"`
@@ -60,6 +62,16 @@ type Forge struct {
 	Kind     string    `json:"kind"` // gitlab
 	URL      string    `json:"url"`  // such as https://gitlab.example.com
 	Projects []Project `json:"projects"`
+}
+
+// Chat is the channel RAS tells what happens to releases: one that starts,
+// waits for approval, is rolled back or goes live.
+type Chat struct {
+	Kind string `json:"kind"` // slack: an incoming webhook, which Mattermost takes too
+	// WebhookEnv names the environment variable that holds the webhook's
+	// address. Whoever has that address can post, so it is never in the file.
+	WebhookEnv string `json:"webhookEnv"`
+	Webhook    string `json:"-"`
 }
 
 // Project is one project of the forge and the services its pipelines may
@@ -97,6 +109,12 @@ func Load(path string) (File, error) {
 		f.Targets[i].Token = os.Getenv(t.TokenEnv)
 		if f.Targets[i].Token == "" {
 			return File{}, fmt.Errorf("target %s: set %s to its API token", t.Name, t.TokenEnv)
+		}
+	}
+	if c := f.Chat; c != nil {
+		c.Webhook = os.Getenv(c.WebhookEnv)
+		if address, err := url.Parse(c.Webhook); c.Kind != "slack" || err != nil || (address.Scheme != "https" && address.Scheme != "http") || address.Host == "" {
+			return File{}, fmt.Errorf("chat: its kind is slack, and %s holds the address of the channel's incoming webhook", c.WebhookEnv)
 		}
 	}
 	return f, nil

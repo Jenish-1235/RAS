@@ -47,7 +47,7 @@ Imports point one way: surfaces → core ← adapters. `cmd/ras` wires them toge
 | --- | --- | --- | --- |
 | Core | `internal/engine`, `internal/gates`, `internal/policy`, `internal/ledger`, `internal/manifest`, `internal/plan` | the standard library, `pkg/driver`, each other without cycles; `internal/manifest` and `internal/plan` also the YAML parser | `net/http`, SQL drivers, cloud or Kubernetes SDKs, surfaces, adapters, `internal/config` |
 | Surfaces | `internal/server` (HTTP API), `internal/mcp`, CLI commands in `cmd/ras` | core | adapters, `internal/config` |
-| Adapters | `drivers/*` (targets), `forges/*` (where code lives and pipelines run), storage and metric-provider adapters | `pkg/driver`, core types, their own SDK | surfaces, each other, `internal/config` |
+| Adapters | `drivers/*` (targets), `forges/*` (where code lives and pipelines run), `chats/*` (where people are told), storage and metric-provider adapters | `pkg/driver`, core types, their own SDK | surfaces, each other, `internal/config` |
 | Public contract | `pkg/driver` | the standard library only | anything under `internal/` |
 | Wiring | `cmd/ras`, `internal/config` | anything (`internal/config` imports nothing internal) | |
 
@@ -81,13 +81,14 @@ RAS holds credentials that can change production. Treat every rule here as a har
 | What a service says about itself | `internal/manifest` |
 | What RAS reads from a repository to draft a manifest | `internal/plan` |
 | A new forge | `forges/<forge>/` |
+| A place people are told what happens | `chats/<chat>/` |
 | An API method | the core first, then each surface that exposes it |
 | A setting | `internal/config`, the root README's configuration section, and `deploy/` |
 | An agent playbook for operating releases | `skills/<name>/SKILL.md` |
 
 ## Package READMEs
 
-Every Go package with code under `cmd/`, `internal/`, `pkg/` and `drivers/` has a `README.md` of at most 60 lines. It is the context someone needs before touching the package. It is not a function list: godoc is the reference for that.
+Every Go package with code under `cmd/`, `internal/`, `pkg/`, `drivers/`, `forges/` and `chats/` has a `README.md` of at most 60 lines. It is the context someone needs before touching the package. It is not a function list: godoc is the reference for that.
 
 ```markdown
 # <package>

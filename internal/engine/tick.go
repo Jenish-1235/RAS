@@ -48,8 +48,17 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 
 	if st.Status == StagePending {
-		if e.reverting(r.Service) || e.awaits(e.state, r, st.Target) != "" || soakLeft(r, i, now) > 0 || (st.Approval && st.ApprovedBy == "") {
+		if e.reverting(r.Service) || e.awaits(e.state, r, st.Target) != "" || soakLeft(r, i, now) > 0 {
 			return false
+		}
+		if st.Approval && st.ApprovedBy == "" {
+			// The moment it began to wait is recorded once, so people can be
+			// told and the wait can be measured.
+			if !st.AskedAt.IsZero() {
+				return false
+			}
+			summary := fmt.Sprintf("%s %s is ready for %s and waits for a person to approve.", r.Service, r.Version.Tag, st.Name)
+			return e.emit(now, evGateWaiting, System, r.Service, r.ID, summary, payload{Stage: i}) == nil
 		}
 		// A build this target hasn't seen is uploaded now. That is only ever a
 		// workload with nothing live, which is why it waited for the stage.

@@ -32,13 +32,22 @@ const (
 
 // Manifest is one service as its repository describes it.
 type Manifest struct {
-	Service string           `yaml:"service"`          // what RAS calls it
-	Build   Build            `yaml:"build"`            // how it becomes an image
+	Service string `yaml:"service"` // what RAS calls it
+	// A service is built here, or is an image someone else made: one of
+	// Build and Image.
+	Build Build  `yaml:"build,omitempty"` // how it becomes an image
+	Image string `yaml:"image,omitempty"` // or the image it is, such as redis:7.4-alpine
+	// Command is what the image is started with, when not its own command.
+	Command []string         `yaml:"command,omitempty"`
 	Checks  map[string]Check `yaml:"checks,omitempty"` // what must pass before it is built, by name: "lint", "test"
 	Listens Listens          `yaml:"listens"`          // where it answers once it runs
 	Jobs    map[string]Job   `yaml:"jobs,omitempty"`   // what is run to its end for a release, by name: "migrate"
 	// Settings is the environment the service runs with, by name.
 	Settings map[string]Setting `yaml:"settings,omitempty"`
+	// Data is a folder inside the container that outlives every version:
+	// no release, rollback or retirement removes what it holds. It is kept
+	// on the machine, so a service with data runs on one machine of a stage.
+	Data string `yaml:"data,omitempty"`
 }
 
 // Build is the image a service is made into. Both paths are relative to
@@ -128,6 +137,9 @@ type Job struct {
 
 var (
 	name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	// image is a ready-made image's name: a registry when not the usual
+	// one, its path, and a tag or a digest.
+	image = regexp.MustCompile(`^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._/-][a-z0-9]+)*(:[A-Za-z0-9][A-Za-z0-9._-]*)?(@sha256:[0-9a-f]{64})?$`)
 	// setting is what an entry of the environment may be called.
 	setting = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 )
@@ -135,6 +147,7 @@ var (
 const (
 	maxSettings = 64
 	maxValue    = 4096
+	maxCommand  = 32
 )
 
 // Parse reads one manifest. A key it doesn't know is an error: in a file
@@ -153,8 +166,16 @@ func (m Manifest) validate() error {
 	switch {
 	case !name.MatchString(m.Service):
 		return fmt.Errorf("service: %q isn't a name RAS can use; lower-case letters, digits and dashes, at most 31", m.Service)
-	case m.Build.Dockerfile == "":
-		return errors.New("build.dockerfile: say where the service's Dockerfile is")
+	case m.Image == "" && m.Build.Dockerfile == "":
+		return errors.New("build.dockerfile: say where the service's Dockerfile is, or name a ready-made image under image")
+	case m.Image != "" && (m.Build != Build{} || len(m.Jobs) > 0):
+		return errors.New("image: a service is an image someone else made or one built here, not both; build and jobs go with a Dockerfile")
+	case m.Image != "" && !image.MatchString(m.Image):
+		return fmt.Errorf("image: %q isn't an image's name, such as redis:7.4-alpine", m.Image)
+	case len(m.Command) > maxCommand:
+		return fmt.Errorf("command: at most %d words", maxCommand)
+	case m.Data != "" && (!path.IsAbs(m.Data) || path.Clean(m.Data) != m.Data):
+		return errors.New("data: it is a folder inside the container, written in full, such as /data")
 	case m.Listens.Port < 1 || m.Listens.Port > 65535:
 		return errors.New("listens.port: say which port the service answers on inside its container")
 	case m.Listens.Health != "" && !strings.HasPrefix(m.Listens.Health, "/"):
@@ -280,6 +301,9 @@ func read(repo fs.FS, file string) (Located, error) {
 		return Located{}, err
 	}
 	located := Located{Manifest: m, Dir: path.Dir(file)}
+	if m.Image != "" {
+		return located, nil // there is nothing of it in the repository to point at
+	}
 	if err := inside(repo, "build.dockerfile", located.Dockerfile(), false); err != nil {
 		return Located{}, err
 	}

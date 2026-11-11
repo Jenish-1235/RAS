@@ -630,3 +630,16 @@ func TestAContainerGetsItsSettingsAndIsRefusedWhereASecretIsMissing(t *testing.T
 		t.Fatal("a setting that could be read as an option was passed to docker")
 	}
 }
+
+func TestDataIsKeptInAVolumeOfTheServicesOwn(t *testing.T) {
+	docker := Docker{Settings: t.TempDir()}
+	args, err := docker.surroundings(context.Background(), "redis", hosts.Container{Data: "/data"})
+	if got := strings.Join(args, " "); err != nil || got != "--volume ras-redis:/data" {
+		t.Fatalf("redis is started with %q, %v; want its data in a volume named after it", got, err)
+	}
+	for _, data := range []string{"data", "/data:/etc", "/da ta"} {
+		if _, err := docker.surroundings(context.Background(), "redis", hosts.Container{Data: data}); err == nil {
+			t.Errorf("%q was taken as a folder to keep data in", data)
+		}
+	}
+}

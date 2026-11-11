@@ -81,15 +81,32 @@ func (u unit) addTo(pipeline job) {
 		pipeline[u.title(name)] = u.check(u.service.Checks[name])
 		checks = append(checks, u.title(name))
 	}
-	build := u.buildOnly()
-	if u.released() {
+	made, build := "build", u.buildOnly()
+	switch {
+	case u.service.Image != "":
+		made, build = "pin", u.pin()
+	case u.released():
 		build = u.buildAndPush()
+	}
+	if u.released() {
 		release := u.handOver()
-		release["needs"] = []string{u.title("build")}
+		release["needs"] = []string{u.title(made)}
 		pipeline[u.title("release")] = release
 	}
 	build["needs"] = checks
-	pipeline[u.title("build")] = build
+	pipeline[u.title(made)] = build
+}
+
+// pin fetches a ready-made image and keeps its digest for the release job.
+// The digest is what gets released: a tag such as redis:7 can point at
+// something else tomorrow. A run that may not release still fetches it, so
+// a name that doesn't exist is found before the merge.
+func (u unit) pin() job {
+	image, file := quote(u.service.Image), u.images()[0].digestFile()
+	return job{"stage": "build", "image": dockerImage, "artifacts": job{"paths": []string{file}}, "script": []string{
+		"docker pull --quiet " + image,
+		"docker inspect --format '{{index .RepoDigests 0}}' " + image + " > " + file,
+	}}
 }
 
 // check is one of the manifest's checks as a job, run in the service's

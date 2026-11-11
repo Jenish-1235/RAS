@@ -36,6 +36,7 @@ var (
 	volume      = regexp.MustCompile(`^/[^:\s]*:/[^:\s]*(:ro)?$`)
 	network     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	envName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	folder      = regexp.MustCompile(`^/[^:\s]+$`)
 )
 
 // Docker runs containers with the docker command on this host. A service's
@@ -99,7 +100,9 @@ func (d Docker) Replace(ctx context.Context, service, image string, how hosts.Co
 		// The other services on the network reach it by its name.
 		args = append(args, "--network-alias", service)
 	}
-	args = append(append(args, settings...), image)
+	// Whatever follows the image is handed to the program inside it, word
+	// by word and through no shell, so it can't be read as an option here.
+	args = append(append(append(args, settings...), image), how.Command...)
 
 	// Stop gives the service its ten seconds to finish what it is doing.
 	// Neither step fails the switch when there was no container to begin with.
@@ -180,6 +183,14 @@ func (d Docker) surroundings(ctx context.Context, service string, how hosts.Cont
 			return nil, fmt.Errorf("%s has a setting named %q, which can't be an environment variable", service, name)
 		}
 		args = append(args, "--env", name+"="+how.Env[name])
+	}
+	if how.Data != "" {
+		if !folder.MatchString(how.Data) || !serviceName.MatchString(service) {
+			return nil, fmt.Errorf("%s keeps its data in %q, which is not a folder inside its container like /data", service, how.Data)
+		}
+		// A volume of the service's own. Stopping and removing the container
+		// leaves it, so what it holds outlives every version.
+		args = append(args, "--volume", "ras-"+service+":"+how.Data)
 	}
 	if how.Machine != "" {
 		if !network.MatchString(how.Machine) {

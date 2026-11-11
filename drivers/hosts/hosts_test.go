@@ -330,3 +330,41 @@ func TestTheJoinScriptFetchesFromRASChecksWhatItFetchedAndHandsOver(t *testing.T
 		t.Fatal("the script still has a placeholder")
 	}
 }
+
+func TestAServiceThatKeepsDataRunsOnOneMachineAndIsNeverGivenASecondCopy(t *testing.T) {
+	f := newFleet()
+	redis := driver.Workload{Target: "vms", Service: "redis"}
+	keeps := driver.Spec{Port: 6379, HostPort: 20000, Data: "/data", Command: []string{"redis-server", "--appendonly", "yes"}}
+	f.Sync("a", Report{})
+	_ = f.Apply(context.Background(), redis, driver.Split{Stable: "v1", StableSpec: keeps})
+	order := f.Sync("a", Report{Services: map[string]Status{"redis": {Version: "v1", State: Running}}}).Services["redis"]
+	if order.Container.Data != "/data" || strings.Join(order.Container.Command, " ") != "redis-server --appendonly yes" {
+		t.Fatalf("the host was ordered %+v, want its data kept and its command passed on", order.Container)
+	}
+
+	// A second machine joins the stage. It is not given the service: its
+	// copy would start empty.
+	if _, given := f.Sync("b", Report{}).Services["redis"]; given {
+		t.Fatal("a machine that joined later was given a copy of a service that keeps data")
+	}
+	// And the next version is refused there, with the reason.
+	var rejected *driver.Rejected
+	err := f.Apply(context.Background(), redis, driver.Split{Stable: "v1", StableSpec: keeps, Candidate: "v2", CandidateSpec: keeps, Weight: 100})
+	if !errors.As(err, &rejected) || !strings.Contains(rejected.Detail, "keeps data on disk and vms has 2 machines") {
+		t.Fatalf("got %v, want the version refused where two machines would each keep a copy", err)
+	}
+	// It can still be told to run nothing.
+	if err := f.Apply(context.Background(), redis, driver.Split{}); errors.As(err, &rejected) {
+		t.Fatalf("a service that keeps data couldn't be retired: %v", err)
+	}
+}
+
+func TestAJobGetsNeitherItsServicesCommandNorItsData(t *testing.T) {
+	f := newFleet()
+	f.Sync("a", Report{})
+	said := driver.Spec{Port: 6379, HostPort: 20000, Data: "/data", Command: []string{"redis-server"}}
+	_ = f.Run(context.Background(), driver.Workload{Target: "vms", Service: "redis"}, driver.Job{ID: "1", Name: "migrate", Image: migration, Spec: said})
+	if job := f.Sync("a", Report{}).Jobs["1"].Container; job.Data != "" || len(job.Command) != 0 || len(job.Publish) != 0 {
+		t.Fatalf("the job was ordered %+v, want its own program, with no port and no data", job)
+	}
+}

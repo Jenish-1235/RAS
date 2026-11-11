@@ -191,3 +191,25 @@ func TestTheSharedEntryPipelineNamesRASAndRunsWhatThePlanJobWrote(t *testing.T) 
 		t.Fatal("the entry pipeline still has a placeholder")
 	}
 }
+
+func TestAReadyMadeImageIsPinnedByItsDigestAndNeverBuilt(t *testing.T) {
+	redis := manifest.Located{Dir: "deps/redis", Manifest: manifest.Manifest{Service: "redis", Image: "redis:7.4-alpine", Listens: manifest.Listens{Port: 6379}}}
+	jobs := render(t, Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"redis"}}, redis)
+	if len(jobs) != 2 || jobs["redis build"] != nil {
+		t.Fatalf("jobs = %v, want the image pinned and released, and nothing built", jobs)
+	}
+	pin := script(jobs["redis pin"])
+	if !strings.Contains(pin, "docker pull --quiet 'redis:7.4-alpine'") || !strings.Contains(pin, "{{index .RepoDigests 0}}' 'redis:7.4-alpine' > image-redis.txt") {
+		t.Fatalf("pin runs:\n%s\nwant the image fetched and its digest kept", pin)
+	}
+	if release := script(jobs["redis release"]); !strings.Contains(release, `ras release -service 'redis' -image "$(cat image-redis.txt)" -wait`) {
+		t.Fatalf("release runs:\n%s\nwant the digest handed over, not the tag", release)
+	}
+	if needs := jobs["redis release"]["needs"].([]any); len(needs) != 1 || needs[0] != "redis pin" {
+		t.Fatalf("the release needs %v, want the pin", needs)
+	}
+	// A run that may not release still fetches it, to find a name that doesn't exist.
+	if jobs := render(t, Run{}, redis); len(jobs) != 1 || jobs["redis pin"] == nil {
+		t.Fatalf("jobs = %v, want only the pin", jobs)
+	}
+}

@@ -132,6 +132,18 @@ settings:
   API_KEY: { secret: true }       # kept on the machine; never in the repository or in RAS
 ```
 
+A service that is a ready-made image names it in place of a build, and may say what it is started with and which folder it keeps:
+
+```yaml
+service: redis
+image: redis:7.4-alpine
+command: [redis-server, --appendonly, "yes"]
+listens: { port: 6379 }
+data: /data                      # outlives every release, rollback and retirement
+```
+
+RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order.
+
 `ras plan -write` drafts it from the code for every service that has none, and lists what it guessed and what it couldn't tell. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
 
 ### No pipeline to write

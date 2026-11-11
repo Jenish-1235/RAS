@@ -83,14 +83,23 @@ type Split struct {
 	CandidateSpec Spec
 }
 
+// RunsNothing reports whether the split says the workload should not run.
+func (s Split) RunsNothing() bool { return s.Stable == "" && s.Candidate == "" }
+
 // Spec is how one version of a service runs, for a target made of machines.
 // It is what the service's manifest says, with the port the platform gave
 // the service. A zero Spec says nothing: the target runs the version the
 // way it was set up to.
 type Spec struct {
-	Port     int       // the port the version answers on inside its container
-	HostPort int       // the port of each machine the platform gave the service
-	Health   string    // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
+	Port     int      // the port the version answers on inside its container
+	HostPort int      // the port of each machine the platform gave the service
+	Health   string   // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
+	Command  []string // what its image is started with, when not the image's own command
+	// Data is a folder inside its container that must outlive every
+	// version: what it holds is never removed by a release, a rollback or a
+	// retirement. A target keeps one copy of it, so it can't run such a
+	// workload in more than one place at once.
+	Data     string
 	Settings []Setting // the environment it runs with
 	// Secrets names what its environment must also hold. The target keeps
 	// their values, RAS never sees them, and a version is rejected where

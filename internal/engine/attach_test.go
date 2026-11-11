@@ -257,11 +257,17 @@ func TestAVersionsSettingsReachItsTargetWithEveryAddressTheStageCanGive(t *testi
 			{Name: "CATALOG_ADDR", From: "catalog"},
 			{Name: "API_KEY", Secret: true},
 		}}
-	r, err := e.PushVersion(ctx, ci, build, start)
+	// The catalog the cart calls is live first, or the cart would wait for it.
+	catalog, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.0.0", Ref: "catalog-img"}, start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.FastForward(ctx, r.ID, start, &you)
+	now, _ := e.FastForward(ctx, catalog.ID, start, &you)
+	r, err := e.PushVersion(ctx, ci, build, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, now, &you)
 
 	want := driver.Spec{Port: 7070, HostPort: 20001, Secrets: []string{"API_KEY"}, Settings: []driver.Setting{
 		{Name: "LOG_LEVEL", Value: "info"},
@@ -288,6 +294,67 @@ func TestAVersionIsRefusedWhenAStageCannotGiveItAnAddressItAsksFor(t *testing.T)
 	} {
 		build := engine.Version{Service: "cart", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 7070}, Settings: settings}
 		if _, err := e.PushVersion(context.Background(), ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want a refusal about %q", err, want)
+		}
+	}
+}
+
+func TestAStageWaitsUntilWhatTheServiceDependsOnIsLiveThere(t *testing.T) {
+	staging := &scripted{}
+	e := shopOn(t, staging)
+	ctx := context.Background()
+	needs := []engine.Setting{{Name: "CATALOG_ADDR", From: "catalog"}}
+	cart, err := e.PushVersion(ctx, ci, engine.Version{Service: "cart", Tag: "1.0.0", Ref: "cart-img", Listens: &engine.Listens{Port: 7070}, Settings: needs}, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, cart.ID, start, &you)
+	if len(staging.applied) != 0 {
+		t.Fatalf("cart was started on %+v before the catalog it calls was there", staging.applied)
+	}
+	if _, says := sentence(t, e, start); says != "Waiting for catalog to be live on staging: cart takes its address." {
+		t.Fatalf("says %q, want what it waits for", says)
+	}
+
+	// The catalog arrives in the same push, a moment later. Once it is
+	// live, the cart goes on by itself.
+	catalog, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.0.0", Ref: "catalog-img", Listens: &engine.Listens{Port: 3550}}, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, _ := e.FastForward(ctx, catalog.ID, start, &you)
+	e.FastForward(ctx, cart.ID, now, &you)
+	if got := staging.last(); got.Stable != "cart-img" {
+		t.Fatalf("staging was last told %+v, want the cart, after the catalog", got)
+	}
+
+	// Two services that each need the other could never start.
+	back := []engine.Setting{{Name: "CART_ADDR", From: "cart"}}
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.1.0", Ref: "catalog-img-2", Listens: &engine.Listens{Port: 3550}, Settings: back}, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "neither could start first") {
+		t.Fatalf("got %v, want a version that closes a circle refused", err)
+	}
+}
+
+func TestAVersionsCommandAndDataReachItsTargetAndAreBounded(t *testing.T) {
+	staging := &scripted{}
+	e := shopOn(t, staging)
+	ctx := context.Background()
+	build := engine.Version{Service: "cart", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 6379}, Command: []string{"redis-server", "--appendonly", "yes"}, Data: "/data"}
+	r, err := e.PushVersion(ctx, ci, build, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, start, &you)
+	if got := staging.last().StableSpec; got.Data != "/data" || len(got.Command) != 3 {
+		t.Fatalf("staging was told %+v, want the command and the data folder", got)
+	}
+	for want, bad := range map[string]engine.Version{
+		"data is a folder":     {Data: "data"},
+		"at most 32 words":     {Command: make([]string, 33)},
+		"data is a folder ins": {Data: "/data/../etc"},
+	} {
+		bad.Service, bad.Tag, bad.Ref, bad.Listens = "cart", "2.0.0", "img", &engine.Listens{Port: 6379}
+		if _, err := e.PushVersion(ctx, ci, bad, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want a refusal about %q", err, want)
 		}
 	}

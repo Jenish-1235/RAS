@@ -48,7 +48,7 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 
 	if st.Status == StagePending {
-		if e.reverting(r.Service) || soakLeft(r, i, now) > 0 || (st.Approval && st.ApprovedBy == "") {
+		if e.reverting(r.Service) || e.awaits(e.state, r, st.Target) != "" || soakLeft(r, i, now) > 0 || (st.Approval && st.ApprovedBy == "") {
 			return false
 		}
 		// A build this target hasn't seen is uploaded now. That is only ever a
@@ -335,7 +335,7 @@ func (e *Engine) spec(service, tag, target string) driver.Spec {
 	if !ok || v.Listens == nil {
 		return driver.Spec{}
 	}
-	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health}
+	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Command: v.Command, Data: v.Data}
 	for _, s := range v.Settings {
 		at, provided := e.cfg.Provides[target][s.From]
 		switch {
@@ -365,6 +365,22 @@ func (e *Engine) ref(service, tag, target string) string {
 		return v.Ref
 	}
 	return tag
+}
+
+// awaits returns a service whose address the release's version takes and
+// which isn't live on target yet, or "". A stage waits for it: a service
+// started before what it depends on would only fail. So one push that
+// brings a database, a bridge and an app comes up in that order.
+func (e *Engine) awaits(s *state, r *Release, target string) string {
+	for _, setting := range r.Version.Settings {
+		if _, provided := e.cfg.Provides[target][setting.From]; setting.From == "" || provided {
+			continue
+		}
+		if s.live[driver.Workload{Target: target, Service: setting.From}] == "" {
+			return setting.From
+		}
+	}
+	return ""
 }
 
 // reverting reports whether a release of the service is still undoing its

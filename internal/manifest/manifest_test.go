@@ -161,3 +161,41 @@ func TestSettingsAreValuesAddressesOrSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestAServiceCanBeAnImageSomeoneElseMade(t *testing.T) {
+	m, err := Parse([]byte("service: redis\nimage: redis:7.4-alpine\ncommand: [redis-server, --appendonly, \"yes\"]\nlistens: {port: 6379}\ndata: /data\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Image != "redis:7.4-alpine" || len(m.Command) != 3 || m.Data != "/data" || m.Build != (Build{}) {
+		t.Fatalf("read %+v", m)
+	}
+	written, err := m.Write()
+	if err != nil || strings.Contains(string(written), "build:") {
+		t.Fatalf("written as:\n%s\n%v\nwant no build for a service that has none", written, err)
+	}
+	// It has nothing in the repository to point at, so only its manifest is needed.
+	found, err := Find(fstest.MapFS{"deps/redis/ras.yaml": file(string(written))})
+	if err != nil || len(found) != 1 || found[0].Service != "redis" {
+		t.Fatalf("found %+v, %v", found, err)
+	}
+
+	least := "service: redis\nlistens: {port: 6379}\n"
+	for content, want := range map[string]string{
+		least: "build.dockerfile",
+		least + "image: redis:7\nbuild: {dockerfile: Dockerfile}\n":                         "not both",
+		least + "image: redis:7\njobs: {migrate: {dockerfile: Dockerfile, when: before}}\n": "not both",
+		least + "image: Redis Latest\n":                                                     "isn't an image's name",
+		least + "image: redis:7\ndata: data\n":                                              "data:",
+		least + "image: redis:7\ndata: /data/../etc\n":                                      "data:",
+	} {
+		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want it to say %s", content, err, want)
+		}
+	}
+	for _, name := range []string{"redis", "redis:7.4-alpine", "hiett/serverless-redis-http:0.0.10", "registry.example.com:5050/team/api:1.2", "redis@sha256:" + strings.Repeat("a", 64)} {
+		if _, err := Parse([]byte(least + "image: " + name + "\n")); err != nil {
+			t.Errorf("%s was refused as an image: %v", name, err)
+		}
+	}
+}

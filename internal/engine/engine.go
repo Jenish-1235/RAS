@@ -97,6 +97,8 @@ type Version struct {
 	Before   []string          `json:"before,omitempty"`   // its parts that every stage runs before it moves traffic: a migration
 	After    []string          `json:"after,omitempty"`    // its parts that every stage runs once it has all the traffic: a test
 	Settings []Setting         `json:"settings,omitempty"` // the environment it runs with, as its manifest says
+	Command  []string          `json:"command,omitempty"`  // what its image is started with, when not the image's own command
+	Data     string            `json:"data,omitempty"`     // a folder inside its container that outlives every version
 	Env      map[string]string `json:"env,omitempty"`      // settings overridden in this build; a drill's faults
 	Drill    bool              `json:"drill,omitempty"`    // deliberately broken, to prove the path catches it
 	PushedAt time.Time         `json:"pushedAt"`

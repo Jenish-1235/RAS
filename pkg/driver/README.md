@@ -16,6 +16,8 @@ The contract between RAS and a deployment target: the ports a driver implements 
 - A `Split` says how each of its two versions runs, in `StableSpec` and `CandidateSpec`, for a target that has to be told: one made of machines. A `Spec` is what the version's manifest says, with the port of each machine the platform gave the service. A zero `Spec` says nothing, and the target runs the version the way it was set up to. A version and the way it runs are never stated apart.
 - A `Spec` carries the version's environment. A `Setting` is a value, or names another service of the platform (`Peer`, with the port the platform gave it): only the target writes that address, because only it knows how its workloads reach each other. `Secrets` names what the target must hold itself; RAS never sees a value, and the target rejects a version where one is missing.
 - A `Job` carries the `Spec` of the version it belongs to, so a migration runs with the settings its service will.
+- `Spec.Data` is a folder that must outlive every version. A target keeps one copy of it and must refuse, with `*Rejected`, to run such a workload in two places at once. `Spec.Command` replaces the image's own command.
+- `Split.RunsNothing` is how a driver tells the empty split, now that a split can't be compared with `==`.
 - It imports the standard library only, and nothing under `internal/`.
 - `Apply` states the split that should exist. Calling it twice with the same split is the same as calling it once, because RAS retries after a timeout or a crash.
 - `Apply` has four answers: nil (the target serves the split), `*Pending` (still moving to it), `*Rejected` (the new version doesn't work there), and any other error (unknown, worth retrying).

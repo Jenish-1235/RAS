@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -42,8 +43,13 @@ func (e *Engine) Drill(ctx context.Context, actor policy.Actor, service, reason 
 // path. A release must never find out at production that a stage has no
 // database to point it at.
 func (e *Engine) settled(svc Service, v Version) error {
-	if len(v.Settings) > maxSettings {
+	switch {
+	case len(v.Settings) > maxSettings:
 		return invalid("A version has at most %d settings.", maxSettings)
+	case len(v.Command) > maxCommand || slices.ContainsFunc(v.Command, func(word string) bool { return len(word) > maxValue }):
+		return invalid("A version's command has at most %d words.", maxCommand)
+	case v.Data != "" && (!path.IsAbs(v.Data) || path.Clean(v.Data) != v.Data || len(v.Data) > maxRef):
+		return invalid("A version's data is a folder inside its container, written in full, such as /data.")
 	}
 	for _, s := range v.Settings {
 		switch {
@@ -59,8 +65,35 @@ func (e *Engine) settled(svc Service, v Version) error {
 				return invalid("%s is the address of %s, which is neither a service RAS gave a port nor something %s provides. Attach it, or say where it is in the target's provides.", s.Name, s.From, st.Name)
 			}
 		}
+		// Each waits for the other to be live before it starts, so
+		// neither ever would.
+		if e.reaches(s.From, v.Service, map[string]bool{}) {
+			return invalid("%s takes the address of %s, which in turn needs %s: neither could start first.", v.Service, s.From, v.Service)
+		}
 	}
 	return nil
+}
+
+// reaches reports whether the newest version of from takes, directly or
+// through others, the address of the service to. The caller holds mu.
+func (e *Engine) reaches(from, to string, seen map[string]bool) bool {
+	if from == to {
+		return true
+	}
+	if seen[from] {
+		return false
+	}
+	seen[from] = true
+	versions := e.state.versions[from]
+	if len(versions) == 0 {
+		return false
+	}
+	for _, s := range versions[len(versions)-1].Settings {
+		if s.From != "" && e.reaches(s.From, to, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 // drillBuild describes the broken copy a drill of service would release.
@@ -88,6 +121,7 @@ func (e *Engine) drillBuild(service string) (Version, error) {
 		Service: service, Tag: fmt.Sprintf("%s-drill.%d", tag, drills), Commit: running.Commit,
 		Artifact: running.Artifact, Parts: running.Parts, Env: svc.Drill.Env, Drill: true,
 		Listens: running.Listens, Before: running.Before, After: running.After, Settings: running.Settings,
+		Command: running.Command, Data: running.Data,
 	}, nil
 }
 

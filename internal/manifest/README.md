@@ -3,7 +3,7 @@
 Reads the file in which a service says what it is: `ras.yaml`, in the service's folder. RAS follows that file and guesses nothing. Layer: core.
 
 ## Owns
-- `Manifest`: one service as its repository describes it: its name, how it is built (`Build`), what must pass first (`Checks`), where it answers (`Listens`), what is run to its end for a release (`Jobs`) and the environment it runs with (`Settings`).
+- `Manifest`: one service as its repository describes it: its name, how it is built (`Build`) or the ready-made image it is (`Image`), what must pass first (`Checks`), where it answers (`Listens`), what is run to its end for a release (`Jobs`), the environment it runs with (`Settings`), what its image is started with (`Command`) and the folder it keeps for good (`Data`).
 - `Parse(raw)`: reads one manifest and checks it. `Manifest.Write()`: the same manifest as the file it is read from.
 - `Located`: a manifest and the folder it was found in. `Dockerfile()`, `Context()` and `JobDockerfile(job)` are its paths from the repository's root.
 - `Find(repo fs.FS)`: every service of a repository: each folder that holds a manifest.
@@ -18,6 +18,8 @@ Reads the file in which a service says what it is: `ras.yaml`, in the service's 
 - A change touches a service when it is to a file in the service's folder or in the folder its build reads. A service built from the whole repository is touched by every change. When what changed can't be told (`changed` is nil), every service is touched.
 - `Before` and `After` are the two moments of a stage a job can run at: before the new version takes traffic, or once it takes all of it.
 - A `Setting` is one of three kinds: a plain value, which may be written as itself (`LOG_LEVEL: info`); `{from: NAME}`, the address of a service or of something the platform provides; or `{secret: true}`, whose value the platform keeps and which never enters the repository or RAS. Naming two kinds at once is refused.
+- A service is built here or is an image someone else made, never both. A ready-made image has nothing in the repository but its manifest, and no jobs.
+- `Data` is a folder inside the container, written in full. What it holds outlives every release, rollback and retirement, and lives on one machine.
 - Names of services, checks and jobs are lower-case letters, digits and dashes, at most 31 characters: they become job names, image names and container names.
 - The package is pure: it reads an `fs.FS` and runs nothing.
 

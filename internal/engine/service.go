@@ -26,6 +26,7 @@ const (
 	// A version's environment is bounded like every other input.
 	maxSettings = 64
 	maxValue    = 4096
+	maxCommand  = 32
 	// maxApplyFailures is how many times in a row a target may refuse a
 	// forward step before the release pauses for a person.
 	maxApplyFailures = 5

@@ -146,6 +146,9 @@ func describe(out io.Writer, found []manifest.Located) {
 	fmt.Fprintf(out, "This repository describes %s.\n\n", count(len(found), "service"))
 	for _, s := range found {
 		does := append(slices.Sorted(maps.Keys(s.Checks)), "build")
+		if s.Image != "" {
+			does[len(does)-1] = "the image " + s.Image
+		}
 		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
 			does = append(does, fmt.Sprintf("%s (%s traffic)", job, s.Jobs[job].When))
 		}

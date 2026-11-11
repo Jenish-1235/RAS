@@ -14,7 +14,7 @@ import (
 type Explanation struct {
 	Sentence string    `json:"sentence"`
 	Brief    string    `json:"brief,omitempty"` // the sentence without the numbers, for a screen that draws them
-	Needs    string    `json:"needs,omitempty"` // "approval" when a person must act
+	Needs    string    `json:"needs,omitempty"` // what it can't go on without: "approval" from a person, "resume", or a "dependency" that isn't live
 	NextAt   time.Time `json:"nextAt,omitzero"` // when it will next move without anyone
 }
 
@@ -48,6 +48,9 @@ func (e *Engine) explain(s *state, r *Release, now time.Time) Explanation {
 	}
 	st := r.Stages[i]
 	if st.Status == StagePending {
+		if needed := e.awaits(s, r, st.Target); needed != "" {
+			return Explanation{Sentence: fmt.Sprintf("Waiting for %s to be live on %s: %s takes its address.", needed, st.Name, r.Service), Needs: "dependency"}
+		}
 		return explainGate(s, r, i, now)
 	}
 

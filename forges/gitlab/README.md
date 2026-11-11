@@ -28,6 +28,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - `Projects` holds a person's token for one command and sends it only to the GitLab. Its calls have a 30 second timeout and read at most 1 MB.
 - `Propose` never writes to the default branch, and never opens a second merge request for a branch that has one open: it returns the one that is there.
 - A build is for the machine its job runs on, and says so with the build arguments `BUILDPLATFORM`, `TARGETOS` and `TARGETARCH`. A Dockerfile that defaults those to another platform would otherwise build an image the job's own machine can't run.
+- A service that is a ready-made image gets a `pin` job in place of a build: it fetches the image and keeps its digest, which is what the release job hands over. A tag is never released, because it can point at something else tomorrow.
 - Only a run that may release logs in to the registry, pushes the image and gets a `release` job. Every other run builds the image and pushes nothing, so a broken Dockerfile is found before the merge.
 - What is released is the image's digest, read back after the push. A tag is never handed to RAS.
 - The image of each of the service's jobs is built in the same job, pushed as `<project image>/<service>/<job>`, and handed over with the service as `-part <job>=<digest>`.

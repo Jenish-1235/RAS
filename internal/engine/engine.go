@@ -147,7 +147,7 @@ type Setting struct {
 	Name   string `json:"name"`
 	Value  string `json:"value,omitempty"`
 	From   string `json:"from,omitempty"`   // a service, or something a target provides: the setting is its address
-	As     string `json:"as,omitempty"`     // how that address is written, with {address} where it goes: "redis://{address}"
+	As     string `json:"as,omitempty"`     // the whole value when the address or secret is a part of it, with {address} or {secret} where it goes
 	Secret string `json:"secret,omitempty"` // the name of a secret the target keeps; its value never reaches RAS
 	// Generate lets the target make the secret when it isn't there yet.
 	// Otherwise a person must have put it there.

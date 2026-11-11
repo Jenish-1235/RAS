@@ -34,6 +34,7 @@ services:
     ports: ["${APP_PORT:-3000}:3000"]
     environment:
       CACHE_URL: redis://cache:6379
+      DATABASE_URL: postgres://shop:${DB_PASSWORD:-shop}@db/shop
       ORIGIN: ${ORIGIN:-http://localhost:${APP_PORT:-3000}}
       REGION: ${REGION}
       SESSION_SECRET: ${SESSION_SECRET:-dev-only}
@@ -55,7 +56,8 @@ services:
   db:
     image: postgres:${PG:-16}
     environment:
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_PASSWORD=${DB_PASSWORD:-shop}
+      - POSTGRES_INITDB_ARGS_KEY=written-out
     volumes:
       - type: volume
         source: db-data
@@ -90,6 +92,7 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 	}
 	want := map[string]manifest.Setting{
 		"CACHE_URL":      {Value: "redis://cache:6379"},
+		"DATABASE_URL":   {Secret: "db-password", Generate: true, As: "postgres://shop:{secret}@db/shop"},
 		"ORIGIN":         {Value: "http://localhost:3000"},
 		"REGION":         {Value: "eu"},
 		"SESSION_SECRET": {Secret: "session-secret", Generate: true},
@@ -121,7 +124,10 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 	if db.Manifest.Image != "postgres:16" || db.Manifest.Listens.Port != 5432 || db.Manifest.Data != "/var/lib/postgresql/data" {
 		t.Errorf("the database is %+v", db.Manifest)
 	}
-	if asks := strings.Join(db.Asks, "\n"); !strings.Contains(asks, "settings.POSTGRES_PASSWORD") {
+	if got := db.Manifest.Settings["POSTGRES_PASSWORD"]; got != (manifest.Setting{Secret: "db-password", Generate: true}) {
+		t.Errorf("its password is %+v, want the secret the app's address holds too", got)
+	}
+	if asks := strings.Join(db.Asks, "\n"); !strings.Contains(asks, "settings.POSTGRES_INITDB_ARGS_KEY") {
 		t.Errorf("asks:\n%s\nwant a secret written out in the file pointed at", asks)
 	}
 

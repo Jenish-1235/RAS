@@ -341,7 +341,7 @@ func (e *Engine) spec(service, tag, target string) driver.Spec {
 		at, provided := e.cfg.Provides[target][s.From]
 		switch {
 		case s.Secret != "":
-			spec.Secrets = append(spec.Secrets, driver.Secret{Name: s.Name, Key: s.Secret, Generate: s.Generate})
+			spec.Secrets = append(spec.Secrets, driver.Secret{Name: s.Name, Key: s.Secret, Generate: s.Generate, Form: s.As})
 		case s.From == "":
 			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: s.Value})
 		case provided:

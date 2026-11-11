@@ -99,8 +99,9 @@ type Setting struct {
 	// From names a service, or something the platform provides such as a
 	// database: the setting is its address, which the platform knows.
 	From string `yaml:"from,omitempty"`
-	// As is how that address is written when a bare one won't do, with
-	// {address} where it goes: "redis://{address}".
+	// As is the whole value when the address or the secret is only a part
+	// of it, with {address} or {secret} where it goes: "redis://{address}",
+	// "postgres://app:{secret}@db/app".
 	As string `yaml:"as,omitempty"`
 	// Secret names a value the machine keeps. It never enters the
 	// repository or RAS. Two services of one repository that name the same
@@ -237,8 +238,12 @@ func (m Manifest) validate() error {
 			return fmt.Errorf("settings.%s: it is one thing: a value, {from: NAME} or {secret: NAME}", key)
 		case s.Secret == "true" || s.Secret == "false" || (s.Secret != "" && !name.MatchString(s.Secret)):
 			return fmt.Errorf("settings.%s.secret: name the secret, such as {secret: api-key}", key)
-		case s.As != "" && (s.From == "" || strings.Count(s.As, "{address}") != 1):
+		case s.From != "" && s.As != "" && strings.Count(s.As, "{address}") != 1:
 			return fmt.Errorf("settings.%s.as: it says how the address named by from is written, with {address} once, such as redis://{address}", key)
+		case s.Secret != "" && s.As != "" && strings.Count(s.As, "{secret}") != 1:
+			return fmt.Errorf("settings.%s.as: it is the whole value the secret is a part of, with {secret} once, such as postgres://app:{secret}@db/app", key)
+		case s.As != "" && (s.From == "" && s.Secret == "" || strings.ContainsAny(s.As, "\r\n")):
+			return fmt.Errorf("settings.%s.as: it goes with from or secret, on one line", key)
 		case s.Generate && s.Secret == "":
 			return fmt.Errorf("settings.%s.generate: only a secret can be made by the machine", key)
 		case len(s.Value) > maxValue:

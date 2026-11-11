@@ -257,6 +257,7 @@ func TestAVersionsSettingsReachItsTargetWithEveryAddressTheStageCanGive(t *testi
 			{Name: "REDIS_ADDR", From: "redis"},
 			{Name: "CATALOG_ADDR", From: "catalog"},
 			{Name: "API_KEY", Secret: "api-key", Generate: true},
+			{Name: "DATABASE_URL", Secret: "db-password", As: "postgres://cart:{secret}@db/cart"},
 		}}
 	// The catalog the cart calls is live first, or the cart would wait for it.
 	catalog, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.0.0", Ref: "catalog-img"}, start)
@@ -271,13 +272,19 @@ func TestAVersionsSettingsReachItsTargetWithEveryAddressTheStageCanGive(t *testi
 	e.FastForward(ctx, r.ID, now, &you)
 
 	// The cart was attached without a project, so its secrets are its own.
-	want := driver.Spec{Port: 7070, HostPort: 20001, Owner: "cart", Secrets: []driver.Secret{{Name: "API_KEY", Key: "api-key", Generate: true}}, Settings: []driver.Setting{
+	want := driver.Spec{Port: 7070, HostPort: 20001, Owner: "cart", Settings: []driver.Setting{
 		{Name: "LOG_LEVEL", Value: "info"},
 		// What the stage provides is written out. Another service is left
 		// to the target, with the port the platform gave it.
 		{Name: "REDIS_ADDR", Value: "redis.internal:6379"},
 		{Name: "CATALOG_ADDR", Peer: "catalog", PeerPort: 20000},
 	}}
+	// A secret is only named. One that is a part of a larger value goes
+	// with that value, for the target to write.
+	want.Secrets = []driver.Secret{
+		{Name: "API_KEY", Key: "api-key", Generate: true},
+		{Name: "DATABASE_URL", Key: "db-password", Form: "postgres://cart:{secret}@db/cart"},
+	}
 	if got := staging.last().StableSpec; !reflect.DeepEqual(got, want) {
 		t.Fatalf("staging was told %+v, want %+v", got, want)
 	}
@@ -418,9 +425,11 @@ func TestAnAddressCanBeWrittenInTheFormItsSettingNeeds(t *testing.T) {
 		t.Fatalf("staging was told %+v, want %+v", got, want)
 	}
 	for want, bad := range map[string]engine.Version{
-		"says how an address is written": {Settings: []engine.Setting{{Name: "X", Value: "v", As: "{address}"}}},
-		"has {address} once":             {Settings: []engine.Setting{{Name: "X", From: "redis", As: "redis://"}}},
-		"goes with a health path":        {Listens: &engine.Listens{Port: 1, Expect: "Hello"}},
+		"says how its value is written": {Settings: []engine.Setting{{Name: "X", Value: "v", As: "{address}"}}},
+		"has {address} once":            {Settings: []engine.Setting{{Name: "X", From: "redis", As: "redis://"}}},
+		"has {secret} once":             {Settings: []engine.Setting{{Name: "X", Secret: "db-password", As: "postgres://{address}"}}},
+		"on one line":                   {Settings: []engine.Setting{{Name: "X", Secret: "db-password", As: "{secret}\nY=1"}}},
+		"goes with a health path":       {Listens: &engine.Listens{Port: 1, Expect: "Hello"}},
 	} {
 		bad.Service, bad.Tag, bad.Ref = "cart", "2.0.0", "img"
 		if bad.Listens == nil {

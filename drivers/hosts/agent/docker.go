@@ -300,14 +300,14 @@ func (d Docker) secrets(service string, how hosts.Container) (string, error) {
 	}
 	var lines strings.Builder
 	for _, s := range how.Secrets {
-		if !envName.MatchString(s.Name) || !secretName.MatchString(s.Key) {
+		if !envName.MatchString(s.Name) || !secretName.MatchString(s.Key) || strings.ContainsAny(s.Form, "\r\n") {
 			return "", fmt.Errorf("%s has a secret named %q for %q, which can't be kept", service, s.Key, s.Name)
 		}
 		value, err := kept(filepath.Join(dir, how.Owner, s.Key), s.Generate)
 		if err != nil {
 			return "", fmt.Errorf("%s needs the secret %s: %w", service, s.Key, err)
 		}
-		fmt.Fprintf(&lines, "%s=%s\n", s.Name, value)
+		fmt.Fprintf(&lines, "%s=%s\n", s.Name, s.Written(value))
 	}
 	starting := filepath.Join(dir, ".starting")
 	if err := os.MkdirAll(starting, 0o700); err != nil {

@@ -209,12 +209,16 @@ release: on-request
 listens: {port: 3000, health: /shop, expect: Master Shop}
 settings:
   REDIS_URL: {from: redis, as: "redis://{address}/0"}
+  DATABASE_URL: {secret: db-password, generate: true, as: "postgres://shop:{secret}@db/shop"}
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m.Release != OnRequest || m.Listens.Expect != "Master Shop" || m.Settings["REDIS_URL"] != (Setting{From: "redis", As: "redis://{address}/0"}) {
 		t.Fatalf("read %+v", m)
+	}
+	if got := m.Settings["DATABASE_URL"]; got != (Setting{Secret: "db-password", Generate: true, As: "postgres://shop:{secret}@db/shop"}) {
+		t.Fatalf("read %+v, want a secret and the value it is a part of", got)
 	}
 	staged, err := Parse([]byte("service: shop\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 3000}\njobs: {load: {dockerfile: Dockerfile.load, when: after, on: [staging]}}\n"))
 	if err != nil || len(staged.Jobs["load"].On) != 1 || staged.Jobs["load"].On[0] != "staging" {
@@ -227,6 +231,8 @@ settings:
 		least + "listens: {port: 3000}\nrelease: sometimes\n":                                                          "release:",
 		least + "listens: {port: 3000}\nsettings:\n  X: {value: v, as: \"{address}\"}\n":                               "settings.X.as",
 		least + "listens: {port: 3000}\nsettings:\n  X: {from: redis, as: \"redis://\"}\n":                             "settings.X.as",
+		least + "listens: {port: 3000}\nsettings:\n  X: {secret: db-password, as: \"postgres://{address}\"}\n":         "settings.X.as",
+		least + "listens: {port: 3000}\nsettings:\n  X: {secret: db-password, as: \"a={secret}\\nB={secret}\"}\n":      "settings.X.as",
 	} {
 		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want it to name %s", content, err, want)

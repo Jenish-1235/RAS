@@ -90,8 +90,8 @@ func (e *Engine) settled(svc Service, v Version) error {
 			return invalid("%q can't be a setting: it is named like an environment variable, and its value has at most %d characters.", s.Name, maxValue)
 		case s.Value != "" && (s.From != "" || s.Secret != ""), s.From != "" && s.Secret != "":
 			return invalid("The setting %s is one thing: a value, the address of something, or a secret.", s.Name)
-		case s.As != "" && (s.From == "" || strings.Count(s.As, driver.Placeholder) != 1 || len(s.As) > maxValue):
-			return invalid("The setting %s says how an address is written, so it names one with from and has %s once.", s.Name, driver.Placeholder)
+		case s.As != "" && !written(s):
+			return invalid("The setting %s says how its value is written, so it names an address with from and has %s once, or a secret and has %s once, on one line.", s.Name, driver.Placeholder, driver.SecretPlaceholder)
 		case s.Secret != "" && !shortName.MatchString(s.Secret), s.Generate && s.Secret == "":
 			return invalid("The setting %s names its secret in lower-case letters, digits and dashes, and only a secret can be made by the target.", s.Name)
 		case s.From == "" || s.From == v.Service:
@@ -109,6 +109,17 @@ func (e *Engine) settled(svc Service, v Version) error {
 		}
 	}
 	return nil
+}
+
+// written reports whether a setting's As can be followed: it is one line
+// with the place of the address the setting names, or of its secret, once.
+func written(s Setting) bool {
+	place := driver.Placeholder
+	if s.Secret != "" {
+		place = driver.SecretPlaceholder
+	}
+	named := s.From != "" || s.Secret != ""
+	return named && strings.Count(s.As, place) == 1 && len(s.As) <= maxValue && !strings.ContainsAny(s.As, "\r\n")
 }
 
 // keptOnOne says what ties a version to one machine, or "": data on that

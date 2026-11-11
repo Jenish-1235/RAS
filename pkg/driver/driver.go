@@ -123,7 +123,14 @@ type Secret struct {
 	// needed. Otherwise a person must have put it there, and a version is
 	// rejected where it is missing.
 	Generate bool
+	// Form is the whole value when the secret is only a part of it, with
+	// {secret} where it goes: "postgres://app:{secret}@db/app". The target
+	// writes it, so the secret still never leaves the target.
+	Form string
 }
+
+// SecretPlaceholder is where a secret goes in its Form.
+const SecretPlaceholder = "{secret}"
 
 // Setting is one entry of a version's environment: a value, or the
 // address of another service of the platform. Only the target can write

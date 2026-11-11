@@ -28,7 +28,7 @@ Reads a repository and drafts the manifest of each service that has none. What R
 - A Compose service is called `<repository>-<its name>` and keeps its Compose name as its `alias`, because a name such as `db` means something only inside its repository. The one built from the root alone is called what the repository is.
 - A built service's manifest goes in the folder it is built from, or beside its Dockerfile when other services are built from that folder too. A service with no folder of its own (only an image, or a build it shares) goes in `ras/<its name>`, and one that shares a build gets no checks.
 - A port comes from what the Compose file publishes or exposes, then from where its other services call it, then the Dockerfile, then what a well-known image listens on (`wellKnown`). A built service with none is drafted as answering on no port.
-- A setting whose whole value is a variable named like a secret becomes a secret: made by the machine when Compose had a fallback, put there by a person when it had none. A secret written out in the file is kept and asked about, so the services that share it still agree.
+- A setting whose whole value is a variable named like a secret becomes a secret: made by the machine when Compose had a fallback, put there by a person when it had none. A secret written out in the file is kept and asked about, so the services that share it still agree. A secret inside a larger value, such as a database's address, is drafted with `as`.
 - The package is pure: it reads an `fs.FS`, and runs nothing.
 
 ## Connections

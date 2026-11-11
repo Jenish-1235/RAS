@@ -449,14 +449,18 @@ func TestASecretEachMachineMakesForItselfIsRefusedOnSeveralMachines(t *testing.T
 func TestAnAddressIsWrittenTheWayItsSettingAsksAndHealthExpectsItsText(t *testing.T) {
 	f := newFleet()
 	bridge := driver.Workload{Target: "vms", Service: "bridge"}
-	said := driver.Spec{Port: 80, HostPort: 20001, Health: "/", Expect: "Welcome", Settings: []driver.Setting{
+	said := driver.Spec{Port: 80, HostPort: 20001, Health: "/", Expect: "Welcome", Owner: "7", Settings: []driver.Setting{
 		{Name: "CONNECTION", Peer: "redis", PeerPort: 20000, Form: "redis://{address}/0"},
-	}}
+	}, Secrets: []driver.Secret{{Name: "DATABASE_URL", Key: "db-password", Form: "postgres://app:{secret}@db/app"}}}
 	f.Sync("a", Report{})
 	_ = f.Apply(context.Background(), bridge, driver.Split{Stable: "v1", StableSpec: said})
 	order := f.Sync("a", Report{}).Services["bridge"]
 	if got := order.Container.Env["CONNECTION"]; got != "redis://ras-host:20000/0" {
 		t.Fatalf("CONNECTION = %q, want the address written as asked", got)
+	}
+	// A secret is written into its value on the host, where it is kept.
+	if got := order.Container.Secrets[0]; got != (Secret{Name: "DATABASE_URL", Key: "db-password", Form: "postgres://app:{secret}@db/app"}) {
+		t.Fatalf("the host was told %+v, want the secret's name and the value it is a part of", got)
 	}
 	if order.Health != "http://127.0.0.1:20001/" || order.Expect != "Welcome" {
 		t.Fatalf("health is asked at %q for %q, want the page and its text", order.Health, order.Expect)

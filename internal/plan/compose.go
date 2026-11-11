@@ -505,15 +505,28 @@ func (c composed) port(local string, s composeService, dockerfile, image string)
 func (c composed) setting(value string) (setting manifest.Setting, why, question string) {
 	resolved, missing := filled(value, c.env)
 	name := alone(value)
+	// A secret may be only a part of the value, as a password is of a
+	// database's address. The machine that keeps it writes it in.
+	if inside := variable.FindAllStringSubmatch(value, -1); name == "" && len(inside) == 1 && looksSecret.MatchString(inside[0][1]) {
+		if as := strings.Replace(value, inside[0][0], "{secret}", 1); !strings.Contains(as, "${") {
+			return manifest.Setting{Secret: secretName(inside[0][1]), Generate: len(missing) == 0, As: as}, "the secret " + inside[0][1] + " is a part of its value, so the machine that keeps it writes it in", ""
+		}
+	}
 	// A value that is nothing but one variable is taken from where Compose
 	// runs. One named like a secret is a secret there too.
-	switch secret := strings.Trim(unnamed.ReplaceAllString(strings.ToLower(name), "-"), "-"); {
+	switch {
 	case looksSecret.MatchString(name) && len(missing) > 0:
-		return manifest.Setting{Secret: secret}, "Compose takes it from where it runs and its name says it is a secret, so a person puts it on the machine", ""
+		return manifest.Setting{Secret: secretName(name)}, "Compose takes it from where it runs and its name says it is a secret, so a person puts it on the machine", ""
 	case looksSecret.MatchString(name):
-		return manifest.Setting{Secret: secret, Generate: true}, "its name says it is a secret, and the value Compose falls back to is for a developer's machine, so each machine makes its own", ""
+		return manifest.Setting{Secret: secretName(name), Generate: true}, "its name says it is a secret, and the value Compose falls back to is for a developer's machine, so each machine makes its own", ""
 	case len(missing) > 0:
 		return manifest.Setting{}, "", fmt.Sprintf("%s takes %s from where Compose runs and gives no value. Give the value, or name it as a secret.", c.file, strings.Join(missing, ", "))
 	}
 	return manifest.Setting{Value: resolved}, "", ""
+}
+
+// secretName is what the secret behind a variable is called: DB_PASSWORD
+// is db-password.
+func secretName(variable string) string {
+	return strings.Trim(unnamed.ReplaceAllString(strings.ToLower(variable), "-"), "-")
 }

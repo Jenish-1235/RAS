@@ -49,6 +49,16 @@ type Secret struct {
 	Name     string `json:"name"`               // the environment variable it becomes
 	Key      string `json:"key"`                // what the host knows it by, under its owner
 	Generate bool   `json:"generate,omitempty"` // whether the host may make it; otherwise a person put it there
+	Form     string `json:"form,omitempty"`     // the whole value when the secret is a part of it, with {secret} where it goes
+}
+
+// Written returns what the container is given: the secret, or the larger
+// value it is a part of.
+func (s Secret) Written(value string) string {
+	if s.Form == "" {
+		return value
+	}
+	return strings.ReplaceAll(s.Form, driver.SecretPlaceholder, value)
 }
 
 // Network is the start of the name of the Docker network a service that
@@ -214,7 +224,7 @@ func described(spec driver.Spec) Run {
 		how.Publish, health = []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, fmt.Sprintf("tcp://127.0.0.1:%d", spec.HostPort)
 	}
 	for _, s := range spec.Secrets {
-		how.Secrets = append(how.Secrets, Secret{Name: s.Name, Key: s.Key, Generate: s.Generate})
+		how.Secrets = append(how.Secrets, Secret{Name: s.Name, Key: s.Key, Generate: s.Generate, Form: s.Form})
 	}
 	for _, s := range spec.Settings {
 		if how.Env == nil {

@@ -137,6 +137,7 @@ settings:
   SELF_URL: { from: cart, as: "http://{address}" }        # its own address, for its tests
   PAYMENT_KEY: { secret: payment-key }                    # a person puts it on the machine
   TOKEN_SECRET: { secret: token-secret, generate: true }  # the machine makes it, once
+  DATABASE_URL: { secret: db-password, generate: true, as: "postgres://cart:{secret}@db/cart" }  # a secret inside a larger value
 ```
 
 A service that is a ready-made image names it in place of a build, and may say what it is started with and which folder it keeps:

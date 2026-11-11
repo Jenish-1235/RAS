@@ -666,6 +666,17 @@ func TestASecretAPersonMustProvideIsNeverMadeAndItsValueNeverShown(t *testing.T)
 	if _, secrets, err := starting(t, docker, "shop", how); err != nil || secrets != "PAYMENT_KEY=sk_live_not-shown-anywhere\n" {
 		t.Fatalf("shop got %q, %v; want the value the person put there", secrets, err)
 	}
+
+	// A secret that is a part of a larger value is written into it here,
+	// on the machine that keeps it.
+	how.Secrets[0].Form = "https://shop:{secret}@pay.example.com"
+	if _, secrets, err := starting(t, docker, "shop", how); err != nil || secrets != "PAYMENT_KEY=https://shop:sk_live_not-shown-anywhere@pay.example.com\n" {
+		t.Fatalf("shop got %q, %v; want the secret inside the value it is a part of", secrets, err)
+	}
+	how.Secrets[0].Form = "{secret}\nADMIN=1"
+	if _, _, err := starting(t, docker, "shop", how); err == nil {
+		t.Fatal("a value of two lines was written, which would set a second entry of the environment")
+	}
 	if err := os.WriteFile(want, []byte("two\nlines\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Runs once, as root, when the machine first boots: a plain server with
+# Docker and systemd, like bare metal. RAS's agent is put on it by hand, the
+# way an operator would on real hardware.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+# The public address is attached a few seconds after boot. Wait for the one
+# this machine is named after before asking anything of the internet.
+want=$(echo "${host}" | sed 's/\.sslip\.io$//; s/-/./g')
+for _ in $(seq 1 60); do
+  [ "$(curl -fsS --max-time 5 https://checkip.amazonaws.com || true)" = "$want" ] && break
+  sleep 5
+done
+
+retry() { for _ in 1 2 3 4 5; do "$@" && return 0; sleep 10; done; return 1; }
+
+retry apt-get update -y
+retry apt-get install -y curl ca-certificates docker.io
+hostnamectl set-hostname "$(echo "${host}" | cut -d. -f1)"
+
+touch /var/lib/ras-lab-ready

@@ -1,0 +1,39 @@
+#!/bin/bash
+# Runs once, as root, when the machine first boots: GitLab with its container
+# registry, plus Docker and the runner program. The runner is registered by
+# hand afterwards, on this machine, so its token never leaves it.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+# The public address is attached a few seconds after boot. Wait for the one
+# this machine is named after before asking anything of the internet.
+want=$(echo "${host}" | sed 's/\.sslip\.io$//; s/-/./g')
+for _ in $(seq 1 60); do
+  [ "$(curl -fsS --max-time 5 https://checkip.amazonaws.com || true)" = "$want" ] && break
+  sleep 5
+done
+
+retry() { for _ in 1 2 3 4 5; do "$@" && return 0; sleep 10; done; return 1; }
+
+retry apt-get update -y
+retry apt-get install -y curl ca-certificates tzdata perl docker.io
+
+# What GitLab is told before it is installed, so its first start is the real one.
+install -d -m 755 /etc/gitlab
+cat > /etc/gitlab/gitlab.rb <<'RB'
+external_url 'https://${host}'
+registry_external_url 'https://${host}:5050'
+letsencrypt['enable'] = true
+# A lab has no one to page.
+prometheus_monitoring['enable'] = false
+RB
+
+curl -fsSL --retry 5 -o /tmp/gitlab-repo.sh https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh
+bash /tmp/gitlab-repo.sh
+retry apt-get install -y gitlab-ce
+
+curl -fsSL --retry 5 -o /tmp/runner-repo.sh https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh
+bash /tmp/runner-repo.sh
+retry apt-get install -y gitlab-runner
+
+touch /var/lib/ras-lab-ready

@@ -474,3 +474,23 @@ func TestAJobRunsOnlyOnTheStagesItNamesAndAServiceCanAskForItsOwnAddress(t *test
 		t.Fatalf("got %v, want a job on a stage that doesn't exist refused, not silently never run", err)
 	}
 }
+
+func TestAServiceCanGoThroughOnlySomeOfThePlatformsStages(t *testing.T) {
+	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
+	attached, err := e.Attach(you, []engine.Service{{Name: "store", Stages: []string{"staging"}}}, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := attached[0].Path; len(got) != 1 || got[0].Name != "staging" || len(got[0].Steps) == 0 {
+		t.Fatalf("path = %+v, want only staging, as the platform describes it", got)
+	}
+	own := []engine.StageSpec{{Name: "production", Target: "production", Steps: []engine.Step{{Weight: 100}}}}
+	for want, service := range map[string]engine.Service{
+		"edge isn't a stage of the platform's path": {Name: "mail", Stages: []string{"staging", "edge"}},
+		"not both": {Name: "mail", Stages: []string{"staging"}, Path: own},
+	} {
+		if _, err := e.Attach(you, []engine.Service{service}, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want a refusal about %q", err, want)
+		}
+	}
+}

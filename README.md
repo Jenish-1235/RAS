@@ -184,6 +184,8 @@ On a host, a service runs as the container `ras-<service>` on a Docker network c
 
 A secret never enters the repository or RAS. The machine keeps it in `/etc/ras/secrets`, under the project that names it, so two services of one repository that name the same secret get the same value and no other repository can reach it. With `generate: true` the machine makes the secret the first time it is needed. Without it a person must have put the value there, and a version is refused where it is missing. A secret a machine makes is that machine's own, so a service that has one is refused on a stage with several machines, as a service that keeps data is.
 
+A repository whose services belong on some stages only says which: `ras attach -stages staging,canary`.
+
 Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
 
 ### Pipelines without a stored secret

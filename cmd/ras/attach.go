@@ -34,6 +34,7 @@ const proposed = "ras/describe-services"
 func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
 	dir := flags.String("dir", ".", "a checkout of the repository")
+	only := flags.String("stages", "", "the stages of the platform's path these services go through, separated by commas, when not all of them")
 	draft := flags.Bool("draft", false, "open a merge request with a manifest for each service that has none, in a repository that already describes some")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -82,9 +83,13 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	origin := &engine.Origin{ID: project.ID, Path: project.Path}
+	var stagesOf []string
+	if *only != "" {
+		stagesOf = strings.Split(*only, ",")
+	}
 	services := make([]engine.Service, len(found))
 	for i, s := range found {
-		services[i] = engine.Service{Name: s.Service, Origin: origin}
+		services[i] = engine.Service{Name: s.Service, Origin: origin, Stages: stagesOf}
 	}
 	var reply struct{ Services []engine.Service }
 	in := map[string][]engine.Service{"services": services}

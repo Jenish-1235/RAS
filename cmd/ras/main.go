@@ -42,8 +42,10 @@ In any repository: what its services are
   ras plan -pipeline gitlab     writes the pipeline the manifests describe (needs RAS_URL and a token)
 
 Put a repository under RAS (needs RAS_URL, RAS_TOKEN and your own GITLAB_TOKEN)
-  ras attach [-dir .]           tells RAS about each service the repository describes and makes the
-                                project's pipeline RAS's; nothing is written to the repository
+  ras attach [-dir .] [-stages staging,canary]
+                                tells RAS about each service the repository describes and makes the
+                                project's pipeline RAS's; a repository that describes none gets a
+                                merge request with a manifest RAS drafted for each service
 
 In a pipeline (needs RAS_URL and RAS_TOKEN, or the job's RAS_ID_TOKEN): the whole release step
   ras release -service links [-dir .] [-tag 1.4.0] [-wait]

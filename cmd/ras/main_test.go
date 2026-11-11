@@ -526,6 +526,14 @@ func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testin
 			t.Fatal("the person's forge token was sent to RAS")
 		}
 	}
+
+	// A repository whose services belong on some stages only says which.
+	if _, err := say(t, "attach", "-dir", dir, "-stages", "staging,canary"); err != nil {
+		t.Fatal(err)
+	}
+	if got := server.attached[0].Stages; !slices.Equal(got, []string{"staging", "canary"}) {
+		t.Fatalf("RAS was told the stages %v, want staging and canary", got)
+	}
 }
 
 func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesNothingElse(t *testing.T) {

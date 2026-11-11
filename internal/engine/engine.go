@@ -59,7 +59,11 @@ type Service struct {
 	Owner     string      `json:"owner,omitempty"`
 	ReleaseOn string      `json:"releaseOn,omitempty"` // "push" (the default) or "manual"
 	Path      []StageSpec `json:"path,omitempty"`      // the platform's path when left out
-	Origin    *Origin     `json:"origin,omitempty"`    // the project it is built from, when a forge builds it
+	// Stages names the stages of the platform's path the service goes
+	// through, when not all of them. A service that keeps data runs on
+	// stages that have one machine, and names those.
+	Stages []string `json:"stages,omitempty"`
+	Origin *Origin  `json:"origin,omitempty"` // the project it is built from, when a forge builds it
 	// Port is the port of every machine the platform gave the service when
 	// it was attached. Two services never share one, so both may listen on
 	// 8080 inside their containers.
@@ -248,6 +252,14 @@ func (s Service) withDefaults(platform []StageSpec, hasMeter func(target string)
 	}
 	if len(s.Path) == 0 {
 		s.Path = platform
+		if len(s.Stages) > 0 {
+			s.Path = nil
+			for _, st := range platform {
+				if slices.Contains(s.Stages, st.Name) {
+					s.Path = append(s.Path, st)
+				}
+			}
+		}
 	}
 	s.Path = slices.Clone(s.Path)
 	for i := range s.Path {

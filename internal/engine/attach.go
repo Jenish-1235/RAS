@@ -109,6 +109,14 @@ func (e *Engine) port(service string) (int, error) {
 // resolve fills in what a service left out and checks that its path can
 // work on the targets RAS has.
 func (e *Engine) resolve(s Service) (Service, error) {
+	if len(s.Stages) > 0 && len(s.Path) > 0 {
+		return Service{}, fmt.Errorf("service %s: it names stages of the platform's path or a path of its own, not both", s.Name)
+	}
+	for _, stage := range s.Stages {
+		if !slices.ContainsFunc(e.cfg.Path, func(st StageSpec) bool { return st.Name == stage }) {
+			return Service{}, fmt.Errorf("service %s: %s isn't a stage of the platform's path", s.Name, stage)
+		}
+	}
 	hasDriver := func(t string) bool { return e.cfg.Drivers[t] != nil }
 	hasMeter := func(t string) bool { return e.cfg.Meters[t] != nil }
 	s = s.withDefaults(e.cfg.Path, hasMeter)

@@ -51,6 +51,16 @@ func (e *Engine) settled(svc Service, v Version) error {
 	case v.Data != "" && (!path.IsAbs(v.Data) || path.Clean(v.Data) != v.Data || len(v.Data) > maxRef):
 		return invalid("A version's data is a folder inside its container, written in full, such as /data.")
 	}
+	// What one machine keeps for a service, several would each keep
+	// differently. A stage that has several is known now, so the build is
+	// refused now, not after the stages before it have switched.
+	if what := v.keptOnOne(); what != "" {
+		for _, st := range svc.Path {
+			if n := e.machines(st.Target); n > 1 {
+				return invalid("%s has %s, and %s has %d machines, which would each have their own. It can run where a stage has one machine.", v.Service, what, st.Name, n)
+			}
+		}
+	}
 	for _, s := range v.Settings {
 		switch {
 		case !settingName.MatchString(s.Name) || len(s.Value) > maxValue:
@@ -74,6 +84,34 @@ func (e *Engine) settled(svc Service, v Version) error {
 		}
 	}
 	return nil
+}
+
+// keptOnOne says what ties a version to one machine, or "": data on that
+// machine's disk, or a secret that machine makes for itself.
+func (v Version) keptOnOne() string {
+	switch {
+	case v.Data != "":
+		return "data on disk"
+	case slices.ContainsFunc(v.Settings, func(s Setting) bool { return s.Generate }):
+		return "a secret each machine makes for itself"
+	}
+	return ""
+}
+
+// machines is how many machines of a target are online, or 0 for a target
+// that isn't made of machines.
+func (e *Engine) machines(target string) int {
+	inventory, ok := e.cfg.Drivers[target].(driver.Inventory)
+	if !ok {
+		return 0
+	}
+	online := 0
+	for _, host := range inventory.Hosts() {
+		if host.Online {
+			online++
+		}
+	}
+	return online
 }
 
 // reaches reports whether the newest version of from takes, directly or

@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,37 @@ func TestAJoinCodeRunsOutAndAnInviteIsRefusedWhereItCannotWork(t *testing.T) {
 	for _, actor := range []policy.Actor{ci, agent} {
 		if _, err := e.Invite(actor, "vms", "", strings.Repeat("e", 64), start); !isKind(err, engine.Denied) {
 			t.Errorf("%s added a machine: %v", actor.Name, err)
+		}
+	}
+}
+
+func TestABuildTiedToOneMachineIsRefusedAtOnceWhereAStageHasSeveral(t *testing.T) {
+	fleet := hosts.New(nil, "", func() time.Time { return start })
+	e, err := engine.New(engine.Config{
+		Path:   []engine.StageSpec{{Name: "production", Target: "vms", Steps: []engine.Step{{Weight: 100}}}},
+		Actors: []policy.Actor{you, ci}, Ledger: ledger.Memory(), Drivers: map[string]driver.Driver{"vms": fleet},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Attach(you, []engine.Service{{Name: "store"}}, start); err != nil {
+		t.Fatal(err)
+	}
+	keeps := engine.Version{Service: "store", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 6379}, Data: "/data"}
+	makes := engine.Version{Service: "store", Tag: "1.0.1", Ref: "img", Listens: &engine.Listens{Port: 6379},
+		Settings: []engine.Setting{{Name: "TOKEN", Secret: "token", Generate: true}}}
+
+	// One machine: both are taken.
+	fleet.Sync("a", hosts.Report{})
+	if _, err := e.PushVersion(context.Background(), ci, keeps, start); err != nil {
+		t.Fatalf("a build that keeps data was refused on a stage with one machine: %v", err)
+	}
+	// A second machine joins the stage.
+	fleet.Sync("b", hosts.Report{})
+	keeps.Tag = "1.0.2"
+	for want, build := range map[string]engine.Version{"data on disk, and production has 2 machines": keeps, "a secret each machine makes for itself, and production has 2 machines": makes} {
+		if _, err := e.PushVersion(context.Background(), ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want the build refused when it is handed over: %s", err, want)
 		}
 	}
 }

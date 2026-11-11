@@ -1,0 +1,129 @@
+{
+  "listen": "127.0.0.1:7300",
+  "ledger": "ras-ledger.jsonl",
+  "publicUrl": "https://ras.example.com",
+  "cli": "dist",
+  "targets": [
+    {
+      "name": "cloudflare",
+      "kind": "cloudflare-workers",
+      "accountId": "your account ID",
+      "tokenEnv": "CLOUDFLARE_API_TOKEN"
+    },
+    {
+      "name": "vms",
+      "kind": "hosts",
+      "services": {
+        "hello": {
+          "unit": "hello.service",
+          "health": "http://127.0.0.1:8080/api/health"
+        }
+      }
+    }
+  ],
+  "services": [
+    {
+      "name": "links",
+      "path": [
+        {
+          "name": "production",
+          "target": "cloudflare"
+        }
+      ]
+    },
+    {
+      "name": "shop",
+      "owner": "storefront team",
+      "path": [
+        {
+          "name": "production",
+          "target": "cloudflare",
+          "approval": true,
+          "steps": [
+            {
+              "weight": 5,
+              "holdSeconds": 600
+            },
+            {
+              "weight": 25,
+              "holdSeconds": 600
+            },
+            {
+              "weight": 100,
+              "holdSeconds": 600
+            }
+          ],
+          "checks": [
+            {
+              "metric": "error-rate",
+              "max": 1
+            },
+            {
+              "metric": "p95-latency",
+              "maxIncreasePercent": 50,
+              "ignoreBelow": 100
+            }
+          ]
+        }
+      ],
+      "slo": {
+        "availability": 99.9,
+        "p95Ms": 300,
+        "windowDays": 30
+      },
+      "drill": {
+        "env": {
+          "BREAK_LATENCY_MS": "400"
+        }
+      }
+    },
+    {
+      "name": "hello",
+      "owner": "platform team",
+      "releaseOn": "manual",
+      "path": [
+        {
+          "name": "production",
+          "target": "vms",
+          "minRequests": 30,
+          "steps": [
+            {
+              "weight": 25,
+              "holdSeconds": 120
+            },
+            {
+              "weight": 100,
+              "holdSeconds": 120
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "actors": [
+    {
+      "id": "you",
+      "name": "Your name",
+      "kind": "person",
+      "tokenSha256": "run `ras token` and paste the hash here"
+    },
+    {
+      "id": "gitlab-ci",
+      "name": "gitlab-ci",
+      "kind": "ci",
+      "tokenSha256": "a second `ras token`"
+    },
+    {
+      "id": "release-agent",
+      "name": "release-agent",
+      "kind": "agent",
+      "tokenSha256": "a third `ras token`"
+    },
+    {
+      "id": "vm-1",
+      "kind": "host",
+      "target": "vms",
+      "tokenSha256": "a `ras token` for each host"
+    }
+  ]
+}

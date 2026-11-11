@@ -1,0 +1,126 @@
+// Command ras is the whole product in one binary: the engine, the API, the
+// MCP endpoint for agents, the agent that runs on each host, and the
+// command line that talks to them.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/Jenish-1235/ras/first-attempt/internal/config"
+	"github.com/Jenish-1235/ras/first-attempt/internal/ledger"
+)
+
+const usage = `ras: release any system
+
+Run it
+  ras serve -config ras.json    the real thing
+  ras token                     make a token and the hash to put in ras.json
+  ras agent -dir /var/lib/ras   on each host of a hosts target (needs RAS_URL and RAS_AGENT_TOKEN)
+
+In any repository: what its pipeline should run, and why
+  ras plan [-dir .]             reads the code and names its checks and its build
+  ras plan -pipeline gitlab     writes that pipeline for GitLab (needs RAS_URL and a token)
+
+In a pipeline (needs RAS_URL and RAS_TOKEN, or the job's RAS_ID_TOKEN): the whole release step
+  ras release -service links [-dir .] [-tag 1.4.0] [-wait]
+                                packs the build, hands it to RAS, and RAS releases it
+  ras release -service links -image REGISTRY/links@sha256:DIGEST [-part migrate=IMAGE] [-wait]
+                                for a service that runs as a container on hosts; a part is
+                                another image built with it, such as its migration
+
+Use it (needs RAS_TOKEN, and RAS_URL if not http://127.0.0.1:7300)
+  ras status
+  ras drill -service links [-reason "..."]         prove the path catches a broken build
+  ras retire -service links -reason "..."          take a service down everywhere RAS released it
+  ras version push -service links -tag 1.4.0 -ref ID [-commit SHA] [-drill]
+                                for a build something else already uploaded
+  ras adopt -service links -tag 1.3.0 [-ref ID]    record what already runs; deploys nothing
+  ras release start -service links -version 1.4.0 [-reason "..."]
+  ras release approve|pause|resume|rollback|skip-wait RELEASE [-reason "..."]
+  ras rehearse -service links [-version 1.4.0]
+  ras ledger verify FILE        check that no recorded event was changed
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "ras:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	switch args[0] {
+	case "serve":
+		flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+		path := flags.String("config", "ras.json", "settings file")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		settings, err := config.Load(*path)
+		if err != nil {
+			return err
+		}
+		return serveFile(ctx, settings, out)
+	case "token":
+		return token(out)
+	case "agent":
+		return runAgent(ctx, args[1:], out)
+	case "plan":
+		return runPlan(ctx, args[1:], out)
+	case "ledger":
+		if len(args) != 3 || args[1] != "verify" {
+			return fmt.Errorf("usage: ras ledger verify FILE")
+		}
+		count, head, err := ledger.Check(args[2])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Intact: %d events, each one follows the one before it.\nLast event: %s\nKeep that hash somewhere else: it is the only way to tell that events were cut from the end.\n", count, head)
+		return nil
+	case "status", "version", "release", "rehearse", "adopt", "drill", "retire":
+		settings, err := config.ClientFromEnv()
+		if err != nil {
+			return err
+		}
+		return client{settings, out}.run(ctx, args)
+	case "help", "-h", "--help":
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	return fmt.Errorf("unknown command %q; run `ras help`", args[0])
+}
+
+// token prints a new random token and the hash RAS stores for it.
+func token(out io.Writer) error {
+	secret, hash, err := newToken()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Token (give it to the actor, RAS never stores it):\n  %s\n\ntokenSha256 (put this in ras.json):\n  %s\n", secret, hash)
+	return nil
+}
+
+func newToken() (secret, hash string, err error) {
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", fmt.Errorf("make a token: %w", err)
+	}
+	secret = "ras_" + hex.EncodeToString(raw)
+	sum := sha256.Sum256([]byte(secret))
+	return secret, hex.EncodeToString(sum[:]), nil
+}

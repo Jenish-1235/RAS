@@ -1,0 +1,299 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Jenish-1235/ras/first-attempt/drivers/cloudflare"
+	"github.com/Jenish-1235/ras/first-attempt/drivers/hosts"
+	"github.com/Jenish-1235/ras/first-attempt/drivers/hosts/agent"
+	"github.com/Jenish-1235/ras/first-attempt/drivers/simulator"
+	"github.com/Jenish-1235/ras/first-attempt/forges/gitlab"
+	"github.com/Jenish-1235/ras/first-attempt/internal/artifact"
+	"github.com/Jenish-1235/ras/first-attempt/internal/config"
+	"github.com/Jenish-1235/ras/first-attempt/internal/engine"
+	"github.com/Jenish-1235/ras/first-attempt/internal/ledger"
+	"github.com/Jenish-1235/ras/first-attempt/internal/mcp"
+	"github.com/Jenish-1235/ras/first-attempt/internal/policy"
+	"github.com/Jenish-1235/ras/first-attempt/internal/server"
+	"github.com/Jenish-1235/ras/first-attempt/pkg/driver"
+)
+
+const (
+	// tickEvery is how often releases are moved forward.
+	tickEvery = time.Second
+	// observeEvery is how often every service is measured against its promise.
+	// Each reading is two calls to the target's metrics, which are rate limited.
+	observeEvery = 2 * time.Minute
+)
+
+// machine is a host known by its token: which host, of which target.
+type machine struct{ id, target string }
+
+// serveFile wires RAS from a settings file and runs it until ctx ends.
+// This is the one place that knows which concrete type fills which port.
+func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
+	drivers, meters := map[string]driver.Driver{}, map[string]driver.Meter{}
+	kinds, formats := map[string]string{}, map[string]string{}
+	fleets := map[string]*hosts.Fleet{}
+	for _, t := range settings.Targets {
+		kinds[t.Name] = t.Kind
+		switch t.Kind {
+		case "simulator":
+			sim := simulator.New(t.RequestsPerSecond)
+			drivers[t.Name], meters[t.Name] = sim, sim
+		case "cloudflare-workers":
+			if t.AccountID == "" || t.Token == "" {
+				return fmt.Errorf("target %s: a Cloudflare target needs accountId, and tokenEnv naming the variable that holds its API token", t.Name)
+			}
+			cf := cloudflare.New(t.AccountID, t.Token)
+			drivers[t.Name], meters[t.Name], formats[t.Name] = cf, cf, formatWorker
+		case "hosts":
+			var runs map[string]hosts.Run
+			if err := json.Unmarshal(t.Services, &runs); err != nil {
+				return fmt.Errorf("target %s: its services say how each one runs on a host: %w", t.Name, err)
+			}
+			fleet := hosts.New(runs, settings.PublicURL, time.Now)
+			drivers[t.Name], meters[t.Name], fleets[t.Name], formats[t.Name] = fleet, fleet, fleet, formatArchive
+		default:
+			return fmt.Errorf("target %s: unknown kind %q; use simulator, cloudflare-workers or hosts", t.Name, t.Kind)
+		}
+	}
+	var services []engine.Service
+	if err := json.Unmarshal(settings.Services, &services); err != nil {
+		return fmt.Errorf("services in the settings file: %w", err)
+	}
+	var actors []policy.Actor
+	tokens, machines := map[string]policy.Actor{}, map[string]machine{}
+	for _, a := range settings.Actors {
+		switch policy.Kind(a.Kind) {
+		case policy.Person, policy.Agent, policy.CI:
+		case "host":
+			machines[a.TokenSHA256] = machine{id: a.ID, target: a.Target}
+			continue
+		default:
+			return fmt.Errorf("actor %s: unknown kind %q; use person, agent, ci or host", a.ID, a.Kind)
+		}
+		actor := policy.Actor{ID: a.ID, Name: a.Name, Kind: policy.Kind(a.Kind)}
+		actors = append(actors, actor)
+		tokens[a.TokenSHA256] = actor
+	}
+
+	logger := slog.New(slog.NewTextHandler(out, nil))
+	pipelines, attached, err := forge(settings, logger)
+	if err != nil {
+		return err
+	}
+	actors = append(actors, attached...)
+
+	log, err := ledger.Open(settings.Ledger)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	builds, err := artifact.Open(settings.Builds)
+	if err != nil {
+		return err
+	}
+	e, err := engine.New(engine.Config{
+		Services: services, Actors: actors, Ledger: log, Builds: builds,
+		Drivers: drivers, Meters: meters, Kinds: kinds, Formats: formats,
+	})
+	if err != nil {
+		return err
+	}
+	srv := server.New(e, builds, tokens, time.Now, logger)
+	srv.Pipelines = pipelines
+	mux := srv.Routes()
+	mux.Handle("POST /mcp", mcp.New(e, srv.Actor, time.Now))
+	mux.Handle("POST /agent/sync", hosts.Handler(fleets, identify(machines)))
+	mux.Handle("GET /artifacts/{sha256}", hosts.Builds(builds.Open, identify(machines)))
+	if settings.Forge != nil {
+		// The one pipeline every attached project shares. It holds nothing
+		// secret, and GitLab fetches it without a token.
+		entry := gitlab.Entry(strings.TrimSuffix(settings.PublicURL, "/"))
+		mux.HandleFunc("GET /forge/gitlab/pipeline.yml", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/yaml")
+			// GitLab has gone if this fails; it asks again for the next pipeline.
+			_, _ = w.Write(entry)
+		})
+	}
+	if settings.CLI != "" {
+		// The ras binary itself, for pipelines and hosts to fetch. It is the
+		// same program anyone can build, so it needs no token.
+		mux.Handle("GET /cli/", http.StripPrefix("/cli/", http.FileServer(http.Dir(settings.CLI))))
+	}
+	fmt.Fprintf(out, "RAS is listening on http://%s with %d events in %s.\n", settings.Listen, len(log.Events()), settings.Ledger)
+	return serve(ctx, settings.Listen, e, mux)
+}
+
+// forge returns how a pipeline of the settings' forge is identified, and the
+// actors those pipelines act as. Without a forge both are nil.
+func forge(settings config.File, logger *slog.Logger) (func(context.Context, string) (policy.Actor, string, bool), []policy.Actor, error) {
+	f := settings.Forge
+	if f == nil {
+		return nil, nil, nil
+	}
+	if f.Kind != "gitlab" || f.URL == "" {
+		return nil, nil, fmt.Errorf("forge: unknown kind %q or no url; use kind gitlab and the address of your GitLab", f.Kind)
+	}
+	if settings.PublicURL == "" {
+		return nil, nil, errors.New("forge: set publicUrl, the address pipelines know RAS by; their ID tokens are issued for it")
+	}
+	byID := map[string]policy.Actor{}
+	var actors []policy.Actor
+	for _, project := range f.Projects {
+		if project.ID == "" || len(project.Services) == 0 {
+			return nil, nil, fmt.Errorf("forge: project %q needs its id on the forge and the services its pipelines may release", project.Path)
+		}
+		actor := policy.Actor{ID: "gitlab:project-" + project.ID, Name: project.Path + " pipeline", Kind: policy.CI, Services: project.Services}
+		byID[project.ID] = actor
+		actors = append(actors, actor)
+	}
+	identity := gitlab.NewIdentity(f.URL, settings.PublicURL, time.Now)
+	return func(ctx context.Context, token string) (policy.Actor, string, bool) {
+		pipeline, err := identity.Verify(ctx, token)
+		if err != nil {
+			logger.Warn("a token that is not an actor's was refused", "err", err)
+			return policy.Actor{}, "", false
+		}
+		return attached(pipeline, byID)
+	}, actors, nil
+}
+
+// attached returns the actor a pipeline acts as, or why it may not act. A
+// project is matched by its ID alone: the path in a token is whatever the
+// project is called today, and another project may be called that tomorrow.
+func attached(pipeline gitlab.Pipeline, byID map[string]policy.Actor) (actor policy.Actor, refusal string, ok bool) {
+	actor, known := byID[pipeline.ProjectID]
+	switch {
+	case !known:
+		return policy.Actor{}, fmt.Sprintf("RAS isn't attached to %s (project %s). Add it to the forge's projects in RAS's settings.", pipeline.Project, pipeline.ProjectID), false
+	case !pipeline.Protected:
+		return policy.Actor{}, fmt.Sprintf("RAS takes builds only from a protected branch or tag, and %s of %s isn't one.", pipeline.Ref, pipeline.Project), false
+	}
+	return actor, "", true
+}
+
+// identify tells which host a request comes from, by the hash of its token.
+func identify(machines map[string]machine) func(*http.Request) (string, string, bool) {
+	return func(r *http.Request) (string, string, bool) {
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		sum := sha256.Sum256([]byte(token))
+		m, ok := machines[hex.EncodeToString(sum[:])]
+		return m.id, m.target, ok
+	}
+}
+
+// runAgent is `ras agent`: the program on each host of a hosts target.
+func runAgent(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("agent", flag.ContinueOnError)
+	dir := flags.String("dir", "/var/lib/ras", "where releases are kept")
+	how := flags.String("runner", "systemd", "systemd restarts the service's unit; process runs its command directly")
+	port := flags.Int("port", 8080, "replaces {port} in health URLs, and is PORT for the process runner")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	host, err := config.HostFromEnv()
+	if err != nil {
+		return err
+	}
+	var runner agent.Runner
+	switch *how {
+	case "systemd":
+		runner = agent.Systemd{}
+	case "process":
+		runner = &agent.Process{Port: *port}
+	default:
+		return fmt.Errorf("unknown runner %q; use systemd or process", *how)
+	}
+	logger := slog.New(slog.NewTextHandler(out, nil))
+	logger.Info("agent started", "ras", host.URL, "dir", *dir, "runner", *how)
+	a := agent.New(host.URL, host.Token, *dir, *port, runner, logger)
+	a.Containers = agent.Docker{}
+	return a.Run(ctx)
+}
+
+// serve runs the HTTP server and the engine's clock until ctx ends, then
+// stops both.
+func serve(ctx context.Context, listen string, e *engine.Engine, handler http.Handler) error {
+	srv := &http.Server{
+		Addr: listen, Handler: handler,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		// Long enough to answer a build that is uploaded to its targets first.
+		WriteTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second,
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var working sync.WaitGroup
+	working.Go(func() {
+		ticker := time.NewTicker(tickEvery)
+		defer ticker.Stop()
+		// After a start, targets are told the split the ledger says they
+		// should serve. Hosts may not have called in yet and a platform may
+		// be down, so it is tried every ten seconds until it has worked once.
+		reasserted := false
+		for n := 0; ; n++ {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				// A tick can include uploading a build to a target that has
+				// never run the service, which takes far longer than a split.
+				tick, cancel := context.WithTimeout(ctx, 5*time.Minute)
+				if !reasserted && n%10 == 0 {
+					reasserted = e.Reassert(tick) == nil
+				}
+				e.Tick(tick, now)
+				cancel()
+			}
+		}
+	})
+	working.Go(func() {
+		// Its own loop: reading a slow target's metrics must never hold up a release.
+		// At once, so a release started right after a restart is planned
+		// knowing how the service is doing.
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-timer.C:
+				watch, cancel := context.WithTimeout(ctx, time.Minute)
+				e.Observe(watch, now)
+				cancel()
+				timer.Reset(observeEvery)
+			}
+		}
+	})
+
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+	select {
+	case err := <-failed:
+		stop()
+		working.Wait()
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := srv.Shutdown(shutdown)
+	working.Wait()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}

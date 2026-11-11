@@ -1,0 +1,39 @@
+# drivers/hosts/agent
+
+The program on each host of a hosts target. It syncs with RAS once a second and makes the host run what RAS orders. Layer: adapter.
+
+## Owns
+- `Agent`: `Run` loops until its context ends. `Step` does one round: report, take orders, start any switch they call for, probe what runs.
+- `Runner`: the port that makes a service run the release `current` points to.
+- `Systemd`: a `Runner` that restarts the service's unit.
+- `Process`: a `Runner` that runs the service's command as a child of the agent.
+- `Containers`: the port that runs services that ship as images. `Docker` fills it with the `docker` command.
+
+## Rules
+- The agent only calls out: `POST /agent/sync` on RAS, the download of a release, and the service's health URL.
+- A switch is: download, check the SHA-256, unpack, point `<dir>/<service>/current` at the release with a rename, `Runner.Restart`, then wait up to `StartTimeout` (30 seconds) for the health URL to answer.
+- A download whose SHA-256 differs from the one in the version is refused and never unpacked.
+- A container switch is: `Containers.Pull` the image by its digest, `Containers.Replace` the container named `ras-<service>`, then the same wait for the health URL. The old image stays on the host, so going back needs no download.
+- `Docker` checks the service name, port mappings, folder mappings, network and settings file before it runs anything, so no value can be read as an option. It starts containers with `--restart unless-stopped` and labels them `ras.version`.
+- A job in `Orders.Jobs` is run once: its image is pulled and `Containers.Finish` runs it to its end in a container named `ras-<service>-<job>`, which is removed afterwards. How it ended is reported on every sync, with the last line it printed when it failed, until RAS stops ordering it. A job never touches the service's own container.
+- `extract` refuses a name that would land outside the release and anything that is not a plain file or folder. It stops at 8 GB unpacked.
+- A release lives at `<dir>/<service>/releases/<first 16 hex of its SHA-256>`. One already on disk is reused, so going back needs no download.
+- The host's token is sent to RAS only. A download from another server carries no token.
+- `Systemd` runs `systemctl restart` on a unit name that matches `unitName`. `Process` runs a command whose path is inside the release. Neither uses a shell.
+- An order with no version stops the service: `Containers.Remove` for a container, `Runner.Stop` for a unit or a process. It is done once, also by a freshly started agent, which clears a leftover it knows nothing about, and the service is then reported as `stopped`.
+- One switch per service runs at a time. `Run` waits for switches under way before it returns.
+- The last 60 probes of a service are kept. They are what the host reports as its health.
+
+## Connections
+- Imports: `drivers/hosts`, for `Report`, `Orders`, `Order`, `Status` and `Run`.
+- Used by: `cmd/ras`, which runs it as `ras agent`.
+
+## Gotchas
+- What runs is kept in memory. A restarted agent takes its orders again; when `current` already points at the ordered release and the health URL answers, it takes the service as running and does not restart it.
+- A version that failed to switch is not tried again while RAS keeps ordering it, and a failed download counts. It is tried again only after another version has switched or the agent has restarted.
+- When the restart or the health check fails, `current` already points at the new release. The service is reported with no version and state `failed`.
+- `Process` gives the service its own small environment (`PATH`, `PORT`, `RAS_SERVICE`), never the agent's, which holds the host's token. A service that needs more settings should read them from its release.
+- `Process` does not restart a command that exits on its own.
+- Old releases are never deleted from `<dir>/<service>/releases`.
+- Replacing a container stops the old one before the new one starts, so a single host has a gap of a few seconds. Old images are never deleted.
+- A restarted agent leaves a container alone when its `ras.version` label is the ordered image and the health URL answers.

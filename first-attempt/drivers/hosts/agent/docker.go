@@ -1,0 +1,180 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Jenish-1235/ras/first-attempt/drivers/hosts"
+)
+
+// jobLimit is how long a job may run before it is stopped and counts as failed.
+const jobLimit = 15 * time.Minute
+
+// versionLabel is the label a container carries so that a restarted agent
+// can tell which version it was started from.
+const versionLabel = "ras.version"
+
+// Everything handed to docker is checked against these first, so a value
+// can never be read as an option.
+var (
+	serviceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	publish     = regexp.MustCompile(`^([0-9]{1,3}(\.[0-9]{1,3}){3}:)?[0-9]{1,5}:[0-9]{1,5}(/(tcp|udp))?$`)
+	volume      = regexp.MustCompile(`^/[^:\s]*:/[^:\s]*(:ro)?$`)
+	network     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+)
+
+// Docker runs containers with the docker command on this host. A service's
+// container is named ras-<service>, and it comes back by itself after a
+// reboot.
+type Docker struct{}
+
+// Running returns the version the service's container was started from.
+func (Docker) Running(ctx context.Context, service string) (string, error) {
+	name, err := containerName(service)
+	if err != nil {
+		return "", err
+	}
+	out, err := docker(ctx, 30*time.Second, "inspect", "--format", `{{.State.Running}} {{index .Config.Labels "`+versionLabel+`"}}`, name)
+	if err != nil {
+		if strings.Contains(err.Error(), "No such") {
+			return "", nil
+		}
+		return "", err
+	}
+	if state := strings.Fields(out); len(state) == 2 && state[0] == "true" {
+		return state[1], nil
+	}
+	return "", nil
+}
+
+// Pull fetches an image. The registry login is the host's own.
+func (Docker) Pull(ctx context.Context, image string) error {
+	if !hosts.IsImage(image) {
+		return fmt.Errorf("%q is not an image pinned by its digest", image)
+	}
+	// An image can be gigabytes on a slow link.
+	_, err := docker(ctx, 30*time.Minute, "pull", "--quiet", image)
+	return err
+}
+
+// Replace stops and removes the service's container, then starts one from
+// image. The old image stays on the host, so going back needs no download.
+func (Docker) Replace(ctx context.Context, service, image string, how hosts.Container) error {
+	name, err := containerName(service)
+	if err != nil {
+		return err
+	}
+	if !hosts.IsImage(image) {
+		return fmt.Errorf("%q is not an image pinned by its digest", image)
+	}
+	args := []string{"run", "--detach", "--name", name, "--restart", "unless-stopped", "--label", versionLabel + "=" + image}
+	for _, p := range how.Publish {
+		if !publish.MatchString(p) {
+			return fmt.Errorf("%s publishes %q, which is not a port mapping like 8080:80", service, p)
+		}
+		args = append(args, "--publish", p)
+	}
+	settings, err := surroundings(service, how)
+	if err != nil {
+		return err
+	}
+	args = append(append(args, settings...), image)
+
+	// Stop gives the service its ten seconds to finish what it is doing.
+	// Neither step fails the switch when there was no container to begin with.
+	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !strings.Contains(err.Error(), "No such") {
+		return err
+	}
+	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !strings.Contains(err.Error(), "No such") {
+		return err
+	}
+	_, err = docker(ctx, time.Minute, args...)
+	return err
+}
+
+// Finish runs the service's job from image to its end, in a container that
+// is removed afterwards. It gets the service's settings file, folders and
+// network, and no ports.
+func (Docker) Finish(ctx context.Context, service, job, image string, how hosts.Container) error {
+	name, err := containerName(service + "-" + job)
+	if err != nil {
+		return err
+	}
+	if !hosts.IsImage(image) {
+		return fmt.Errorf("%q is not an image pinned by its digest", image)
+	}
+	settings, err := surroundings(service, how)
+	if err != nil {
+		return err
+	}
+	// One left over from a run that was cut short would keep its name.
+	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !strings.Contains(err.Error(), "No such") {
+		return err
+	}
+	_, err = docker(ctx, jobLimit, append(append([]string{"run", "--rm", "--name", name}, settings...), image)...)
+	return err
+}
+
+// Remove stops and removes the service's container.
+func (Docker) Remove(ctx context.Context, service string) error {
+	name, err := containerName(service)
+	if err != nil {
+		return err
+	}
+	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !strings.Contains(err.Error(), "No such") {
+		return err
+	}
+	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !strings.Contains(err.Error(), "No such") {
+		return err
+	}
+	return nil
+}
+
+// surroundings returns the docker options that give a container the
+// service's settings file, folders and network.
+func surroundings(service string, how hosts.Container) ([]string, error) {
+	var args []string
+	if how.EnvFile != "" {
+		if !filepath.IsAbs(how.EnvFile) {
+			return nil, fmt.Errorf("%s reads its settings from %q, which must be a full path on the host", service, how.EnvFile)
+		}
+		args = append(args, "--env-file", how.EnvFile)
+	}
+	for _, v := range how.Volumes {
+		if !volume.MatchString(v) {
+			return nil, fmt.Errorf("%s mounts %q, which is not a folder mapping like /srv/%s:/data", service, v, service)
+		}
+		args = append(args, "--volume", v)
+	}
+	if how.Network != "" {
+		if !network.MatchString(how.Network) {
+			return nil, fmt.Errorf("%s joins the network %q, which is not a Docker network's name", service, how.Network)
+		}
+		args = append(args, "--network", how.Network)
+	}
+	return args, nil
+}
+
+func containerName(service string) (string, error) {
+	if !serviceName.MatchString(service) {
+		return "", fmt.Errorf("%q can't be a container's name", service)
+	}
+	return "ras-" + service, nil
+}
+
+// docker runs the docker command and returns what it printed. An error
+// carries what docker said, which is the only useful part.
+func docker(ctx context.Context, limit time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}

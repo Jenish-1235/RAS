@@ -1,0 +1,43 @@
+# drivers/hosts
+
+Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, which calls in. RAS never connects to a host. Layer: adapter.
+
+## Owns
+- `Fleet`: the hosts of one target. It implements `driver.Driver`, `driver.Meter`, `driver.Preparer` and `driver.Inventory`.
+- `Fleet.Sync`: takes one host's `Report` and returns its `Orders`.
+- `Report`, `Status`, `Orders`, `Order`, `Run`: what a host and RAS say to each other, as JSON.
+- `Container`: how a service's image runs on a host. `IsImage`: whether a version is an image pinned by its digest.
+- `Handler`: the HTTP endpoint agents sync with. `Builds`: the endpoint they fetch builds from.
+- `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.
+
+## Rules
+- A split's weight is a share of the online hosts, rounded up, and at least one host when the weight is above zero.
+- Hosts that already have the new version keep it. A step from 25% to 50% adds hosts and never swaps them.
+- An empty split orders every host to stop the service. A host counts as done only when it reports the state `Stopped`, so a version RAS gave up on can't come back when a host or its agent restarts.
+- A host is online when it synced in the last 15 seconds (`offlineAfter`). An offline host doesn't count in `Apply` or `Sample`.
+- `Apply` returns `*driver.Pending` until every online host reports its assigned version as `Running`, and `*driver.Rejected` when a host reports it couldn't run a version it was being moved forward to: the candidate, or the first version there. No online host, or a service missing from `runs`, is a plain error.
+- A version on this target is `<url>#sha256=<hex>`: where to fetch it and what it must hash to.
+- A service whose `Run` has a `Container` takes an image instead: `<registry>/<name>@sha256:<hex>`. A tag is refused, because it can point at something else after it was tested. The host pulls the image with its own registry login, which RAS never sees.
+- A container's settings and secrets live in `Container.EnvFile`, a file on the host. They never pass through RAS.
+- `Container.Network` names a Docker network that already exists on the host. The agent joins it and never creates it.
+- `Fleet.Run` implements `driver.Jobs`. It gives the job to one online host as a `JobOrder`, with the service's settings file, folders and network and no ports, and waits for that host's `JobStatus`. No other host is given it: hosts usually share what a job changes, and two migrations at once collide.
+- A job that has finished is never ordered again under the same ID, and only the host a job was given to is believed about it. A failed job is `*driver.Rejected` with the host and the last line the job printed.
+- `Prepare` uploads nothing. It returns `<publicURL>/artifacts/<sha256>#sha256=<sha256>`, and the hosts pull. It refuses a folder for a container service and says to release it with `-image`.
+- `Handler` and `Builds` answer only a request that `identify` accepts. A report is read up to 256 KB.
+- `Pack` takes plain files and folders only. It sets fixed times and modes, so the same files pack to the same bytes.
+- The clock is injected through `New`.
+
+## Connections
+- Imports: `pkg/driver` only.
+- Used by: `cmd/ras` (builds a `Fleet` per `hosts` target, mounts `Handler` and `Builds`, calls `Pack`) and `drivers/hosts/agent` (the wire types and `Run`).
+
+## Gotchas
+- Hosts, reports, assignments and splits are kept in memory. After a restart `Sync` returns no orders until the engine's `Reassert` calls `Apply` again.
+- A host that joins, or comes back after being offline, missed the `Apply` that would have assigned it. `Sync` gives it the candidate when the split is at 100%, the stable version when there is no candidate, and otherwise keeps it on the old version until the next `Apply` counts it in.
+- `Sample` ignores `window`. Its numbers are each agent's health probes over the last minute, not user traffic, and `P95` is the highest p95 of any host.
+- `Prepare` refuses `Options.Env`, so `ras drill` can't break a build here. A drill needs a broken build pushed with `-drill`.
+- `Builds` gives any build to any host of any target.
+- A host that can't go back to a version it is restored to stays `Pending`. Nothing is rejected on the way back, because a rollback has nowhere else to go and retries.
+- A container service can't be drilled yet: a drill reuses a build RAS holds, and RAS doesn't hold an image.
+- If the host running a job goes quiet, the job goes to the next online host, which runs it again. A job must therefore be safe to run twice, one after the other.
+- Jobs are kept in memory, at most 256 of them. After a restart of RAS a job that was running is ordered again.

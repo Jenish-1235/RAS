@@ -1,0 +1,225 @@
+package hosts
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jenish-1235/ras/first-attempt/pkg/driver"
+)
+
+// fleet is a fleet on a clock the test moves, and hosts that do as they are told.
+type fleet struct {
+	*Fleet
+	now     time.Time
+	running map[string]string
+}
+
+func newFleet() *fleet {
+	f := &fleet{now: time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC), running: map[string]string{}}
+	f.Fleet = New(map[string]Run{"api": {Unit: "api.service"}}, "https://ras.example.com", func() time.Time { return f.now })
+	return f
+}
+
+// sync has a host report what it runs and switch to what it is ordered.
+func (f *fleet) sync(host string) string {
+	status := Status{Version: f.running[host], State: Running}
+	order := f.Sync(host, Report{Services: map[string]Status{"api": status}}).Services["api"].Version
+	if order != "" {
+		f.running[host] = order
+	}
+	return order
+}
+
+// settle applies a split until the hosts named have all switched.
+func (f *fleet) settle(t *testing.T, split driver.Split, hosts ...string) {
+	t.Helper()
+	work := driver.Workload{Target: "vms", Service: "api"}
+	for range 5 {
+		for _, h := range hosts {
+			f.sync(h)
+		}
+		var pending *driver.Pending
+		err := f.Apply(context.Background(), work, split)
+		if err == nil {
+			return
+		}
+		if !errors.As(err, &pending) {
+			t.Fatal(err)
+		}
+	}
+	t.Fatal("the fleet never settled")
+}
+
+func TestAHostThatWasAwayOrJoinsLateGetsWhatTheFleetRunsNow(t *testing.T) {
+	f := newFleet()
+	f.settle(t, driver.Split{Stable: "v1"}, "a", "b", "c")
+
+	// c goes quiet, and the fleet moves to v2 without it.
+	f.now = f.now.Add(time.Minute)
+	f.settle(t, driver.Split{Stable: "v1", Candidate: "v2", Weight: 100}, "a", "b")
+
+	if got := f.sync("c"); got != "v2" {
+		t.Fatalf("the host that was away is told to run %q, want v2: the release finished without it", got)
+	}
+	if got := f.sync("d"); got != "v2" {
+		t.Fatalf("a host that joins after the release is told to run %q, want v2", got)
+	}
+}
+
+func TestAHostThatJoinsDuringACanaryStartsOnTheOldVersion(t *testing.T) {
+	f := newFleet()
+	f.settle(t, driver.Split{Stable: "v1"}, "a", "b", "c", "d")
+	f.settle(t, driver.Split{Stable: "v1", Candidate: "v2", Weight: 25}, "a", "b", "c", "d")
+
+	if got := f.sync("e"); got != "v1" {
+		t.Fatalf("a host that joins during a canary is told to run %q, want v1 until the next step counts it in", got)
+	}
+	onNew := 0
+	for _, h := range []string{"a", "b", "c", "d"} {
+		if f.running[h] == "v2" {
+			onNew++
+		}
+	}
+	if onNew != 1 {
+		t.Fatalf("%d of 4 hosts run v2 at 25%%, want 1", onNew)
+	}
+}
+
+func TestPrepareNamesABuildByWhereItIsAndWhatItHashesTo(t *testing.T) {
+	f := newFleet()
+	sum := "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+	got, err := f.Prepare(context.Background(), driver.Workload{Target: "vms", Service: "api"}, driver.Artifact{SHA256: sum}, driver.Options{})
+	if err != nil || got != "https://ras.example.com/artifacts/"+sum+"#sha256="+sum {
+		t.Fatalf("Prepare = %q, %v", got, err)
+	}
+	if _, err := f.Prepare(context.Background(), driver.Workload{}, driver.Artifact{SHA256: sum}, driver.Options{Env: map[string]string{"X": "1"}}); err == nil {
+		t.Fatal("Prepare accepted settings to override, which hosts can't do yet")
+	}
+}
+
+func TestOnlyAnImagePinnedByItsDigestIsAnImage(t *testing.T) {
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	for version, want := range map[string]bool{
+		"registry.example.com:5050/team/links" + digest: true,
+		"links" + digest:                        true,
+		"registry.example.com/links:1.4.0":      false, // a tag can move
+		"registry.example.com/links@sha256:abc": false,
+		"--privileged" + digest:                 false, // would be read as an option
+		"https://example.com/links.tar.gz#sha256=" + strings.Repeat("a", 64): false,
+	} {
+		if got := IsImage(version); got != want {
+			t.Errorf("IsImage(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestAContainerServiceTakesAnImageAndNotAFolder(t *testing.T) {
+	f := New(map[string]Run{"api": {Container: &Container{Publish: []string{"8080:80"}}}}, "https://ras.example.com", time.Now)
+	_, err := f.Prepare(context.Background(), driver.Workload{Target: "metal", Service: "api"}, driver.Artifact{SHA256: strings.Repeat("a", 64)}, driver.Options{})
+	if err == nil || !strings.Contains(err.Error(), "-image") {
+		t.Fatalf("err = %v, want it to say the service is released with -image", err)
+	}
+}
+
+func TestAFirstVersionAHostCannotRunIsRejectedNotWaitedForForever(t *testing.T) {
+	f := New(map[string]Run{"api": {Unit: "api.service"}}, "https://ras.example.com", time.Now)
+	work := driver.Workload{Target: "metal", Service: "api"}
+	f.Sync("a", Report{Services: map[string]Status{"api": {State: Failed, Rejected: "v1", Detail: "it didn't answer its health check"}}})
+
+	var rejected *driver.Rejected
+	if err := f.Apply(context.Background(), work, driver.Split{Stable: "v1"}); !errors.As(err, &rejected) || !strings.Contains(rejected.Detail, "health check") {
+		t.Fatalf("err = %v, want the first version rejected with the host's reason", err)
+	}
+}
+
+const migration = "registry.example.com/api/migrate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// yard is a fleet of two hosts whose one service runs as a container, on a
+// clock the test moves.
+func yard() (*Fleet, *time.Time, driver.Workload) {
+	now := time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)
+	container := &Container{Publish: []string{"8080:80"}, EnvFile: "/etc/api/api.env", Network: "api"}
+	f := New(map[string]Run{"api": {Container: container}}, "", func() time.Time { return now })
+	f.Sync("a", Report{})
+	f.Sync("b", Report{})
+	return f, &now, driver.Workload{Target: "metal", Service: "api"}
+}
+
+func TestAJobRunsOnOneHostOnceAndNoOtherHostIsGivenIt(t *testing.T) {
+	f, _, work := yard()
+	job := driver.Job{ID: "r-0007/production/0", Name: "migrate", Image: migration}
+
+	var pending *driver.Pending
+	if err := f.Run(context.Background(), work, job); !errors.As(err, &pending) || pending.Detail != "host a is running it" {
+		t.Fatalf("err = %v, want RAS waiting for host a", err)
+	}
+	order, given := f.Sync("a", Report{}).Jobs[job.ID]
+	if !given || order.Image != migration || order.Container.EnvFile != "/etc/api/api.env" || order.Container.Network != "api" || len(order.Container.Publish) != 0 {
+		t.Fatalf("host a's order = %+v, want the job with the service's settings and network, and no ports", order)
+	}
+	if jobs := f.Sync("b", Report{}).Jobs; len(jobs) != 0 {
+		t.Fatalf("host b was given %v, want nothing: a job runs once for the target", jobs)
+	}
+
+	f.Sync("a", Report{Jobs: map[string]JobStatus{job.ID: {State: Running}}})
+	if err := f.Run(context.Background(), work, job); !errors.As(err, &pending) {
+		t.Fatalf("err = %v, want RAS still waiting while the job runs", err)
+	}
+	f.Sync("a", Report{Jobs: map[string]JobStatus{job.ID: {State: Done}}})
+	for range 2 {
+		if err := f.Run(context.Background(), work, job); err != nil {
+			t.Fatalf("err = %v, want the job finished, however often it is asked for", err)
+		}
+	}
+	if jobs := f.Sync("a", Report{}).Jobs; len(jobs) != 0 {
+		t.Fatalf("host a was given %v again, want a finished job never ordered twice", jobs)
+	}
+}
+
+func TestAJobThatFailsIsRejectedWithWhatItSaid(t *testing.T) {
+	f, _, work := yard()
+	job := driver.Job{ID: "r-0008/staging/0", Name: "migrate", Image: migration}
+	_ = f.Run(context.Background(), work, job)
+	f.Sync("a", Report{Jobs: map[string]JobStatus{job.ID: {State: Failed, Detail: `apply 039: relation "labs" already exists`}}})
+
+	var rejected *driver.Rejected
+	if err := f.Run(context.Background(), work, job); !errors.As(err, &rejected) || rejected.Detail != `host a: apply 039: relation "labs" already exists` {
+		t.Fatalf("err = %v, want the job rejected with the host and what the job said", err)
+	}
+}
+
+func TestAJobGoesToAnotherHostWhenItsHostGoesQuiet(t *testing.T) {
+	f, now, work := yard()
+	job := driver.Job{ID: "r-0009/production/0", Name: "migrate", Image: migration}
+	_ = f.Run(context.Background(), work, job)
+
+	*now = now.Add(offlineAfter + time.Second)
+	f.Sync("b", Report{})
+	var pending *driver.Pending
+	if err := f.Run(context.Background(), work, job); !errors.As(err, &pending) || pending.Detail != "host b is running it" {
+		t.Fatalf("err = %v, want the job given to host b", err)
+	}
+	// Host a comes back and says it finished. The job is host b's now.
+	f.Sync("a", Report{Jobs: map[string]JobStatus{job.ID: {State: Done}}})
+	if err := f.Run(context.Background(), work, job); !errors.As(err, &pending) {
+		t.Fatalf("err = %v, want only the host the job was given to believed about it", err)
+	}
+}
+
+func TestAJobNeedsAContainerServiceAnImagePinnedByDigestAndAHost(t *testing.T) {
+	f, now, work := yard()
+	if err := f.Run(context.Background(), work, driver.Job{ID: "1", Name: "migrate", Image: "registry.example.com/api/migrate:latest"}); err == nil || !strings.Contains(err.Error(), "pinned by its digest") {
+		t.Fatalf("err = %v, want a tag refused", err)
+	}
+	units := New(map[string]Run{"api": {Unit: "api.service"}}, "", time.Now)
+	if err := units.Run(context.Background(), work, driver.Job{ID: "1", Name: "migrate", Image: migration}); err == nil || !strings.Contains(err.Error(), "doesn't run as a container") {
+		t.Fatalf("err = %v, want a job refused for a service that isn't a container", err)
+	}
+	*now = now.Add(offlineAfter + time.Second)
+	if err := f.Run(context.Background(), work, driver.Job{ID: "2", Name: "migrate", Image: migration}); err == nil || !strings.Contains(err.Error(), "no host of metal is online") {
+		t.Fatalf("err = %v, want it said that no host is there to run it", err)
+	}
+}

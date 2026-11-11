@@ -22,14 +22,14 @@ type Step struct {
 	Image    string            `json:"image"`             // the container its commands run in
 	Commands []string          `json:"commands"`          // run in order; the first failure fails the step
 	Why      string            `json:"why"`               // the file that makes RAS run it, and what it says
-	Beside   []Service         `json:"beside,omitempty"`  // what runs next to it, such as a database
+	Beside   []Backing         `json:"beside,omitempty"`  // what runs next to it, such as a database
 	Env      map[string]string `json:"env,omitempty"`     // settings it runs with
 	Skips    []string          `json:"skips,omitempty"`   // settings its tests skip without, as found in the code
 	Blocked  string            `json:"blocked,omitempty"` // why it can't be trusted as it stands; the pipeline fails with this
 }
 
-// Service is something a step needs running beside it.
-type Service struct {
+// Backing is something a step needs running beside it, such as a database.
+type Backing struct {
 	Name  string            `json:"name"`  // the name the step reaches it by
 	Image string            `json:"image"` // what to run
 	Env   map[string]string `json:"env,omitempty"`
@@ -39,7 +39,7 @@ type Service struct {
 // is the file .ras.json at the root, written once and reviewed like code.
 type Needs struct {
 	Test struct {
-		Beside []Service         `json:"beside"`
+		Beside []Backing         `json:"beside"`
 		Env    map[string]string `json:"env"`
 	} `json:"test"`
 }
@@ -131,7 +131,7 @@ func Read(repo fs.FS) Plan {
 			}
 		}
 	} else {
-		p.Unknown = append(p.Unknown, "RAS found no Dockerfile at the root or in deploy, docker or build, so it can't tell how to build this. Add one and RAS builds and releases its image.")
+		p.Unknown = append(p.Unknown, "RAS found no Dockerfile here or in deploy, docker, build or src, so it can't tell how to build this. Add one and RAS builds and releases its image.")
 	}
 	return p
 }
@@ -139,7 +139,7 @@ func Read(repo fs.FS) Plan {
 var partName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
 // Where a service's Dockerfile is looked for, in order.
-var dockerfiles = []string{"Dockerfile", "deploy/Dockerfile", "docker/Dockerfile", "build/Dockerfile"}
+var dockerfiles = []string{"Dockerfile", "deploy/Dockerfile", "docker/Dockerfile", "build/Dockerfile", "src/Dockerfile"}
 
 // answer gives a test step what the repository says its tests need, and
 // blocks it while a setting its tests skip without is still unanswered: a

@@ -29,13 +29,21 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 	if _, err := os.Stat(*dir); err != nil {
 		return fmt.Errorf("read the repository: %w", err)
 	}
-	p := plan.Read(os.DirFS(*dir))
+	services := plan.Services(os.DirFS(*dir))
+	p := services[0].Plan
 
 	switch *forge {
 	case "":
-		describe(out, p)
+		if len(services) > 1 {
+			list(out, services)
+		} else {
+			describe(out, p)
+		}
 		return nil
 	case "gitlab":
+		if len(services) > 1 {
+			return fmt.Errorf("this repository holds %d services, and RAS writes a pipeline for one service at a time today", len(services))
+		}
 	default:
 		return fmt.Errorf("RAS can't write a pipeline for %q yet; it knows gitlab", *forge)
 	}
@@ -63,6 +71,33 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 	}
 	_, err = fmt.Fprintf(out, "%s\n", pipeline)
 	return err
+}
+
+// list prints a repository that holds several services: one line each, and
+// how to see the whole plan of one.
+func list(out io.Writer, services []plan.Service) {
+	fmt.Fprintf(out, "This repository holds %d services.\n\n", len(services))
+	for _, s := range services {
+		steps := make([]string, 0, len(s.Plan.Steps)+1)
+		for _, step := range s.Plan.Steps {
+			steps = append(steps, step.Name)
+		}
+		if s.Plan.Build != nil {
+			steps = append(steps, "build")
+		}
+		does := strings.Join(steps, ", ")
+		if does == "" {
+			does = "nothing yet"
+		}
+		gaps := ""
+		if n := len(s.Plan.Unknown); n == 1 {
+			gaps = "1 thing RAS couldn't tell"
+		} else if n > 1 {
+			gaps = fmt.Sprintf("%d things RAS couldn't tell", n)
+		}
+		fmt.Fprintf(out, "  %-26s %-8s %-20s %s\n", s.Name, strings.Join(s.Plan.Languages, "+"), does, gaps)
+	}
+	fmt.Fprintf(out, "\nFor the whole plan of one, and the file behind each step: ras plan -dir %s\n", services[0].Dir)
 }
 
 // describe prints a plan for a person: each step, what it runs and the file

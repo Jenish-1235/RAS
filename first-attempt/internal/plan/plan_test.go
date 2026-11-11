@@ -178,3 +178,46 @@ func TestAnAnswerFileThatIsNotJSONIsSaidAndIgnored(t *testing.T) {
 		t.Fatalf("unknown = %v, want the broken file said", p.Unknown)
 	}
 }
+
+func TestARepositoryWithItsOwnDockerfileIsOneService(t *testing.T) {
+	got := Services(repo(map[string]string{"go.mod": "module x\ngo 1.26\n", "deploy/Dockerfile": "", "tools/gen/Dockerfile": ""}))
+	if len(got) != 1 || got[0].Dir != "." || got[0].Name != "" || got[0].Plan.Build == nil {
+		t.Fatalf("services = %+v, want the repository itself and nothing looked for inside it", got)
+	}
+}
+
+func TestEveryFolderWithADockerfileIsAServiceNamedAfterIt(t *testing.T) {
+	got := Services(repo(map[string]string{
+		"README.md":                           "",
+		"src/checkout/go.mod":                 "module checkout\ngo 1.26\n",
+		"src/checkout/Dockerfile":             "",
+		"src/checkout/tools/Dockerfile":       "", // inside a service: it belongs to checkout
+		"src/cart/src/Dockerfile":             "", // one folder deeper than the service
+		"src/cart/src/cart.csproj":            "",
+		"src/email/requirements.txt":          "",
+		"src/email/Dockerfile":                "",
+		"docs/img/diagram.png":                "",
+		"src/email/node_modules/x/Dockerfile": "",
+		".github/workflows/Dockerfile":        "",
+	}))
+	var names []string
+	for _, s := range got {
+		names = append(names, s.Name+"@"+s.Dir)
+	}
+	if want := "cart@src/cart checkout@src/checkout email@src/email"; strings.Join(names, " ") != want {
+		t.Fatalf("services = %v, want %s", names, want)
+	}
+	if checkout := got[1].Plan; len(checkout.Languages) != 1 || checkout.Languages[0] != "Go" || checkout.Build.Dockerfile != "Dockerfile" {
+		t.Fatalf("checkout = %+v, want it read as its own Go project, with paths from its own folder", checkout)
+	}
+	if cart := got[0].Plan; cart.Build == nil || cart.Build.Dockerfile != "src/Dockerfile" {
+		t.Fatalf("cart = %+v, want its Dockerfile found one folder down", cart.Build)
+	}
+}
+
+func TestARepositoryWithNoDockerfileAnywhereIsStillOneServiceThatSaysSo(t *testing.T) {
+	got := Services(repo(map[string]string{"main.py": "", "lib/util.py": ""}))
+	if len(got) != 1 || got[0].Dir != "." || got[0].Plan.Build != nil || len(got[0].Plan.Unknown) == 0 {
+		t.Fatalf("services = %+v, want the root alone, saying it can't be built", got)
+	}
+}

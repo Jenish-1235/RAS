@@ -8,7 +8,7 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - `serve`: runs the HTTP server, the `Tick` loop (every second) and the `Observe` loop (every two minutes) until the context ends.
 - `client`: the CLI against a running RAS over its HTTP API (`status`, `release`, `drill`, `retire`, `version push`, `adopt`, `rehearse`).
 - `runAgent`: `ras agent`. It picks a `Runner`, gives the agent `agent.Docker` for container services and runs `agent.Agent`.
-- `runPlan`: `ras plan`. It reads a repository with `plan.Read` and describes the plan, or with `-pipeline gitlab` writes it as a pipeline with `gitlab.Render`.
+- `runPlan`: `ras plan`. It reads a repository with `plan.Services` and describes the plan, one line per service when there are several, or with `-pipeline gitlab` writes it as a pipeline with `gitlab.Render`.
 - `forge`: turns the settings' `forge` into the server's `Pipelines` check and the actors those pipelines act as.
 - `token`: prints a new token and the SHA-256 that goes in the settings file.
 
@@ -18,6 +18,7 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - `ras release` packs with `cloudflare.Pack` or `hosts.Pack`, by the format the API reports for the service. With `-image` it packs nothing and hands RAS the image, which must be pinned by its digest, and each `-part NAME=IMAGE` goes with it as one of the version's parts.
 - Routes added to the server's mux here: `POST /mcp`, `POST /agent/sync`, `GET /artifacts/{sha256}`, `GET /cli/` when `cli` is set, and `GET /forge/gitlab/pipeline.yml` when `forge` is set.
 - A pipeline is believed only when its ID token checks out, its project's ID is in the forge's `projects` and its branch is protected (`attached`). The project's path is never matched: another project can take a path, never an ID. Its actor is `gitlab:project-<id>`, of kind `ci`, tied to that project's services. A project without an ID or without services stops `ras serve` at startup.
+- A pipeline is written for one service at a time: `ras plan -pipeline gitlab` refuses a repository that holds several.
 - `ras plan` describes a repository without a token or a running RAS. `ras plan -pipeline gitlab` asks RAS which service the project builds only on a run that may release.
 - An actor of kind `host` is not a `policy.Actor`. Its token only identifies it on `/agent/sync` and `/artifacts/`.
 - The HTTP server has header, read, write and idle timeouts. Each tick has a 5 minute deadline, because a tick can include uploading a build to a target that has never run the service, and each `Observe` one minute.

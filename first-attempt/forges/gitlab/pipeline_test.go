@@ -143,7 +143,7 @@ func TestATestStepGetsWhatItNeedsBesideItOrFailsSayingWhy(t *testing.T) {
 	needy := plan.Plan{Build: greeter.Build, Steps: []plan.Step{{
 		Name: "test", Image: "golang:1.26", Commands: []string{"go test ./..."},
 		Env:    map[string]string{"TEST_DATABASE_URL": "postgres://app:app@postgres:5432/app"},
-		Beside: []plan.Service{{Name: "postgres", Image: "postgres:17-alpine", Env: map[string]string{"POSTGRES_USER": "app"}}},
+		Beside: []plan.Backing{{Name: "postgres", Image: "postgres:17-alpine", Env: map[string]string{"POSTGRES_USER": "app"}}},
 	}}}
 	test := render(t, needy, Run{})["test"]
 	service := test["services"].([]any)[0].(map[string]any)

@@ -3,7 +3,8 @@
 Works out what a repository's pipeline should run by reading the repository. Layer: core.
 
 ## Owns
-- `Read(repo fs.FS) Plan`: the one use case. It reads files at the repository's root and returns the plan.
+- `Read(repo fs.FS) Plan`: reads one folder and returns its plan.
+- `Services(repo fs.FS) []Service`: finds everything a repository releases, each with its folder and its plan. A repository with a Dockerfile of its own is one service; otherwise every folder that has one, up to three levels down, is a service named after the folder.
 - `Plan`: the languages found, the checks to run, how the repository is built, and what the rules couldn't tell.
 - `Step`: one check, with the image it runs in, its commands and the file that made RAS choose it. A test step also carries what it needs beside it (`Beside`, `Env`), the settings its tests skip without (`Skips`), and `Blocked` when it can't be trusted as it stands.
 - `Needs`: what a repository says about itself that the rules can't see. It is `.ras.json` at the root: what the tests need beside them and the settings they run with.
@@ -21,6 +22,8 @@ Works out what a repository's pipeline should run by reading the repository. Lay
 - npm's placeholder `test` script, which always fails, is not a test.
 - A language is one `detector`. Adding a language is adding a function to `detectors`; `Read` doesn't change.
 - With two languages in one repository, each step's name starts with its language, so both can have a `test`.
+- Nothing is looked for inside a service: what is in its folder belongs to it. Hidden folders, `vendor`, `node_modules`, `testdata` and `third_party` hold no service.
+- A service's paths, such as its Dockerfile, are from its own folder, which is also what it is built from.
 - The package is pure: it reads an `fs.FS`, and runs nothing.
 
 ## Connections
@@ -28,7 +31,7 @@ Works out what a repository's pipeline should run by reading the repository. Lay
 - Used by: `cmd/ras` (`ras plan` describes a plan to a person) and `forges/gitlab` (`Render` turns a plan into a GitLab pipeline).
 
 ## Gotchas
-- Only the repository's root is read. A repository with several services in folders is not understood yet.
+- `Backing` is what a test step needs beside it, such as a database. It is not a `Service`, which is something that is released.
 - A file larger than 1 MB, or one that can't be read, counts as absent.
 - Python, Node and Go are known. Anything else gets no checks and an entry in `Unknown`.
 - Only Go tests are searched for skips. Python and Node tests that skip without a setting are not found yet.

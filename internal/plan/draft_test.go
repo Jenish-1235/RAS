@@ -61,3 +61,33 @@ func TestAServiceThatHasAManifestGetsNoDraft(t *testing.T) {
 		t.Fatalf("drafts = %+v, want one for mail, named after its folder", drafts)
 	}
 }
+
+func TestARepositoryWhoseDockerfilesAreKeptApartFromItsCodeIsOneService(t *testing.T) {
+	repo := fstest.MapFS{
+		"go.mod":                             {Data: []byte("module example.com/reader\n\ngo 1.26\n")},
+		"packaging/debian/Dockerfile":        {Data: []byte("FROM debian\n")},
+		"packaging/docker/alpine/Dockerfile": {Data: []byte("FROM alpine\nEXPOSE 8080\n")},
+		"packaging/rpm/Dockerfile":           {Data: []byte("FROM fedora\n")},
+	}
+	drafts := Drafts(repo, "reader")
+	if len(drafts) != 1 || drafts[0].File() != "ras.yaml" {
+		t.Fatalf("drafts = %+v, want the repository as one service", drafts)
+	}
+	m := drafts[0].Manifest
+	if m.Service != "reader" || m.Build.Dockerfile != "packaging/docker/alpine/Dockerfile" || m.Build.Context != "" || m.Listens.Port != 8080 {
+		t.Fatalf("drafted %+v, want the Dockerfile that exposes a port, building from the root", m)
+	}
+	if m.Checks["test"].Image == "" {
+		t.Errorf("its checks are %+v, want those of the code at the root", m.Checks)
+	}
+	asks := strings.Join(drafts[0].Asks, "\n")
+	if !strings.Contains(asks, "packaging/debian/Dockerfile, packaging/rpm/Dockerfile build this repository too") || strings.Contains(asks, "found no Dockerfile") {
+		t.Errorf("asks:\n%s\nwant the other Dockerfiles named, to choose between", asks)
+	}
+
+	// A folder with code of its own is a service, so nothing is merged.
+	repo["packaging/rpm/package.json"] = &fstest.MapFile{Data: []byte(`{"scripts":{"test":"node test.js"}}`)}
+	if drafts := Drafts(repo, "reader"); len(drafts) != 3 {
+		t.Fatalf("drafted %d services, want each folder as its own once one of them holds code", len(drafts))
+	}
+}

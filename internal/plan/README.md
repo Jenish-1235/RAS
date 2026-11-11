@@ -4,7 +4,7 @@ Reads a repository and drafts the manifest of each service that has none. What R
 
 ## Owns
 - `Read(repo fs.FS) Plan`: reads one folder and returns its plan.
-- `Services(repo fs.FS) []Service`: finds everything a repository releases, each with its folder and its plan. A repository with a Dockerfile of its own is one service; otherwise every folder that has one, up to three levels down, is a service named after the folder.
+- `Services(repo fs.FS) []Service`: finds everything a repository releases, each with its folder and its plan. A repository with a Dockerfile of its own is one service; otherwise every folder that has one, up to three levels down, is a service named after the folder. A repository whose code is at its root and whose Dockerfiles sit in folders with no code of their own (`packaging/docker`) is one service too: its build is the first of them that exposes a port, and the others are asked about.
 - `Plan`: the languages found, the checks to run, how the repository is built, and what the rules couldn't tell.
 - `Step`: one check, with the image it runs in, its commands, the file that made RAS choose it, and the settings its tests skip without (`Skips`).
 - `Draft` and `Drafts(repo, name)`: the manifest RAS would write for each service that has none, with `Guessed` (why each part is what it is) kept apart from `Asks` (what a person has to answer). A Compose file at the root says what the services are; without one, `Services` does. `name` is the repository's: what a repository that is one service is called, and what the names in its Compose file are put after.

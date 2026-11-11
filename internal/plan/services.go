@@ -23,6 +23,9 @@ type Service struct {
 // one is a service, named after the folder, and nothing is looked for
 // inside a service: what is in its folder belongs to it.
 //
+// A repository whose code is at its root is one service however many
+// Dockerfiles are kept below it, when none of their folders holds code.
+//
 // A repository where no Dockerfile is found anywhere is still returned as
 // one service, with a plan that says so.
 func Services(repo fs.FS) []Service {
@@ -59,7 +62,40 @@ func Services(repo fs.FS) []Service {
 		return []Service{{Dir: ".", Plan: root}}
 	}
 	slices.SortFunc(found, func(a, b Service) int { return strings.Compare(a.Dir, b.Dir) })
+	if whole, packaged := packaged(repo, found); packaged {
+		return []Service{{Dir: ".", Plan: whole}}
+	}
 	return found
+}
+
+// packaged reads a repository whose code is at its root and whose
+// Dockerfiles are kept in folders with no code of their own, such as
+// packaging/docker: each is a way to build the one service the repository
+// is, not a service. The build is the first that exposes a port, and the
+// others are named for a person to choose between.
+func packaged(repo fs.FS, folders []Service) (Plan, bool) {
+	whole := checked(repo)
+	if len(whole.Languages) == 0 || slices.ContainsFunc(folders, func(s Service) bool { return len(s.Plan.Languages) > 0 }) {
+		return Plan{}, false
+	}
+	chosen := folders[0]
+	for _, s := range folders {
+		if s.Plan.Build.Port != 0 {
+			chosen = s
+			break
+		}
+	}
+	whole.builtFrom(repo, path.Join(chosen.Dir, chosen.Plan.Build.Dockerfile))
+	var others []string
+	for _, s := range folders {
+		if s.Dir != chosen.Dir {
+			others = append(others, path.Join(s.Dir, s.Plan.Build.Dockerfile))
+		}
+	}
+	if len(others) > 0 {
+		whole.Unknown = append(whole.Unknown, "build.dockerfile: RAS took "+whole.Build.Dockerfile+", the first that exposes a port. "+strings.Join(others, ", ")+" build this repository too. Say which one is released.")
+	}
+	return whole, true
 }
 
 // notCode names folders that hold no service of the repository's own.

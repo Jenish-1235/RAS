@@ -90,28 +90,33 @@ func checked(repo fs.FS) Plan {
 func Read(repo fs.FS) Plan {
 	p := checked(repo)
 	if dockerfile := first(repo, dockerfiles...); dockerfile != "" {
-		p.Build = &Build{Dockerfile: dockerfile, Port: exposed(read(repo, dockerfile)),
-			Why: dockerfile + " is the service's Dockerfile, so the build is the image it describes"}
-		// A Dockerfile.<name> beside it is a job that belongs to the service,
-		// such as a migration. It is built as the part <name> and released
-		// with the service: leaving it out would ship half a release.
-		others, _ := fs.Glob(repo, path.Join(path.Dir(dockerfile), "Dockerfile.*"))
-		for _, other := range others {
-			name := strings.TrimPrefix(path.Base(other), "Dockerfile.")
-			switch {
-			case name == "dockerignore" || slices.Contains(variants, name):
-				// Another way to build the same service, not a job of its own.
-			case partName.MatchString(name):
-				p.Build.Parts = append(p.Build.Parts, Part{Name: name, Dockerfile: other,
-					Why: other + " is beside the service's Dockerfile, so it is built as the part \"" + name + "\" and released with the service"})
-			default:
-				p.Unknown = append(p.Unknown, other+" looks like a second image, and RAS can't make a part's name from \""+name+"\". Use lower-case letters, digits and dashes.")
-			}
-		}
+		p.builtFrom(repo, dockerfile)
 	} else {
 		p.Unknown = append(p.Unknown, "RAS found no Dockerfile here or in deploy, docker, build or src, so it can't tell how to build this. Add one and RAS builds and releases its image.")
 	}
 	return p
+}
+
+// builtFrom makes dockerfile the plan's build, with the parts beside it.
+func (p *Plan) builtFrom(repo fs.FS, dockerfile string) {
+	p.Build = &Build{Dockerfile: dockerfile, Port: exposed(read(repo, dockerfile)),
+		Why: dockerfile + " is the service's Dockerfile, so the build is the image it describes"}
+	// A Dockerfile.<name> beside it is a job that belongs to the service,
+	// such as a migration. It is built as the part <name> and released
+	// with the service: leaving it out would ship half a release.
+	others, _ := fs.Glob(repo, path.Join(path.Dir(dockerfile), "Dockerfile.*"))
+	for _, other := range others {
+		name := strings.TrimPrefix(path.Base(other), "Dockerfile.")
+		switch {
+		case name == "dockerignore" || slices.Contains(variants, name):
+			// Another way to build the same service, not a job of its own.
+		case partName.MatchString(name):
+			p.Build.Parts = append(p.Build.Parts, Part{Name: name, Dockerfile: other,
+				Why: other + " is beside the service's Dockerfile, so it is built as the part \"" + name + "\" and released with the service"})
+		default:
+			p.Unknown = append(p.Unknown, other+" looks like a second image, and RAS can't make a part's name from \""+name+"\". Use lower-case letters, digits and dashes.")
+		}
+	}
 }
 
 var expose = regexp.MustCompile(`(?mi)^[ \t]*EXPOSE[ \t]+([0-9]{1,5})\b`)

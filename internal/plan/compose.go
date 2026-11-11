@@ -1,0 +1,519 @@
+package plan
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/Jenish-1235/ras/internal/manifest"
+)
+
+// composeFiles are where a repository's Compose file is looked for, in order.
+var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
+
+// apart is the folder that holds the manifests of the services with no
+// folder of their own: one that is only an image, or one built from a
+// folder that other services are built from too.
+const apart = "ras"
+
+// compose is the part of a Compose file RAS reads: what each service is
+// made from and how it is run. Everything else in the file is ignored.
+type compose struct {
+	Services map[string]composeService `yaml:"services"`
+}
+
+type composeService struct {
+	Build       *composeBuild  `yaml:"build"`
+	Image       string         `yaml:"image"`
+	Command     words          `yaml:"command"`
+	Entrypoint  words          `yaml:"entrypoint"`
+	Ports       []composePort  `yaml:"ports"`
+	Expose      []string       `yaml:"expose"`
+	Environment pairs          `yaml:"environment"`
+	EnvFile     yaml.Node      `yaml:"env_file"`
+	DependsOn   names          `yaml:"depends_on"`
+	Volumes     []composeMount `yaml:"volumes"`
+	Healthcheck struct {
+		Test words `yaml:"test"`
+	} `yaml:"healthcheck"`
+	Profiles []string `yaml:"profiles"`
+}
+
+// composeBuild is written as the folder to build, or as a map that also
+// names the Dockerfile, from that folder.
+type composeBuild struct {
+	Context    string `yaml:"context"`
+	Dockerfile string `yaml:"dockerfile"`
+	Target     string `yaml:"target"`
+}
+
+func (b *composeBuild) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		b.Context = node.Value
+		return nil
+	}
+	type fields composeBuild
+	return node.Decode((*fields)(b))
+}
+
+// file is the build's Dockerfile, from the repository's root.
+func (b composeBuild) file() string { return path.Join(b.Context, b.Dockerfile) }
+
+// home is the folder a built service's manifest goes in: the folder it is
+// built from, or the one its Dockerfile is in when other services are
+// built from that folder too. A service that shares both has no folder of
+// its own. shares counts the services built from each folder and file.
+func (b composeBuild) home(shares map[string]int) (dir string, own bool) {
+	switch beside := path.Dir(b.file()); {
+	case shares[b.Context] == 1:
+		return b.Context, true
+	case shares[b.file()] == 1 && beside != b.Context:
+		return beside, true
+	}
+	return "", false
+}
+
+// words is a command, written as a list or as one line for a shell.
+type words struct {
+	list []string
+	line string
+}
+
+func (w *words) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		w.line = node.Value
+		return nil
+	}
+	return node.Decode(&w.list)
+}
+
+func (w words) String() string { return strings.TrimSpace(w.line + " " + strings.Join(w.list, " ")) }
+
+// composePort is a port a service publishes, as written: "8080:80", or a
+// map with the container's port as its target.
+type composePort string
+
+func (p *composePort) UnmarshalYAML(node *yaml.Node) error {
+	var long struct {
+		Target string `yaml:"target"`
+	}
+	if node.Kind == yaml.MappingNode {
+		err := node.Decode(&long)
+		*p = composePort(long.Target)
+		return err
+	}
+	*p = composePort(node.Value)
+	return nil
+}
+
+// pairs is a service's environment, written as a map or as a list of
+// NAME=value. A name with no value is taken from where Compose runs.
+type pairs map[string]string
+
+func (p *pairs) UnmarshalYAML(node *yaml.Node) error {
+	*p = pairs{}
+	if node.Kind == yaml.SequenceNode {
+		var list []string
+		err := node.Decode(&list)
+		for _, entry := range list {
+			name, value, given := strings.Cut(entry, "=")
+			if !given {
+				value = "${" + name + "}"
+			}
+			(*p)[name] = value
+		}
+		return err
+	}
+	var given map[string]*string
+	err := node.Decode(&given)
+	for name, value := range given {
+		if value == nil {
+			value = new("${" + name + "}")
+		}
+		(*p)[name] = *value
+	}
+	return err
+}
+
+// names is what a service depends on, written as a list or as a map.
+type names []string
+
+func (n *names) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.SequenceNode {
+		return node.Decode((*[]string)(n))
+	}
+	var how map[string]yaml.Node
+	err := node.Decode(&how)
+	*n = slices.Sorted(maps.Keys(how))
+	return err
+}
+
+// composeMount is something mounted into a service's container: a volume
+// Compose keeps, or a folder of the machine it runs on.
+type composeMount struct{ source, target string }
+
+func (m *composeMount) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.MappingNode {
+		var long struct {
+			Source string `yaml:"source"`
+			Target string `yaml:"target"`
+		}
+		err := node.Decode(&long)
+		m.source, m.target = long.Source, long.Target
+		return err
+	}
+	if parts := strings.Split(node.Value, ":"); len(parts) > 1 {
+		m.source, m.target = parts[0], parts[1]
+	} else {
+		m.target = parts[0] // a volume with no name
+	}
+	return nil
+}
+
+// kept reports whether the mount is a volume Compose keeps, not a folder
+// of the machine: such a volume is the service's data.
+func (m composeMount) kept() bool { return !strings.ContainsAny(m.source, "./~$") }
+
+var (
+	// variable is a value Compose fills in from where it runs: ${NAME},
+	// ${NAME:-default}, ${NAME-default}, ${NAME:?message}.
+	// A default may hold another variable, so the innermost is matched first.
+	variable = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?])([^${}]*))?\}`)
+	// lone is how a value that is nothing but one variable starts.
+	lone = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)`)
+	// looksSecret is how a setting that holds a secret is usually named.
+	looksSecret = regexp.MustCompile(`(?i)SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE|CREDENTIAL|API_?KEY|_KEY$`)
+	// probed is the address a health check asks inside the container.
+	probed = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::[0-9]+)?(/[A-Za-z0-9._~/-]*)?`)
+	// shell marks a command line that only a shell can run.
+	shell = regexp.MustCompile("[\"'`$|&;<>(){}*?\\\\]")
+	// unnamed is what a name may not hold.
+	unnamed = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+// wellKnown is the port the images most systems keep their data in listen
+// on. RAS can't read an image, and nobody should have to look these up.
+var wellKnown = map[string]int{
+	"postgres": 5432, "mysql": 3306, "mariadb": 3306, "mongo": 27017,
+	"redis": 6379, "valkey": 6379, "memcached": 11211,
+	"rabbitmq": 5672, "nats": 4222, "elasticsearch": 9200, "opensearch": 9200,
+}
+
+// filled returns value with what Compose would fill in, from the .env file
+// beside the Compose file and the defaults the value gives, and the names
+// it has no value for. What is filled in may itself hold a variable, so it
+// is filled until nothing changes, a few times at most.
+func filled(value string, env map[string]string) (string, []string) {
+	var missing []string
+	for range 8 {
+		before := value
+		value = variable.ReplaceAllStringFunc(value, func(found string) string {
+			m := variable.FindStringSubmatch(found)
+			switch given, known := env[m[1]]; {
+			case known:
+				return given
+			case strings.HasSuffix(m[2], "-"):
+				return m[3]
+			}
+			missing = append(missing, m[1])
+			return ""
+		})
+		if value == before {
+			break
+		}
+	}
+	return value, missing
+}
+
+// alone returns the name of the variable a value is nothing but, such as
+// "${NAME}" or "${NAME:-default}", or "" when the value is more than that.
+func alone(value string) string {
+	m := lone.FindStringSubmatch(value)
+	if m == nil {
+		return ""
+	}
+	depth := 0
+	for i, r := range value {
+		switch r {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 && i != len(value)-1 {
+				return ""
+			}
+		}
+	}
+	return m[1]
+}
+
+// dotenv reads the NAME=value lines of the .env file at the root, which
+// Compose reads beside its file.
+func dotenv(repo fs.FS) map[string]string {
+	env := map[string]string{}
+	for _, line := range strings.Split(read(repo, ".env"), "\n") {
+		name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && !strings.HasPrefix(name, "#") {
+			env[strings.TrimSpace(name)] = strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+	return env
+}
+
+// composed is a repository's Compose file as RAS read it.
+type composed struct {
+	file   string
+	env    map[string]string // what the .env file beside it says
+	called map[string]string // what RAS calls each service the file names
+	shares map[string]int    // how many services are built from each folder and each Dockerfile
+	said   []string          // every value of every service's environment: where one service names another's address
+}
+
+// composeDrafts drafts a manifest for every service of the Compose file at
+// the repository's root, or returns nil when there is none to read. The
+// file already says what the services are, what each is built from or
+// which image it is, how it is started, what it needs and what it keeps.
+// A service that runs only under a profile is a tool and is left out.
+func composeDrafts(repo fs.FS, name string) []Draft {
+	c := composed{file: first(repo, composeFiles...), env: dotenv(repo), called: map[string]string{}, shares: map[string]int{}}
+	var file compose
+	if c.file == "" || yaml.Unmarshal([]byte(read(repo, c.file)), &file) != nil {
+		return nil // one that can't be read counts as absent
+	}
+	for _, s := range file.Services {
+		for _, value := range s.Environment {
+			value, _ = filled(value, c.env)
+			c.said = append(c.said, value)
+		}
+		if b := s.Build; b != nil && len(s.Profiles) == 0 {
+			b.Context, _ = filled(b.Context, c.env)
+			b.Dockerfile, _ = filled(b.Dockerfile, c.env)
+			b.Context, b.Dockerfile = path.Clean(b.Context), path.Clean(b.Dockerfile)
+			if b.Dockerfile == "." {
+				b.Dockerfile = "Dockerfile"
+			}
+			c.shares[b.Context]++
+			c.shares[b.file()]++
+		}
+	}
+	for local, s := range file.Services {
+		switch {
+		case len(s.Profiles) > 0:
+		case s.Build != nil && s.Build.Context == "." && c.shares["."] == 1:
+			c.called[local] = name // the one built from the root is what the repository is
+		default:
+			c.called[local] = serviceName(name, local)
+		}
+	}
+	var drafts []Draft
+	for _, local := range slices.Sorted(maps.Keys(c.called)) {
+		drafts = append(drafts, c.draft(repo, local, file.Services[local]))
+	}
+	return drafts
+}
+
+// serviceName is what RAS calls a service of a repository's Compose file.
+// A name such as db means something only inside its repository, and RAS's
+// names are shared by every repository, so it is put after the
+// repository's own.
+func serviceName(repository, local string) string {
+	local = strings.Trim(unnamed.ReplaceAllString(strings.ToLower(local), "-"), "-")
+	if local == repository || strings.HasPrefix(local, repository+"-") {
+		return local
+	}
+	return repository + "-" + local
+}
+
+// draft drafts the manifest of one service of the Compose file.
+func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
+	d := Draft{Dir: path.Join(apart, local), Manifest: manifest.Manifest{Service: c.called[local]}}
+	because := func(format string, args ...any) { d.Guessed = append(d.Guessed, fmt.Sprintf(format, args...)) }
+	ask := func(format string, args ...any) { d.Asks = append(d.Asks, fmt.Sprintf(format, args...)) }
+	if len(d.Manifest.Service) > 31 {
+		ask("service: %s is longer than the 31 characters a name may be. Give it a shorter one.", d.Manifest.Service)
+	}
+	switch {
+	case d.Manifest.Service == local:
+	case partName.MatchString(local):
+		d.Manifest.Alias = local
+		because("alias: %s calls it %s, and the repository's other services reach it by that name", c.file, local)
+	default:
+		ask("alias: %s calls it %s, which RAS can't use as a name. Say what the other services reach it by, in lower-case letters, digits and dashes, and change where they name it.", c.file, local)
+	}
+
+	dockerfile := ""
+	switch b := s.Build; {
+	case b == nil:
+		image, missing := filled(s.Image, c.env)
+		if d.Manifest.Image = image; image == "" || len(missing) > 0 {
+			ask("image: %s doesn't say which image it is in a way RAS can read (%s). Write the image out.", c.file, s.Image)
+		}
+		because("image: %s runs it from an image someone else made", c.file)
+	case !fs.ValidPath(b.file()) || !has(repo, b.file()):
+		ask("build: %s builds it from %s, which this repository doesn't hold. RAS builds what the repository holds: say where its Dockerfile is, or name its image.", c.file, b.file())
+	default:
+		dockerfile = read(repo, b.file())
+		because("build: %s builds it from %s", c.file, b.file())
+		if dir, own := b.home(c.shares); own {
+			d.Dir = dir
+			if code, err := fs.Sub(repo, dir); err == nil {
+				d.check(checked(code))
+			}
+		} else {
+			because("checks: none, because %s builds other services from %s too; write the checks of that code on one of them", c.file, b.file())
+		}
+		d.Manifest.Build.Dockerfile = toward(d.Dir, b.file())
+		if context := toward(d.Dir, b.Context); context != "." {
+			d.Manifest.Build.Context = context
+		}
+		if b.Target != "" {
+			because("build: %s builds the stage %q of the Dockerfile; RAS builds its last stage", c.file, b.Target)
+		}
+	}
+
+	port, why := c.port(local, s, dockerfile, d.Manifest.Image)
+	switch d.Manifest.Listens.Port = port; {
+	case port != 0:
+		because("listens.port: %s", why)
+		if at := probed.FindStringSubmatch(s.Healthcheck.Test.String()); at != nil {
+			d.Manifest.Listens.Health = max(at[1], "/")
+			because("listens.health: its health check in %s asks %s", c.file, d.Manifest.Listens.Health)
+		}
+	case s.Build == nil:
+		ask("listens.port: nothing in %s says which port it answers on, and RAS can't read its image. Say the port the other services call it on, or leave listens out if nothing calls it.", c.file)
+	default:
+		because("listens: neither %s nor its Dockerfile names a port, so RAS takes it for a service nothing calls, such as a worker", c.file)
+	}
+
+	switch line := s.Command.line; {
+	case len(s.Command.list) > 0:
+		d.Manifest.Command = s.Command.list
+	case line != "" && !shell.MatchString(line):
+		d.Manifest.Command = strings.Fields(line)
+	case line != "":
+		ask("command: %s starts it with a line only a shell can run (%s). Write it as a list of words.", c.file, line)
+	}
+	if d.Manifest.Command != nil {
+		because("command: %s starts it this way; take it out if that is only for a developer's machine", c.file)
+	}
+	if started := s.Entrypoint.String(); started != "" {
+		because("%s starts it with its own entrypoint (%s); RAS starts the image's", c.file, started)
+	}
+
+	for _, key := range slices.Sorted(maps.Keys(s.Environment)) {
+		setting, why, question := c.setting(s.Environment[key])
+		switch {
+		case question != "":
+			ask("settings.%s: %s", key, question)
+			continue
+		case why != "":
+			because("settings.%s: %s", key, why)
+		case looksSecret.MatchString(key):
+			ask("settings.%s: its name says it is a secret, and %s writes its value out. RAS kept it, so the services that share it still agree. Make it a secret before this is released anywhere real.", key, c.file)
+		}
+		if d.Manifest.Settings == nil {
+			d.Manifest.Settings = map[string]manifest.Setting{}
+		}
+		d.Manifest.Settings[key] = setting
+	}
+	if s.EnvFile.Kind != 0 {
+		ask("settings: %s gives it more settings from a file that isn't read here (env_file). Write them here, the secret ones as secrets.", c.file)
+	}
+
+	for _, needed := range s.DependsOn {
+		if other, released := c.called[needed]; released {
+			d.Manifest.Needs = append(d.Manifest.Needs, other)
+		}
+	}
+	slices.Sort(d.Manifest.Needs)
+
+	for _, mount := range s.Volumes {
+		switch {
+		case s.Build != nil && path.Clean(mount.source) == s.Build.Context:
+			because("%s mounts its code from %s for a developer's machine; its image already holds it", c.file, mount.source)
+		case !mount.kept():
+			ask("%s mounts %s from where Compose runs into its container. A release can't rely on that: build what it needs into the image.", c.file, mount.source)
+		case d.Manifest.Data == "":
+			d.Manifest.Data = mount.target
+			because("data: %s keeps %s in a volume, so it must outlive every release", c.file, mount.target)
+		default:
+			ask("data: %s keeps %s as well as %s. A service keeps one folder: say which, or keep both under one.", c.file, mount.target, d.Manifest.Data)
+		}
+	}
+	return d
+}
+
+// toward returns the path to target as written from dir. Both are from
+// the repository's root.
+func toward(dir, target string) string {
+	switch {
+	case dir == target:
+		return "."
+	case dir == ".":
+		return target
+	case strings.HasPrefix(target, dir+"/"):
+		return strings.TrimPrefix(target, dir+"/")
+	}
+	return path.Join(strings.Repeat("../", strings.Count(dir, "/")+1), target)
+}
+
+// port is the port a service answers on inside its container and how RAS
+// knows, or 0 when nothing says. The Compose file comes first: the port it
+// publishes, the one it exposes to the services beside it, then the one
+// those services call it on. Then its Dockerfile, and last what its image
+// is known to listen on.
+func (c composed) port(local string, s composeService, dockerfile, image string) (int, string) {
+	for _, published := range s.Ports {
+		written, _ := filled(string(published), c.env)
+		inside := strings.SplitN(written[strings.LastIndex(written, ":")+1:], "/", 2)[0]
+		if port, err := strconv.Atoi(inside); err == nil && port > 0 {
+			return port, fmt.Sprintf("%s publishes its port %d", c.file, port)
+		}
+	}
+	for _, exposed := range s.Expose {
+		written, _ := filled(exposed, c.env)
+		if port, err := strconv.Atoi(written); err == nil && port > 0 {
+			return port, fmt.Sprintf("%s exposes its port %d", c.file, port)
+		}
+	}
+	address := regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])` + regexp.QuoteMeta(local) + `:([0-9]{1,5})\b`)
+	for _, value := range c.said {
+		if at := address.FindStringSubmatch(value); at != nil {
+			port, _ := strconv.Atoi(at[1])
+			return port, fmt.Sprintf("the other services in %s call it at %s:%d", c.file, local, port)
+		}
+	}
+	if port := exposed(dockerfile); port != 0 {
+		return port, fmt.Sprintf("its Dockerfile exposes %d", port)
+	}
+	kind := path.Base(strings.SplitN(strings.SplitN(image, "@", 2)[0], ":", 2)[0])
+	if port := wellKnown[kind]; port != 0 {
+		return port, fmt.Sprintf("the %s image listens on %d", kind, port)
+	}
+	return 0, ""
+}
+
+// setting turns one value of a service's environment into a setting. It
+// says why when the setting became a secret, and asks when a person has
+// to give the value.
+func (c composed) setting(value string) (setting manifest.Setting, why, question string) {
+	resolved, missing := filled(value, c.env)
+	name := alone(value)
+	// A value that is nothing but one variable is taken from where Compose
+	// runs. One named like a secret is a secret there too.
+	switch secret := strings.Trim(unnamed.ReplaceAllString(strings.ToLower(name), "-"), "-"); {
+	case looksSecret.MatchString(name) && len(missing) > 0:
+		return manifest.Setting{Secret: secret}, "Compose takes it from where it runs and its name says it is a secret, so a person puts it on the machine", ""
+	case looksSecret.MatchString(name):
+		return manifest.Setting{Secret: secret, Generate: true}, "its name says it is a secret, and the value Compose falls back to is for a developer's machine, so each machine makes its own", ""
+	case len(missing) > 0:
+		return manifest.Setting{}, "", fmt.Sprintf("%s takes %s from where Compose runs and gives no value. Give the value, or name it as a secret.", c.file, strings.Join(missing, ", "))
+	}
+	return manifest.Setting{Value: resolved}, "", ""
+}

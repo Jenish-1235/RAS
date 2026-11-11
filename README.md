@@ -169,7 +169,7 @@ The services of one repository share a network of their own on each machine, so 
 
 RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order.
 
-`ras plan -write` drafts it from the code for every service that has none, and lists what it guessed and what it couldn't tell. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
+`ras plan -write` drafts it for every service that has none, and lists what it guessed and what it couldn't tell. A repository with a Compose file is drafted from it: one manifest for each of its services, with its build or image, port, health path, command, settings, secrets, what it needs and the data it keeps. Without one, every folder with a Dockerfile is a service. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
 
 ### No pipeline to write
 

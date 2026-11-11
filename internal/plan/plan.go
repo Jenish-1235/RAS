@@ -57,8 +57,9 @@ type detector func(repo fs.FS) (language string, steps []Step, unknown []string)
 // The languages RAS understands. Order is the order their steps run in.
 var detectors = []detector{python, node, golang, java, dotnet}
 
-// Read works out the plan for the repository at repo's root.
-func Read(repo fs.FS) Plan {
+// checked reads the languages of the code at repo's root and the checks
+// each one's own files ask for.
+func checked(repo fs.FS) Plan {
 	var p Plan
 	found := map[string][]Step{}
 	for _, detect := range detectors {
@@ -82,7 +83,12 @@ func Read(repo fs.FS) Plan {
 	if len(p.Languages) == 0 {
 		p.Unknown = append(p.Unknown, "RAS doesn't recognise the language of this repository, so it runs no checks. It knows Python, Node, Go, Java and .NET.")
 	}
+	return p
+}
 
+// Read works out the plan for the repository at repo's root.
+func Read(repo fs.FS) Plan {
+	p := checked(repo)
 	if dockerfile := first(repo, dockerfiles...); dockerfile != "" {
 		p.Build = &Build{Dockerfile: dockerfile, Port: exposed(read(repo, dockerfile)),
 			Why: dockerfile + " is the service's Dockerfile, so the build is the image it describes"}

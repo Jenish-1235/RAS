@@ -65,7 +65,7 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	// Only what RAS can build is worth proposing: a draft with no
 	// Dockerfile behind it describes nothing.
 	drafts := slices.DeleteFunc(plan.Drafts(repo, path.Base(project.Path)), func(d plan.Draft) bool {
-		return d.Manifest.Build.Dockerfile == ""
+		return d.Manifest.Build.Dockerfile == "" && d.Manifest.Image == ""
 	})
 	switch {
 	case len(found) == 0 && len(drafts) == 0:

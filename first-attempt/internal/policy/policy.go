@@ -1,0 +1,181 @@
+// Package policy decides who may do what. A missing rule means no.
+//
+// People may do everything. A CI pipeline may only push versions. An agent
+// may do only what a live grant names, must always say why, and can never
+// approve, skip a wait or touch grants, whatever its grants say. An actor
+// tied to named services may act on no other.
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Kind is what sort of actor is asking.
+type Kind string
+
+const (
+	Person Kind = "person"
+	Agent  Kind = "agent"
+	CI     Kind = "ci"
+)
+
+// Actor is a person, an agent or a pipeline with its own identity.
+type Actor struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind Kind   `json:"kind"`
+	// Services, when set, are the only services this actor may act on. A
+	// project's pipeline is tied to the services built from that project.
+	Services []string `json:"services,omitempty"`
+}
+
+// Action is something an actor can ask RAS to do.
+type Action string
+
+const (
+	Read         Action = "read"
+	VersionPush  Action = "version.push"
+	Adopt        Action = "version.adopt"
+	ReleaseStart Action = "release.start"
+	Approve      Action = "release.approve"
+	Pause        Action = "release.pause"
+	Resume       Action = "release.resume"
+	Rollback     Action = "release.rollback"
+	SkipWait     Action = "release.skip-wait"
+	Drill        Action = "release.drill"
+	Review       Action = "release.review"
+	Retire       Action = "service.retire"
+	GrantCreate  Action = "grant.create"
+	GrantRevoke  Action = "grant.revoke"
+)
+
+// Phrase is the action as it reads in a sentence: "asked to roll back".
+func (a Action) Phrase() string {
+	switch a {
+	case VersionPush:
+		return "push a version"
+	case Adopt:
+		return "adopt a running version"
+	case ReleaseStart:
+		return "start a release"
+	case Approve:
+		return "approve"
+	case Pause:
+		return "pause"
+	case Resume:
+		return "resume"
+	case Rollback:
+		return "roll back"
+	case SkipWait:
+		return "end a wait early"
+	case Drill:
+		return "run a drill"
+	case Review:
+		return "review a release"
+	case Retire:
+		return "retire a service"
+	case GrantCreate, GrantRevoke:
+		return "change a grant"
+	}
+	return string(a)
+}
+
+// grantable reports whether a grant may give an agent this action.
+func grantable(a Action) bool {
+	switch a {
+	case ReleaseStart, Pause, Resume, Rollback, Drill, Review:
+		return true
+	}
+	return false
+}
+
+// Grant lets one agent take the named actions on the named services until it
+// expires. A service of "*" means every service.
+type Grant struct {
+	ID       string    `json:"id"`
+	Agent    string    `json:"agent"`
+	Services []string  `json:"services"`
+	Actions  []Action  `json:"actions"`
+	Expires  time.Time `json:"expires"`
+	By       string    `json:"by"`
+	Created  time.Time `json:"created"`
+}
+
+// Validate reports a grant that gives nothing or gives too much.
+func (g Grant) Validate(now time.Time) error {
+	switch {
+	case g.Agent == "":
+		return errors.New("a grant needs an agent")
+	case len(g.Services) == 0:
+		return errors.New("a grant needs at least one service")
+	case len(g.Actions) == 0:
+		return errors.New("a grant needs at least one action")
+	case !g.Expires.After(now):
+		return errors.New("a grant must expire in the future")
+	}
+	for _, a := range g.Actions {
+		if !grantable(a) {
+			return fmt.Errorf("agents can't be granted %s", a)
+		}
+	}
+	return nil
+}
+
+// Request is one actor asking to take one action.
+type Request struct {
+	Actor   Actor
+	Action  Action
+	Service string
+	Reason  string
+}
+
+// Decide returns nil when the request is allowed, and otherwise an error
+// that says why not in words the actor can act on.
+func Decide(req Request, grants []Grant, now time.Time) error {
+	if req.Action == Read {
+		return nil
+	}
+	if len(req.Actor.Services) > 0 && !slices.Contains(req.Actor.Services, req.Service) {
+		return fmt.Errorf("%s may only act on %s", req.Actor.Name, strings.Join(req.Actor.Services, ", "))
+	}
+	switch req.Actor.Kind {
+	case Person:
+		return nil
+	case CI:
+		if req.Action == VersionPush {
+			return nil
+		}
+		return errors.New("a pipeline can only push versions")
+	case Agent:
+		return decideAgent(req, grants, now)
+	}
+	return errors.New("unknown kind of actor")
+}
+
+func decideAgent(req Request, grants []Grant, now time.Time) error {
+	switch req.Action {
+	case Approve:
+		return errors.New("only a person can approve")
+	case SkipWait:
+		return errors.New("only a person can end a wait early")
+	case GrantCreate, GrantRevoke:
+		return errors.New("only a person can change what agents may do")
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		return errors.New("an agent must say why; add a reason")
+	}
+	for _, g := range grants {
+		if g.Agent != req.Actor.ID || !g.Expires.After(now) {
+			continue
+		}
+		covers := slices.Contains(g.Services, "*") || slices.Contains(g.Services, req.Service)
+		if covers && slices.Contains(g.Actions, req.Action) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no live grant lets %s %s on %s; a person can grant it", req.Actor.Name, req.Action.Phrase(), req.Service)
+}

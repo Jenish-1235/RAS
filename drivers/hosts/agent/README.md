@@ -10,6 +10,7 @@ The program on each host of a hosts target. It syncs with RAS once a second and 
 - `Containers`: the port that runs services that ship as images. `Docker` fills it with the `docker` command.
 
 ## Rules
+- A service is switched when its order names another version or another way of running the same one (`Order.Revision`). A container carries both as labels, so an agent that restarts leaves alone what already runs as ordered and replaces what doesn't.
 - A probe of an HTTP health address passes when the page answers and, if the order names a text (`Run.Expect`), shows it within its first 256 KB. A port that answers with another program's page is not the service.
 - The agent only calls out: `POST /agent/sync` on RAS, the download of a release, and the service's health URL.
 - A switch is: download, check the SHA-256, unpack, point `<dir>/<service>/current` at the release with a rename, `Runner.Restart`, then wait up to `StartTimeout` (30 seconds) for the health URL to answer.

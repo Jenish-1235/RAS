@@ -15,22 +15,23 @@ type fleet struct {
 	*Fleet
 	now     time.Time
 	running map[string]string
+	ways    map[string]string // by host: the revision it runs its version with
 }
 
 func newFleet() *fleet {
-	f := &fleet{now: time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC), running: map[string]string{}}
+	f := &fleet{now: time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC), running: map[string]string{}, ways: map[string]string{}}
 	f.Fleet = New(map[string]Run{"api": {Unit: "api.service"}}, "https://ras.example.com", func() time.Time { return f.now })
 	return f
 }
 
 // sync has a host report what it runs and switch to what it is ordered.
 func (f *fleet) sync(host string) string {
-	status := Status{Version: f.running[host], State: Running}
-	order := f.Sync(host, Report{Services: map[string]Status{"api": status}}).Services["api"].Version
-	if order != "" {
-		f.running[host] = order
+	status := Status{Version: f.running[host], Revision: f.ways[host], State: Running}
+	order := f.Sync(host, Report{Services: map[string]Status{"api": status}}).Services["api"]
+	if order.Version != "" {
+		f.running[host], f.ways[host] = order.Version, order.Revision
 	}
-	return order
+	return order.Version
 }
 
 // settle applies a split until the hosts named have all switched.
@@ -127,11 +128,67 @@ func TestAContainerServiceTakesAnImageAndNotAFolder(t *testing.T) {
 func TestAFirstVersionAHostCannotRunIsRejectedNotWaitedForForever(t *testing.T) {
 	f := New(map[string]Run{"api": {Unit: "api.service"}}, "https://ras.example.com", time.Now)
 	work := driver.Workload{Target: "metal", Service: "api"}
-	f.Sync("a", Report{Services: map[string]Status{"api": {State: Failed, Rejected: "v1", Detail: "it didn't answer its health check"}}})
+	f.Sync("a", Report{})
+	_ = f.Apply(context.Background(), work, driver.Split{Stable: "v1"})
+	// The host tries what it was ordered, the way it was ordered, and can't run it.
+	order := f.Sync("a", Report{}).Services["api"]
+	f.Sync("a", Report{Services: map[string]Status{"api": {State: Failed, Rejected: order.Version, RejectedRevision: order.Revision, Detail: "it didn't answer its health check"}}})
 
 	var rejected *driver.Rejected
 	if err := f.Apply(context.Background(), work, driver.Split{Stable: "v1"}); !errors.As(err, &rejected) || !strings.Contains(rejected.Detail, "health check") {
 		t.Fatalf("err = %v, want the first version rejected with the host's reason", err)
+	}
+}
+
+func TestTheSameImageRunAnotherWayIsSomethingNewToSwitchTo(t *testing.T) {
+	f := newFleet()
+	store := driver.Workload{Target: "vms", Service: "store"}
+	before := driver.Spec{Port: 6379, HostPort: 20000}
+	after := driver.Spec{Port: 6379, HostPort: 20000, Command: []string{"redis-server", "--appendonly", "yes"}}
+	hosts := map[string]Status{}
+	sync := func(host string) Order {
+		order := f.Sync(host, Report{Services: map[string]Status{"store": hosts[host]}}).Services["store"]
+		return order
+	}
+	follow := func(host string) {
+		order := sync(host)
+		hosts[host] = Status{Version: order.Version, Revision: order.Revision, State: Running}
+		sync(host)
+	}
+	sync("a")
+	sync("b")
+	_ = f.Apply(context.Background(), store, driver.Split{Stable: "img", StableSpec: before})
+	follow("a")
+	follow("b")
+	if err := f.Apply(context.Background(), store, driver.Split{Stable: "img", StableSpec: before}); err != nil {
+		t.Fatalf("both hosts run it: %v", err)
+	}
+	first := hosts["a"].Revision
+
+	// The next version is the same image, started another way. Half the
+	// hosts are told first, and the fleet isn't done until they have changed.
+	half := driver.Split{Stable: "img", StableSpec: before, Candidate: "img", CandidateSpec: after, Weight: 50}
+	var pending *driver.Pending
+	if err := f.Apply(context.Background(), store, half); !errors.As(err, &pending) {
+		t.Fatalf("got %v, want the fleet to wait: no host runs it the new way yet", err)
+	}
+	a, b := sync("a"), sync("b")
+	if (a.Revision == first) == (b.Revision == first) {
+		t.Fatalf("the hosts were ordered %q and %q, want one the old way and one the new", a.Revision, b.Revision)
+	}
+	follow("a")
+	follow("b")
+	if err := f.Apply(context.Background(), store, half); err != nil {
+		t.Fatalf("each host runs it the way it was told: %v", err)
+	}
+
+	// A host that couldn't run it the old way is still asked to try the new one.
+	hosts["a"] = Status{State: Failed, Rejected: "img", RejectedRevision: first, Detail: "it didn't start"}
+	sync("a")
+	whole := driver.Split{Stable: "img", StableSpec: after}
+	var rejected *driver.Rejected
+	if err := f.Apply(context.Background(), store, whole); errors.As(err, &rejected) {
+		t.Fatalf("a failure of the old way counted against the new one: %v", err)
 	}
 }
 

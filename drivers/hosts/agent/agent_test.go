@@ -300,6 +300,7 @@ type box struct {
 	mu       sync.Mutex
 	pulled   []string
 	running  string
+	way      string // the revision the running container was started with
 	replaced int
 	jobs     []string // the images of the jobs that were run to their end
 	removed  int
@@ -323,10 +324,10 @@ func (b *box) Finish(_ context.Context, _, _, image string, _ hosts.Container) e
 	return nil
 }
 
-func (b *box) Running(context.Context, string) (string, error) {
+func (b *box) Running(context.Context, string) (string, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.running, nil
+	return b.running, b.way, nil
 }
 
 func (b *box) Pull(_ context.Context, image string) error {
@@ -336,10 +337,10 @@ func (b *box) Pull(_ context.Context, image string) error {
 	return nil
 }
 
-func (b *box) Replace(_ context.Context, _, image string, _ hosts.Container) error {
+func (b *box) Replace(_ context.Context, _, image, revision string, _ hosts.Container) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.running, b.replaced = image, b.replaced+1
+	b.running, b.way, b.replaced = image, revision, b.replaced+1
 	return nil
 }
 
@@ -458,11 +459,11 @@ func TestDockerRefusesValuesThatCouldBeReadAsOptions(t *testing.T) {
 		"a folder":        {Volumes: []string{"links-data:/data"}},
 		"a network":       {Network: "--privileged"},
 	} {
-		if err := (Docker{}).Replace(context.Background(), "links", image, how); err == nil || strings.Contains(err.Error(), "docker ") {
+		if err := (Docker{}).Replace(context.Background(), "links", image, "", how); err == nil || strings.Contains(err.Error(), "docker ") {
 			t.Errorf("%s: err = %v, want it refused before docker is run", name, err)
 		}
 	}
-	if err := (Docker{}).Replace(context.Background(), "-links", image, hosts.Container{}); err == nil || strings.Contains(err.Error(), "docker ") {
+	if err := (Docker{}).Replace(context.Background(), "-links", image, "", hosts.Container{}); err == nil || strings.Contains(err.Error(), "docker ") {
 		t.Errorf("a service name: err = %v, want it refused before docker is run", err)
 	}
 }
@@ -711,5 +712,38 @@ func TestAHealthPageMustAlsoShowTheTextItsServiceNames(t *testing.T) {
 	run.Expect = ""
 	if !a.probe(context.Background(), run).ok {
 		t.Fatal("a service that names no text must only answer")
+	}
+}
+
+func TestAChangeToHowAServiceRunsIsCarriedOutThoughItsImageIsTheSame(t *testing.T) {
+	s, b := yard(t)
+	image := pinned("ok/links-1")
+	before := driver.Spec{Port: 80, HostPort: 20000}
+	after := driver.Spec{Port: 80, HostPort: 20000, Command: []string{"serve", "--verbose"}}
+
+	if err := s.settle(driver.Split{Stable: image, StableSpec: before}); err != nil {
+		t.Fatal(err)
+	}
+	first := b.way
+	if b.replaced != 1 || first == "" {
+		t.Fatalf("started %d times, the way %q; want once, in a way that has a name", b.replaced, first)
+	}
+	// The next version is the same image with another command.
+	if err := s.settle(driver.Split{Stable: image, StableSpec: before, Candidate: image, CandidateSpec: after, Weight: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if b.replaced != 2 || b.way == first {
+		t.Fatalf("started %d times, the way %q; want the container replaced to run the new way", b.replaced, b.way)
+	}
+	// Going back is the same image the old way.
+	if err := s.settle(driver.Split{Stable: image, StableSpec: before}); err != nil {
+		t.Fatal(err)
+	}
+	if b.replaced != 3 || b.way != first {
+		t.Fatalf("started %d times, the way %q; want it put back the way it ran before", b.replaced, b.way)
+	}
+	// Asked for what already runs, the host leaves it alone.
+	if err := s.settle(driver.Split{Stable: image, StableSpec: before}); err != nil || b.replaced != 3 {
+		t.Fatalf("started %d times, %v; want a container that already runs as ordered left alone", b.replaced, err)
 	}
 }

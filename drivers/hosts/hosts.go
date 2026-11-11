@@ -15,6 +15,7 @@ package hosts
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -104,13 +105,17 @@ type Report struct {
 
 // Status is one service on one host.
 type Status struct {
-	Version  string  `json:"version"`            // what runs now; empty when nothing does
-	State    string  `json:"state"`              // Running, Updating or Failed
-	Rejected string  `json:"rejected,omitempty"` // the version it tried and couldn't run
-	Detail   string  `json:"detail,omitempty"`   // why
-	Probes   int64   `json:"probes"`             // health probes over the last minute
-	Failures int64   `json:"failures"`           // how many of them failed
-	P95      float64 `json:"p95"`                // their p95 latency in milliseconds
+	Version  string `json:"version"`            // what runs now; empty when nothing does
+	Revision string `json:"revision,omitempty"` // the way it runs it: the Revision of the order it followed
+	State    string `json:"state"`              // Running, Updating or Failed
+	Rejected string `json:"rejected,omitempty"` // the version it tried and couldn't run
+	// RejectedRevision is the way it tried to run that version. The same
+	// image run another way is another try.
+	RejectedRevision string  `json:"rejectedRevision,omitempty"`
+	Detail           string  `json:"detail,omitempty"` // why
+	Probes           int64   `json:"probes"`           // health probes over the last minute
+	Failures         int64   `json:"failures"`         // how many of them failed
+	P95              float64 `json:"p95"`              // their p95 latency in milliseconds
 }
 
 // Orders is what a host should run, sent back on every sync.
@@ -122,6 +127,11 @@ type Orders struct {
 // Order is one service a host should run.
 type Order struct {
 	Version string `json:"version"`
+	// Revision names the way the version is to be run. A host that runs
+	// the same version another way switches to this one, so a change to a
+	// service's settings or command is carried out even when its image is
+	// the same as before.
+	Revision string `json:"revision,omitempty"`
 	Run
 }
 
@@ -153,6 +163,10 @@ type member struct {
 	seen     time.Time
 	report   Report
 	assigned map[string]string // service to the version this host should run
+	// newer says, by service, whether that version is the split's
+	// candidate. The two versions of a split can be one image run two
+	// ways, so the version alone doesn't say which a host has.
+	newer map[string]bool
 }
 
 // Fleet is the hosts of one target. It is safe for concurrent use.
@@ -227,19 +241,30 @@ func (f *Fleet) heldElsewhere(service, hostID string) bool {
 	return false
 }
 
-// run is how a host runs the version it was assigned: as the split that
-// names the version says, or else as the service is known to run. The
-// caller holds mu.
-func (f *Fleet) run(service, version string) Run {
+// run is how a host runs the version it was assigned: as the split says
+// that version runs, or else as the service is known to run. The caller
+// holds mu.
+func (f *Fleet) run(service string, host *member) Run {
 	split := f.splits[service]
 	switch {
-	case version == "":
-	case version == split.Candidate && split.CandidateSpec.Told():
+	case host.assigned[service] == "":
+	case host.newer[service] && split.CandidateSpec.Told():
 		return described(split.CandidateSpec)
-	case version == split.Stable && split.StableSpec.Told():
+	case !host.newer[service] && split.StableSpec.Told():
 		return described(split.StableSpec)
 	}
 	return f.runs[service]
+}
+
+// revision names a way of running a version, so that two ways of running
+// one image can be told apart.
+func revision(run Run) string {
+	raw, err := json.Marshal(run)
+	if err != nil {
+		return "" // a Run is plain data; this can't happen
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 // Prepare names a build RAS holds so that a host can fetch it from RAS and
@@ -272,7 +297,7 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 
 	host, known := f.hosts[hostID]
 	if !known {
-		host = &member{assigned: map[string]string{}}
+		host = &member{assigned: map[string]string{}, newer: map[string]bool{}}
 		f.hosts[hostID] = host
 	}
 	host.seen, host.report = f.now(), report
@@ -301,13 +326,14 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 		}
 		switch {
 		case split.Candidate == "" || split.Weight <= 0:
-			host.assigned[service] = split.Stable
+			host.assigned[service], host.newer[service] = split.Stable, false
 		case split.Weight >= 100:
-			host.assigned[service] = split.Candidate
+			host.assigned[service], host.newer[service] = split.Candidate, true
 		case host.assigned[service] == "":
-			host.assigned[service] = split.Stable
+			host.assigned[service], host.newer[service] = split.Stable, false
 		}
-		orders.Services[service] = Order{Version: host.assigned[service], Run: f.run(service, host.assigned[service])}
+		run := f.run(service, host)
+		orders.Services[service] = Order{Version: host.assigned[service], Revision: revision(run), Run: run}
 	}
 	return orders
 }
@@ -361,17 +387,17 @@ func (f *Fleet) Apply(_ context.Context, w driver.Workload, s driver.Split) erro
 	switched := 0
 	for i, id := range online {
 		host := f.hosts[id]
-		host.assigned[w.Service] = s.Stable
+		host.assigned[w.Service], host.newer[w.Service] = s.Stable, false
 		if i < want {
-			host.assigned[w.Service] = s.Candidate
+			host.assigned[w.Service], host.newer[w.Service] = s.Candidate, true
 		}
-		status := host.report.Services[w.Service]
+		status, way := host.report.Services[w.Service], revision(f.run(w.Service, host))
 		switch {
-		case status.Rejected != "" && status.Rejected == host.assigned[w.Service]:
+		case status.Rejected != "" && status.Rejected == host.assigned[w.Service] && status.RejectedRevision == way:
 			return &driver.Rejected{Detail: fmt.Sprintf("host %s couldn't run it: %s", id, status.Detail)}
 		case host.assigned[w.Service] == "" && status.State == Stopped:
 			switched++ // told to run nothing, and it says it has stopped
-		case status.Version == host.assigned[w.Service] && status.State == Running:
+		case status.Version == host.assigned[w.Service] && status.Revision == way && status.State == Running:
 			switched++
 		}
 	}

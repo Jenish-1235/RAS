@@ -57,12 +57,12 @@ type Runner interface {
 type Containers interface {
 	// Running returns the version a service's container was started from, or
 	// "" when it has no container or the container isn't running.
-	Running(ctx context.Context, service string) (string, error)
+	Running(ctx context.Context, service string) (version, revision string, err error)
 	// Pull fetches an image pinned by its digest.
 	Pull(ctx context.Context, image string) error
 	// Replace stops the service's container, if it has one, and starts one
 	// from image.
-	Replace(ctx context.Context, service, image string, how hosts.Container) error
+	Replace(ctx context.Context, service, image, revision string, how hosts.Container) error
 	// Finish runs the service's job of that name from image to its end, with
 	// the service's settings, and fails when the job does.
 	Finish(ctx context.Context, service, job, image string, how hosts.Container) error
@@ -77,7 +77,9 @@ type probe struct {
 
 type service struct {
 	version  string // what runs and answers its health check
+	revision string // the way it runs it: the order's Revision
 	rejected string // what was tried last and didn't work
+	tried    string // the way it was tried
 	detail   string
 	moving   bool
 	stopped  bool // ordered to run nothing, and made to
@@ -184,7 +186,8 @@ func (a *Agent) follow(ctx context.Context, name string, order hosts.Order) {
 			s.moving = true
 			a.moves.Go(func() { a.halt(ctx, name, order) })
 		}
-	case order.Version == s.version || order.Version == s.rejected:
+	// The same version run another way is something new to switch to.
+	case order.Version == s.version && order.Revision == s.revision, order.Version == s.rejected && order.Revision == s.tried:
 	default:
 		s.moving, s.stopped = true, false
 		a.moves.Go(func() { a.move(ctx, name, order) })
@@ -217,13 +220,13 @@ func (a *Agent) move(ctx context.Context, name string, order hosts.Order) {
 	s := a.services[name]
 	s.moving = false
 	if err == nil {
-		s.version, s.rejected, s.detail, s.probes = order.Version, "", "", nil
+		s.version, s.revision, s.rejected, s.tried, s.detail, s.probes = order.Version, order.Revision, "", "", "", nil
 		a.log.Info("switched", "service", name, "version", order.Version)
 		return
 	}
-	s.rejected, s.detail = order.Version, err.Error()
+	s.rejected, s.tried, s.detail = order.Version, order.Revision, err.Error()
 	if switched {
-		s.version, s.probes = "", nil // the old version was stopped and the new one doesn't answer
+		s.version, s.revision, s.probes = "", "", nil // the old version was stopped and the new one doesn't answer
 	}
 	a.log.Error("switch failed", "service", name, "version", order.Version, "err", err)
 }
@@ -328,13 +331,13 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	// After the agent itself restarts it remembers nothing, but the container
 	// is usually still running the ordered image. Replacing it would be an
 	// outage nobody asked for.
-	if running, err := a.Containers.Running(ctx, name); err == nil && running == order.Version && a.probe(ctx, order.Run).ok {
+	if version, way, err := a.Containers.Running(ctx, name); err == nil && version == order.Version && way == order.Revision && a.probe(ctx, order.Run).ok {
 		return false, nil
 	}
 	if err := a.Containers.Pull(ctx, order.Version); err != nil {
 		return false, fmt.Errorf("pull the image: %w", err)
 	}
-	if err := a.Containers.Replace(ctx, name, order.Version, *order.Container); err != nil {
+	if err := a.Containers.Replace(ctx, name, order.Version, order.Revision, *order.Container); err != nil {
 		return true, fmt.Errorf("start the container: %w", err)
 	}
 	return true, a.answers(ctx, order.Run)
@@ -549,7 +552,7 @@ func (a *Agent) sync(ctx context.Context) (hosts.Orders, error) {
 	a.mu.Lock()
 	report := hosts.Report{Services: map[string]hosts.Status{}, Jobs: maps.Clone(a.jobs)}
 	for name, s := range a.services {
-		status := hosts.Status{Version: s.version, State: hosts.Running, Rejected: s.rejected, Detail: s.detail, Probes: int64(len(s.probes))}
+		status := hosts.Status{Version: s.version, Revision: s.revision, State: hosts.Running, Rejected: s.rejected, RejectedRevision: s.tried, Detail: s.detail, Probes: int64(len(s.probes))}
 		switch {
 		case s.moving:
 			status.State = hosts.Updating

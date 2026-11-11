@@ -27,9 +27,12 @@ const jobLimit = 15 * time.Minute
 // the agent's token sits one level up, and no name may ever reach it.
 const secretsDir = "/etc/ras/secrets"
 
-// versionLabel is the label a container carries so that a restarted agent
-// can tell which version it was started from.
-const versionLabel = "ras.version"
+// The labels a container carries so that a restarted agent can tell which
+// version it was started from, and in which way.
+const (
+	versionLabel  = "ras.version"
+	revisionLabel = "ras.revision"
+)
 
 // Everything handed to docker is checked against these first, so a value
 // can never be read as an option.
@@ -52,23 +55,29 @@ type Docker struct {
 	Secrets string // where secrets are kept; secretsDir when left out
 }
 
-// Running returns the version the service's container was started from.
-func (Docker) Running(ctx context.Context, service string) (string, error) {
+// Running returns the version the service's container was started from,
+// and the way it was started.
+func (Docker) Running(ctx context.Context, service string) (version, revision string, err error) {
 	name, err := containerName(service)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	out, err := docker(ctx, 30*time.Second, "inspect", "--format", `{{.State.Running}} {{index .Config.Labels "`+versionLabel+`"}}`, name)
+	out, err := docker(ctx, 30*time.Second, "inspect", "--format",
+		`{{.State.Running}} {{index .Config.Labels "`+versionLabel+`"}} {{index .Config.Labels "`+revisionLabel+`"}}`, name)
 	if err != nil {
 		if strings.Contains(err.Error(), "No such") {
-			return "", nil
+			return "", "", nil
 		}
-		return "", err
+		return "", "", err
 	}
-	if state := strings.Fields(out); len(state) == 2 && state[0] == "true" {
-		return state[1], nil
+	state := strings.Fields(out)
+	switch {
+	case len(state) < 2 || state[0] != "true":
+		return "", "", nil
+	case len(state) == 2:
+		return state[1], "", nil // started before containers carried the way they run
 	}
-	return "", nil
+	return state[1], state[2], nil
 }
 
 // Pull fetches an image. The registry login is the host's own.
@@ -83,7 +92,7 @@ func (Docker) Pull(ctx context.Context, image string) error {
 
 // Replace stops and removes the service's container, then starts one from
 // image. The old image stays on the host, so going back needs no download.
-func (d Docker) Replace(ctx context.Context, service, image string, how hosts.Container) error {
+func (d Docker) Replace(ctx context.Context, service, image, revision string, how hosts.Container) error {
 	name, err := containerName(service)
 	if err != nil {
 		return err
@@ -92,6 +101,12 @@ func (d Docker) Replace(ctx context.Context, service, image string, how hosts.Co
 		return fmt.Errorf("%q is not an image pinned by its digest", image)
 	}
 	args := []string{"run", "--detach", "--name", name, "--restart", "unless-stopped", "--label", versionLabel + "=" + image}
+	if revision != "" {
+		if !secretName.MatchString(revision) {
+			return fmt.Errorf("%q can't name the way %s runs", revision, service)
+		}
+		args = append(args, "--label", revisionLabel+"="+revision)
+	}
 	for _, p := range how.Publish {
 		if !publish.MatchString(p) {
 			return fmt.Errorf("%s publishes %q, which is not a port mapping like 8080:80", service, p)

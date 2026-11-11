@@ -68,3 +68,55 @@ func TestAProjectIsFoundByItsPathAndPointedAtRASByItsID(t *testing.T) {
 		t.Fatalf("a refused token: %v, want to be told what the token needs", err)
 	}
 }
+
+func TestAProposalIsABranchOfItsOwnAndAMergeRequestAndIsNeverMadeTwice(t *testing.T) {
+	var asked []string
+	var commit, request map[string]any
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && request == nil:
+			io.WriteString(w, `[]`)
+		case r.Method == http.MethodGet:
+			io.WriteString(w, `[{"web_url": "https://gitlab.example.com/lab/shop/-/merge_requests/7"}]`)
+		case strings.HasSuffix(r.URL.Path, "/repository/commits") && r.URL.Query().Get("fail") == "" && commit != nil:
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"message": "A branch called 'ras/describe-services' already exists"}`)
+		case strings.HasSuffix(r.URL.Path, "/repository/commits"):
+			_ = json.NewDecoder(r.Body).Decode(&commit)
+			io.WriteString(w, `{}`)
+		default:
+			_ = json.NewDecoder(r.Body).Decode(&request)
+			io.WriteString(w, `{"web_url": "https://gitlab.example.com/lab/shop/-/merge_requests/7"}`)
+		}
+	}))
+	defer forge.Close()
+	ctx, projects := context.Background(), Projects{URL: forge.URL, Token: "a-person's-token"}
+	project := Project{ID: "5", Path: "lab/shop", Branch: "main"}
+	proposal := Proposal{Branch: "ras/describe-services", Title: "Describe each service", Description: "What RAS guessed.",
+		Files: map[string]string{"src/mail/ras.yaml": "service: mail\n", "src/cart/ras.yaml": "service: cart\n"}}
+
+	address, fresh, err := projects.Propose(ctx, project, proposal)
+	if err != nil || !fresh || address != "https://gitlab.example.com/lab/shop/-/merge_requests/7" {
+		t.Fatalf("proposed: %q, %v, %v", address, fresh, err)
+	}
+	files := commit["actions"].([]any)
+	if commit["start_branch"] != "main" || len(files) != 2 || files[0].(map[string]any)["file_path"] != "src/cart/ras.yaml" || files[0].(map[string]any)["action"] != "create" {
+		t.Fatalf("the commit is %v, want both files created, in order, on a branch off main", commit)
+	}
+	if request["source_branch"] != "ras/describe-services" || request["target_branch"] != "main" || request["description"] != "What RAS guessed." {
+		t.Fatalf("the merge request is %v", request)
+	}
+
+	asked = nil
+	address, fresh, err = projects.Propose(ctx, project, proposal)
+	if err != nil || fresh || address == "" || len(asked) != 1 {
+		t.Fatalf("proposed again: %q, %v, %v, after asking %v; want the open one and nothing written", address, fresh, err, asked)
+	}
+
+	// A branch left behind with no merge request is said, in GitLab's words.
+	request = nil
+	if _, _, err := projects.Propose(ctx, project, proposal); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("got %v, want GitLab's reason passed on", err)
+	}
+}

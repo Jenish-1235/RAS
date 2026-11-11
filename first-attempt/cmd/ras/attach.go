@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,16 +17,24 @@ import (
 	"github.com/Jenish-1235/ras/first-attempt/internal/config"
 	"github.com/Jenish-1235/ras/first-attempt/internal/engine"
 	"github.com/Jenish-1235/ras/first-attempt/internal/manifest"
+	"github.com/Jenish-1235/ras/first-attempt/internal/plan"
 )
+
+// proposed is the branch RAS puts drafted manifests on.
+const proposed = "ras/describe-services"
 
 // runAttach is `ras attach`: put a repository under RAS in one step. It
 // tells RAS which services the checkout's manifests describe and makes the
 // project's pipeline RAS's. How each service runs is not said here: every
-// build brings that with it, from the manifest of its own commit. Nothing
-// is written to the repository.
+// build brings that with it, from the manifest of its own commit.
+//
+// A repository that describes no service yet gets a merge request with a
+// drafted manifest for each, and nothing else is changed: its pipeline
+// stays its own until its people have reviewed and merged what RAS wrote.
 func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
 	dir := flags.String("dir", ".", "a checkout of the repository")
+	draft := flags.Bool("draft", false, "open a merge request with a manifest for each service that has none, in a repository that already describes some")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -36,12 +46,10 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	found, err := manifest.Find(os.DirFS(*dir))
+	repo := os.DirFS(*dir)
+	found, err := manifest.Find(repo)
 	if err != nil {
 		return err
-	}
-	if len(found) == 0 {
-		return fmt.Errorf("this checkout has no %s, so RAS doesn't know what its services are. Run `ras plan -write` to draft one for each service, review and commit them, then attach", manifest.File)
 	}
 	forge, projectPath, err := remote(ctx, *dir)
 	if err != nil {
@@ -51,6 +59,26 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	project, err := projects.Find(ctx, projectPath)
 	if err != nil {
 		return err
+	}
+
+	// Only what RAS can build is worth proposing: a draft with no
+	// Dockerfile behind it describes nothing.
+	drafts := slices.DeleteFunc(plan.Drafts(repo, path.Base(project.Path)), func(d plan.Draft) bool {
+		return d.Manifest.Build.Dockerfile == ""
+	})
+	switch {
+	case len(found) == 0 && len(drafts) == 0:
+		return fmt.Errorf("RAS found no service in %s: no %s and no Dockerfile", project.Path, manifest.File)
+	case len(found) == 0 || (*draft && len(drafts) > 0):
+		if err := request(ctx, out, projects, project, drafts); err != nil {
+			return err
+		}
+	case len(drafts) > 0:
+		fmt.Fprintf(out, "%s without a %s, so not attached: %s. `ras attach -draft` opens a merge request with one for each.\n\n", count(len(drafts), "folder"), manifest.File, strings.Join(drafted(drafts), ", "))
+	}
+	if len(found) == 0 {
+		fmt.Fprintf(out, "\nNothing is attached yet and the project's pipeline is untouched. Merge it, pull, and run `ras attach` again.\n")
+		return nil
 	}
 
 	origin := &engine.Origin{ID: project.ID, Path: project.Path}
@@ -74,6 +102,62 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "\nThe project's pipeline is now RAS's. The next push to its default branch is checked, built and released.\n")
 	return nil
+}
+
+// request opens the merge request that gives each drafted service its
+// manifest, and says where it is and what in it is still to be answered.
+func request(ctx context.Context, out io.Writer, projects gitlab.Projects, project gitlab.Project, drafts []plan.Draft) error {
+	proposal := gitlab.Proposal{Branch: proposed, Title: "Describe each service in a " + manifest.File, Files: map[string]string{}}
+	var body strings.Builder
+	fmt.Fprintf(&body, "RAS read this repository and drafted a `%s` for each service: what it is built from, what is checked before it is built, and where it listens.\n\n", manifest.File)
+	fmt.Fprintf(&body, "From the merge on, RAS follows these files and guesses nothing, so review them like code. Until then nothing about this project changes.\n")
+	for _, d := range drafts {
+		content, err := d.Manifest.Write()
+		if err != nil {
+			return err
+		}
+		proposal.Files[d.File()] = string(content)
+		fmt.Fprintf(&body, "\n### %s (`%s`)\n", d.Manifest.Service, d.File())
+		list(&body, "What RAS guessed, and why", d.Guessed)
+		list(&body, "What RAS couldn't tell. Answer these in the file before merging", d.Asks)
+	}
+	proposal.Description = body.String()
+	address, fresh, err := projects.Propose(ctx, project, proposal)
+	if err != nil {
+		return err
+	}
+	if !fresh {
+		fmt.Fprintf(out, "A merge request with the manifests RAS drafted is already open:\n  %s\n", address)
+		return nil
+	}
+	fmt.Fprintf(out, "%s in %s had no %s. RAS drafted one for each and opened a merge request:\n  %s\n\n", count(len(drafts), "service"), project.Path, manifest.File, address)
+	for _, d := range drafts {
+		fmt.Fprintf(out, "  %-26s %s\n", d.Manifest.Service, d.File())
+		for _, ask := range d.Asks {
+			fmt.Fprintf(out, "      to answer: %s\n", ask)
+		}
+	}
+	return nil
+}
+
+// list writes a titled list in Markdown, or nothing when it is empty.
+func list(to io.Writer, title string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(to, "\n%s:\n", title)
+	for _, line := range lines {
+		fmt.Fprintf(to, "- %s\n", line)
+	}
+}
+
+// drafted names the services RAS drafted a manifest for.
+func drafted(drafts []plan.Draft) []string {
+	names := make([]string, len(drafts))
+	for i, d := range drafts {
+		names[i] = d.Manifest.Service
+	}
+	return names
 }
 
 // remote returns the GitLab a checkout's origin is on and the project's

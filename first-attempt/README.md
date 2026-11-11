@@ -147,13 +147,15 @@ Say once which stages a service goes through, in RAS's settings:
          { "name": "production", "target": "vms", "approval": true }]
 ```
 
-Then, in a checkout of a repository that describes its services:
+Then, in a checkout of a repository:
 
 ```sh
 export RAS_URL=https://ras.example.com RAS_TOKEN=…   # yours, as a person
 export GITLAB_TOKEN=…                                # yours: api scope, Maintainer on the project
 ras attach
 ```
+
+The first time, the repository describes no service, so `ras attach` drafts a `ras.yaml` for each one it can build and opens a merge request with them, with what it guessed and what it couldn't tell. Nothing else changes until your team merges it. Run `ras attach` again after the merge.
 
 Every service the repository describes takes the path above, and RAS gives each a port of its own on the machines, from 20000, which it keeps for good. So ten services can all listen on 8080 inside their containers. The project's pipeline becomes RAS's, and the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
 

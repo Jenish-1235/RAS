@@ -416,26 +416,42 @@ func TestOnABranchThatMayNotReleaseOnlyWhatThePushChangedIsChecked(t *testing.T)
 }
 
 // lab is a pretend GitLab that holds one project, lab/shop, as number 5.
-// It records the settings the project was given.
+// It records the settings the project was given, and the merge request
+// that was opened on it with the commit behind it.
 type lab struct {
 	*httptest.Server
 	settings map[string]any
+	commit   map[string]any
+	request  map[string]any
 }
 
 func newLab(t *testing.T) *lab {
 	t.Helper()
 	f := &lab{}
+	into := func(req *http.Request, to *map[string]any) {
+		if err := json.NewDecoder(req.Body).Decode(to); err != nil {
+			t.Error(err)
+		}
+	}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch {
+		switch what := req.Method + " " + req.URL.EscapedPath(); {
 		case req.Header.Get("PRIVATE-TOKEN") != "a-person's-forge-token":
 			w.WriteHeader(http.StatusUnauthorized)
-		case req.Method == http.MethodGet && req.URL.EscapedPath() == "/api/v4/projects/lab%2Fshop":
-			io.WriteString(w, `{"id": 5, "path_with_namespace": "lab/shop"}`)
-		case req.Method == http.MethodPut && req.URL.Path == "/api/v4/projects/5":
-			if err := json.NewDecoder(req.Body).Decode(&f.settings); err != nil {
-				t.Error(err)
-			}
+		case what == "GET /api/v4/projects/lab%2Fshop":
+			io.WriteString(w, `{"id": 5, "path_with_namespace": "lab/shop", "default_branch": "main"}`)
+		case what == "PUT /api/v4/projects/5":
+			into(req, &f.settings)
 			io.WriteString(w, `{}`)
+		case what == "GET /api/v4/projects/5/merge_requests" && f.request == nil:
+			io.WriteString(w, `[]`)
+		case what == "GET /api/v4/projects/5/merge_requests":
+			io.WriteString(w, `[{"web_url": "`+f.URL+`/lab/shop/-/merge_requests/1"}]`)
+		case what == "POST /api/v4/projects/5/repository/commits":
+			into(req, &f.commit)
+			io.WriteString(w, `{}`)
+		case what == "POST /api/v4/projects/5/merge_requests":
+			into(req, &f.request)
+			io.WriteString(w, `{"web_url": "`+f.URL+`/lab/shop/-/merge_requests/1"}`)
 		default:
 			http.NotFound(w, req)
 		}
@@ -512,18 +528,79 @@ func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testin
 	}
 }
 
-func TestAttachChangesNothingWhenTheRepositoryDescribesNoService(t *testing.T) {
+func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesNothingElse(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
-	dir := checkout(t, hub, map[string]string{"Dockerfile": "FROM scratch\nEXPOSE 8080\n"})
+	dir := checkout(t, hub, map[string]string{
+		"go.mod":             "module example.com/shop\n\ngo 1.26\n",
+		"Dockerfile":         "FROM scratch\nEXPOSE 8080\n",
+		"Dockerfile.migrate": "FROM scratch\n",
+		"Dockerfile.seed":    "FROM scratch\n",
+	})
 
-	_, err := say(t, "attach", "-dir", dir)
-	if err == nil || !strings.Contains(err.Error(), "ras plan -write") {
-		t.Fatalf("got %v, want to be told how to describe the service first", err)
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(server.asked) != 0 || hub.settings != nil {
-		t.Fatalf("RAS was asked %v and the project set to %v, want neither touched", server.asked, hub.settings)
+		t.Fatalf("RAS was asked %v and the project set to %v, want neither touched before the merge", server.asked, hub.settings)
+	}
+	if hub.commit["branch"] != "ras/describe-services" || hub.commit["start_branch"] != "main" {
+		t.Fatalf("the commit is %v, want a branch of its own off the default one", hub.commit)
+	}
+	files := hub.commit["actions"].([]any)
+	file := files[0].(map[string]any)
+	if len(files) != 1 || file["action"] != "create" || file["file_path"] != "ras.yaml" || !strings.Contains(file["content"].(string), "service: shop") {
+		t.Fatalf("the commit adds %v, want the service's manifest, named after its project", files)
+	}
+	description := hub.request["description"].(string)
+	for _, want := range []string{"### shop (`ras.yaml`)", "listens.port: Dockerfile exposes 8080", "jobs.seed.when", "Answer these in the file before merging"} {
+		if !strings.Contains(description, want) {
+			t.Errorf("the merge request says:\n%s\nwant it to say %q", description, want)
+		}
+	}
+	if hub.request["target_branch"] != "main" || hub.request["source_branch"] != "ras/describe-services" {
+		t.Fatalf("the merge request is %v", hub.request)
+	}
+	for _, want := range []string{hub.URL + "/lab/shop/-/merge_requests/1", "to answer: jobs.seed.when", "Nothing is attached yet"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("it said:\n%s\nwant it to say %q", said, want)
+		}
 	}
 
+	// Asked again before the merge, it points at the one that is open.
+	hub.commit = nil
+	said, err = say(t, "attach", "-dir", dir)
+	if err != nil || !strings.Contains(said, "is already open") || hub.commit != nil {
+		t.Fatalf("it said:\n%s\n%v\nand committed %v; want the open merge request and no second one", said, err, hub.commit)
+	}
+}
+
+func TestAttachLeavesUndescribedFoldersAloneUnlessAskedToDraftThem(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	dir := checkout(t, hub, map[string]string{
+		"src/cart/ras.yaml":   manifestOf("cart", 8080),
+		"src/cart/Dockerfile": "FROM scratch\n",
+		"src/mail/Dockerfile": "FROM scratch\nEXPOSE 8080\n",
+	})
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil || len(server.attached) != 1 || hub.commit != nil || !strings.Contains(said, "1 folder without a ras.yaml, so not attached: mail") {
+		t.Fatalf("it said:\n%s\n%v\nwant cart attached and mail named, with no merge request", said, err)
+	}
+	said, err = say(t, "attach", "-draft", "-dir", dir)
+	if err != nil || hub.commit == nil || !strings.Contains(said, "/merge_requests/1") || len(server.attached) != 1 {
+		t.Fatalf("it said:\n%s\n%v\nwant a merge request for mail and cart attached as before", said, err)
+	}
+}
+
+func TestAttachSaysWhenThereIsNothingToAttachAndWhichTokenItNeeds(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	dir := checkout(t, hub, map[string]string{"README.md": "nothing here runs\n"})
+	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "found no service in lab/shop") {
+		t.Fatalf("got %v, want to be told there is nothing to attach", err)
+	}
+	if len(server.asked) != 0 || hub.settings != nil || hub.commit != nil {
+		t.Fatal("something was changed for a repository with no service")
+	}
 	t.Setenv("GITLAB_TOKEN", "")
 	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "never sent to RAS") {
 		t.Fatalf("got %v, want to be told which token is needed and where it goes", err)

@@ -8,7 +8,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - `Pipeline`: the project's ID and its full path today, the branch or tag, whether GitLab protects it, and who started the pipeline.
 - `Render(services, run)`: the pipeline for the services a run touches, as their manifests describe them: for each, its checks, its build and the hand-over to RAS.
 - `Remote(address)`: the GitLab a git remote is on and the project's path there, with any credentials in the address dropped.
-- `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID and path. `UsePipeline` sets its CI/CD configuration file and makes its ID lead the subject of its ID tokens.
+- `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID, path and default branch. `UsePipeline` sets its CI/CD configuration file and makes its ID lead the subject of its ID tokens. `Propose` puts new files on a branch of their own and opens the merge request for them.
 - `Entry(ras)`: the one pipeline every attached project shares. Its first job runs `ras plan -pipeline gitlab` and its second runs what that wrote.
 
 ## Rules
@@ -26,6 +26,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - A run that touches no service gets one job that says so and passes, because GitLab refuses a pipeline with no jobs.
 - A service of a repository of several is released only when `Run.Takes` names it: RAS takes it from this project. Any other folder with a Dockerfile is built and nothing more.
 - `Projects` holds a person's token for one command and sends it only to the GitLab. Its calls have a 30 second timeout and read at most 1 MB.
+- `Propose` never writes to the default branch, and never opens a second merge request for a branch that has one open: it returns the one that is there.
 - A build is for the machine its job runs on, and says so with the build arguments `BUILDPLATFORM`, `TARGETOS` and `TARGETARCH`. A Dockerfile that defaults those to another platform would otherwise build an image the job's own machine can't run.
 - Only a run that may release logs in to the registry, pushes the image and gets a `release` job. Every other run builds the image and pushes nothing, so a broken Dockerfile is found before the merge.
 - What is released is the image's digest, read back after the push. A tag is never handed to RAS.

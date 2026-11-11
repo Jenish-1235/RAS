@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,8 +51,9 @@ func Remote(address string) (forge, project string, ok bool) {
 
 // Project is one project on a GitLab.
 type Project struct {
-	ID   string // its number, which never passes to another project
-	Path string // what it is called, such as "platform/links"
+	ID     string // its number, which never passes to another project
+	Path   string // what it is called, such as "platform/links"
+	Branch string // its default branch
 }
 
 // Projects reads and changes projects as one person: Token is that person's
@@ -64,13 +67,14 @@ type Projects struct {
 // Find returns the project at path.
 func (p Projects) Find(ctx context.Context, path string) (Project, error) {
 	var found struct {
-		ID   int64  `json:"id"`
-		Path string `json:"path_with_namespace"`
+		ID     int64  `json:"id"`
+		Path   string `json:"path_with_namespace"`
+		Branch string `json:"default_branch"`
 	}
 	if err := p.call(ctx, http.MethodGet, url.PathEscape(path), nil, &found); err != nil {
 		return Project{}, err
 	}
-	return Project{ID: strconv.FormatInt(found.ID, 10), Path: found.Path}, nil
+	return Project{ID: strconv.FormatInt(found.ID, 10), Path: found.Path, Branch: found.Branch}, nil
 }
 
 // UsePipeline makes the project's pipeline the one at address, which is
@@ -84,7 +88,56 @@ func (p Projects) UsePipeline(ctx context.Context, id, address string) error {
 	}, nil)
 }
 
+// Proposal is a change put to a project's people for review: files on a
+// branch of their own, and the merge request that asks for them.
+type Proposal struct {
+	Branch      string
+	Title       string
+	Description string
+	Files       map[string]string // by path in the repository: what each new file holds
+}
+
+// Propose opens a merge request that adds the proposal's files, and
+// returns where to review it. Nothing reaches the default branch until the
+// project's people merge it. When the branch already has an open merge
+// request, that one is returned and nothing is changed: fresh is false.
+func (p Projects) Propose(ctx context.Context, project Project, proposal Proposal) (address string, fresh bool, err error) {
+	id := url.PathEscape(project.ID)
+	var open []struct {
+		Address string `json:"web_url"`
+	}
+	query := "/merge_requests?state=opened&source_branch=" + url.QueryEscape(proposal.Branch)
+	if err := p.call(ctx, http.MethodGet, id+query, nil, &open); err != nil {
+		return "", false, err
+	}
+	if len(open) > 0 {
+		return open[0].Address, false, nil
+	}
+	type action struct {
+		Action  string `json:"action"`
+		Path    string `json:"file_path"`
+		Content string `json:"content"`
+	}
+	var actions []action
+	for _, file := range slices.Sorted(maps.Keys(proposal.Files)) {
+		actions = append(actions, action{Action: "create", Path: file, Content: proposal.Files[file]})
+	}
+	commit := map[string]any{"branch": proposal.Branch, "start_branch": project.Branch, "commit_message": proposal.Title, "actions": actions}
+	if err := p.call(ctx, http.MethodPost, id+"/repository/commits", commit, nil); err != nil {
+		return "", false, fmt.Errorf("put the files on the branch %s: %w", proposal.Branch, err)
+	}
+	var made struct {
+		Address string `json:"web_url"`
+	}
+	request := map[string]any{"source_branch": proposal.Branch, "target_branch": project.Branch, "title": proposal.Title, "description": proposal.Description, "remove_source_branch": true}
+	if err := p.call(ctx, http.MethodPost, id+"/merge_requests", request, &made); err != nil {
+		return "", false, fmt.Errorf("open the merge request for %s: %w", proposal.Branch, err)
+	}
+	return made.Address, true, nil
+}
+
 // call asks GitLab's API about one project and decodes the answer into out.
+// project is the project's ID or escaped path, with what is asked of it.
 func (p Projects) call(ctx context.Context, method, project string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -121,6 +174,12 @@ func (p Projects) call(ctx context.Context, method, project string, in, out any)
 	case res.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("GitLab at %s shows this token no such project", p.URL)
 	case res.StatusCode >= 300:
+		var said struct {
+			Message any `json:"message"`
+		}
+		if json.Unmarshal(raw, &said) == nil && said.Message != nil {
+			return fmt.Errorf("GitLab at %s answered %s: %v", p.URL, res.Status, said.Message)
+		}
 		return fmt.Errorf("GitLab at %s answered %s", p.URL, res.Status)
 	case out == nil:
 		return nil

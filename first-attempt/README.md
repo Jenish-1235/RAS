@@ -144,7 +144,7 @@ ras attach
 
 Every service the repository describes takes the path above, and RAS gives each a port of its own on the machines, from 20000, which it keeps for good. So ten services can all listen on 8080 inside their containers. The project's pipeline becomes RAS's, and the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
 
-Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name. Its settings and secrets are the file `/etc/ras/<service>.env` on the host, when there is one: they never pass through RAS.
+Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name. Its settings and secrets are the file `/etc/ras/services/<service>.env` on the host, when there is one: they never pass through RAS.
 
 Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
 

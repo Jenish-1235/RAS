@@ -17,8 +17,10 @@ import (
 const jobLimit = 15 * time.Minute
 
 // settingsDir is where a host keeps each service's settings and secrets, as
-// <service>.env. A person puts them there. They never pass through RAS.
-const settingsDir = "/etc/ras"
+// <service>.env. A person puts them there. They never pass through RAS. It
+// is a folder of its own: the agent's token sits one level up, and no
+// service's name may ever reach it.
+const settingsDir = "/etc/ras/services"
 
 // versionLabel is the label a container carries so that a restarted agent
 // can tell which version it was started from.

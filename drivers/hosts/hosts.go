@@ -69,6 +69,7 @@ type Run struct {
 	Command   []string   `json:"command,omitempty"`   // or a program inside the release that the agent runs itself
 	Container *Container `json:"container,omitempty"` // or a Docker container the agent runs from the version's image
 	Health    string     `json:"health"`              // URL the agent probes; {port} is replaced by the agent's -port
+	Expect    string     `json:"expect,omitempty"`    // a text the health page must show, when answering isn't enough
 }
 
 // Container is how a service's image runs on a host. The service's settings
@@ -196,10 +197,10 @@ func described(spec driver.Spec) Run {
 		}
 		how.Env[s.Name] = s.Value
 		if s.Peer != "" {
-			how.Env[s.Name] = fmt.Sprintf("%s:%d", Machine, s.PeerPort)
+			how.Env[s.Name] = s.Written(fmt.Sprintf("%s:%d", Machine, s.PeerPort))
 		}
 	}
-	return Run{Container: how, Health: health}
+	return Run{Container: how, Health: health, Expect: spec.Expect}
 }
 
 // keptOnOne says what ties the service to one machine, or "": data on that

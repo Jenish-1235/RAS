@@ -120,15 +120,18 @@ checks:
   test:
     image: mcr.microsoft.com/dotnet/sdk:10.0
     run: [dotnet test]
+release: on-request               # leave out to release every build as it arrives
 listens:
   port: 7070                      # inside the container
   health: /healthz                # leave out for a service that doesn't speak HTTP
+  expect: Cart is ready           # a text that page must show
 jobs:
   migrate: { dockerfile: Dockerfile.migrate, when: before }   # or after, for a test of the new version
 settings:
   LOG_LEVEL: info                 # a plain value
   REDIS_ADDR: { from: redis }     # the address of something the stage provides
   CATALOG_ADDR: { from: catalog } # or of another service
+  CACHE_URL: { from: redis, as: "redis://{address}/0" }   # written the way the program wants it
   PAYMENT_KEY: { secret: payment-key }                    # a person puts it on the machine
   TOKEN_SECRET: { secret: token-secret, generate: true }  # the machine makes it, once
 ```

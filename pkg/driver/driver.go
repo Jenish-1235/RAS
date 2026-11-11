@@ -8,6 +8,7 @@ package driver
 import (
 	"context"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -94,6 +95,7 @@ type Spec struct {
 	Port     int      // the port the version answers on inside its container
 	HostPort int      // the port of each machine the platform gave the service
 	Health   string   // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
+	Expect   string   // a text the health page must show; a page that answers without it is not this service
 	Command  []string // what its image is started with, when not the image's own command
 	// Data is a folder inside its container that must outlive every
 	// version: what it holds is never removed by a release, a rollback or a
@@ -128,6 +130,20 @@ type Setting struct {
 	Value    string
 	Peer     string // or the service whose address this is
 	PeerPort int    // and the port of each machine the platform gave that service
+	// Form is how the address is written when a bare one won't do, with
+	// {address} where it goes: "redis://{address}", "http://{address}/v1".
+	Form string
+}
+
+// Placeholder is where an address goes in a setting's Form.
+const Placeholder = "{address}"
+
+// Written returns address as the setting wants it written.
+func (s Setting) Written(address string) string {
+	if s.Form == "" {
+		return address
+	}
+	return strings.ReplaceAll(s.Form, Placeholder, address)
 }
 
 // Told reports whether the spec says how the version runs.

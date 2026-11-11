@@ -67,6 +67,8 @@ func (e *Engine) settled(svc Service, v Version) error {
 			return invalid("%q can't be a setting: it is named like an environment variable, and its value has at most %d characters.", s.Name, maxValue)
 		case s.Value != "" && (s.From != "" || s.Secret != ""), s.From != "" && s.Secret != "":
 			return invalid("The setting %s is one thing: a value, the address of something, or a secret.", s.Name)
+		case s.As != "" && (s.From == "" || strings.Count(s.As, driver.Placeholder) != 1 || len(s.As) > maxValue):
+			return invalid("The setting %s says how an address is written, so it names one with from and has %s once.", s.Name, driver.Placeholder)
 		case s.Secret != "" && !shortName.MatchString(s.Secret), s.Generate && s.Secret == "":
 			return invalid("The setting %s names its secret in lower-case letters, digits and dashes, and only a secret can be made by the target.", s.Name)
 		case s.From == "":
@@ -203,7 +205,7 @@ func (e *Engine) admit(ctx context.Context, actor policy.Actor, action policy.Ac
 		return nil, err
 	}
 	svc := e.services[v.Service]
-	if svc.ReleaseOn != "push" && !v.Drill {
+	if (svc.ReleaseOn != "push" || v.OnRequest) && !v.Drill {
 		return nil, nil
 	}
 	return e.start(actor, svc, v, reason, now)
@@ -230,6 +232,9 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	}
 	if l := v.Listens; l != nil && (l.Port < 1 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && !strings.HasPrefix(l.Health, "/"))) {
 		return nil, invalid("A version that says where it listens needs a port, and its health is a path such as /healthz.")
+	}
+	if l := v.Listens; l != nil && l.Expect != "" && (l.Health == "" || len(l.Expect) > maxHealth) {
+		return nil, invalid("A text to expect goes with a health path, and is short.")
 	}
 	if err := e.settled(svc, v); err != nil {
 		return nil, err

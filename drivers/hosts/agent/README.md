@@ -10,6 +10,7 @@ The program on each host of a hosts target. It syncs with RAS once a second and 
 - `Containers`: the port that runs services that ship as images. `Docker` fills it with the `docker` command.
 
 ## Rules
+- A probe of an HTTP health address passes when the page answers and, if the order names a text (`Run.Expect`), shows it within its first 256 KB. A port that answers with another program's page is not the service.
 - The agent only calls out: `POST /agent/sync` on RAS, the download of a release, and the service's health URL.
 - A switch is: download, check the SHA-256, unpack, point `<dir>/<service>/current` at the release with a rename, `Runner.Restart`, then wait up to `StartTimeout` (30 seconds) for the health URL to answer.
 - A download whose SHA-256 differs from the one in the version is refused and never unpacked.

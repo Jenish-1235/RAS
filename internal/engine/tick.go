@@ -335,7 +335,7 @@ func (e *Engine) spec(service, tag, target string) driver.Spec {
 	if !ok || v.Listens == nil {
 		return driver.Spec{}
 	}
-	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Command: v.Command, Data: v.Data}
+	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Expect: v.Listens.Expect, Command: v.Command, Data: v.Data}
 	// Services built from one project share its secrets by name. A
 	// service that no project builds has its own.
 	if spec.Owner = service; e.services[service].Origin != nil {
@@ -349,9 +349,9 @@ func (e *Engine) spec(service, tag, target string) driver.Spec {
 		case s.From == "":
 			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: s.Value})
 		case provided:
-			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: at})
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: driver.Setting{Form: s.As}.Written(at)})
 		default:
-			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Peer: s.From, PeerPort: e.services[s.From].Port})
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Peer: s.From, PeerPort: e.services[s.From].Port, Form: s.As})
 		}
 	}
 	return spec

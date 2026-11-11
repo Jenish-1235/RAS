@@ -44,6 +44,9 @@ type Manifest struct {
 	Jobs    map[string]Job   `yaml:"jobs,omitempty"`   // what is run to its end for a release, by name: "migrate"
 	// Settings is the environment the service runs with, by name.
 	Settings map[string]Setting `yaml:"settings,omitempty"`
+	// Release says when a build of the service is released: as soon as it
+	// is handed over, when left out, or only once someone asks for it.
+	Release string `yaml:"release,omitempty"`
 	// Data is a folder inside the container that outlives every version:
 	// no release, rollback or retirement removes what it holds. It is kept
 	// on the machine, so a service with data runs on one machine of a stage.
@@ -79,6 +82,7 @@ type Beside struct {
 type Listens struct {
 	Port   int    `yaml:"port"`
 	Health string `yaml:"health,omitempty"` // the path that answers over HTTP when the service is healthy; without one, taking a connection is enough
+	Expect string `yaml:"expect,omitempty"` // a text that page must show: answering with something else is not healthy
 }
 
 // Setting is one entry of a service's environment. It is one of three
@@ -88,6 +92,9 @@ type Setting struct {
 	// From names a service, or something the platform provides such as a
 	// database: the setting is its address, which the platform knows.
 	From string `yaml:"from,omitempty"`
+	// As is how that address is written when a bare one won't do, with
+	// {address} where it goes: "redis://{address}".
+	As string `yaml:"as,omitempty"`
 	// Secret names a value the machine keeps. It never enters the
 	// repository or RAS. Two services of one repository that name the same
 	// secret get the same value.
@@ -110,7 +117,7 @@ func (s *Setting) UnmarshalYAML(node *yaml.Node) error {
 	// The keys are checked here: a decoder's strictness doesn't reach
 	// inside a type that reads itself.
 	for i := 0; i < len(node.Content); i += 2 {
-		if key := node.Content[i].Value; key != "value" && key != "from" && key != "secret" && key != "generate" {
+		if key := node.Content[i].Value; key != "value" && key != "from" && key != "as" && key != "secret" && key != "generate" {
 			return fmt.Errorf("a setting has no %q; it is a value, or one of {from: NAME} and {secret: NAME}", key)
 		}
 	}
@@ -126,6 +133,9 @@ func (s Setting) MarshalYAML() (any, error) {
 	type fields Setting
 	return fields(s), nil
 }
+
+// OnRequest is the Release of a service whose builds wait to be asked for.
+const OnRequest = "on-request"
 
 // The moments of a stage a job can run at.
 const (
@@ -185,6 +195,10 @@ func (m Manifest) validate() error {
 		return errors.New("listens.port: say which port the service answers on inside its container")
 	case m.Listens.Health != "" && !strings.HasPrefix(m.Listens.Health, "/"):
 		return errors.New("listens.health: it is the path the service answers on over HTTP when healthy, such as /healthz")
+	case m.Listens.Expect != "" && m.Listens.Health == "":
+		return errors.New("listens.expect: a text to expect goes with the health path whose page shows it")
+	case m.Release != "" && m.Release != OnRequest:
+		return fmt.Errorf("release: leave it out to release every build, or say %s", OnRequest)
 	}
 	for check, c := range m.Checks {
 		if !name.MatchString(check) || c.Image == "" || len(c.Run) == 0 {
@@ -207,6 +221,8 @@ func (m Manifest) validate() error {
 			return fmt.Errorf("settings.%s: it is one thing: a value, {from: NAME} or {secret: NAME}", key)
 		case s.Secret == "true" || s.Secret == "false" || (s.Secret != "" && !name.MatchString(s.Secret)):
 			return fmt.Errorf("settings.%s.secret: name the secret, such as {secret: api-key}", key)
+		case s.As != "" && (s.From == "" || strings.Count(s.As, "{address}") != 1):
+			return fmt.Errorf("settings.%s.as: it says how the address named by from is written, with {address} once, such as redis://{address}", key)
 		case s.Generate && s.Secret == "":
 			return fmt.Errorf("settings.%s.generate: only a secret can be made by the machine", key)
 		case len(s.Value) > maxValue:

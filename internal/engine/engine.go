@@ -97,18 +97,22 @@ type Version struct {
 	Before   []string          `json:"before,omitempty"`   // its parts that every stage runs before it moves traffic: a migration
 	After    []string          `json:"after,omitempty"`    // its parts that every stage runs once it has all the traffic: a test
 	Settings []Setting         `json:"settings,omitempty"` // the environment it runs with, as its manifest says
-	Command  []string          `json:"command,omitempty"`  // what its image is started with, when not the image's own command
-	Data     string            `json:"data,omitempty"`     // a folder inside its container that outlives every version
-	Env      map[string]string `json:"env,omitempty"`      // settings overridden in this build; a drill's faults
-	Drill    bool              `json:"drill,omitempty"`    // deliberately broken, to prove the path catches it
-	PushedAt time.Time         `json:"pushedAt"`
-	PushedBy string            `json:"pushedBy"`
+	// OnRequest keeps the version from releasing when it is handed over:
+	// it waits for a person, or an agent with a grant, to start it.
+	OnRequest bool              `json:"onRequest,omitempty"`
+	Command   []string          `json:"command,omitempty"` // what its image is started with, when not the image's own command
+	Data      string            `json:"data,omitempty"`    // a folder inside its container that outlives every version
+	Env       map[string]string `json:"env,omitempty"`     // settings overridden in this build; a drill's faults
+	Drill     bool              `json:"drill,omitempty"`   // deliberately broken, to prove the path catches it
+	PushedAt  time.Time         `json:"pushedAt"`
+	PushedBy  string            `json:"pushedBy"`
 }
 
 // Listens is where a version answers, inside its container.
 type Listens struct {
 	Port   int    `json:"port"`
 	Health string `json:"health,omitempty"` // the path that answers over HTTP when it is healthy
+	Expect string `json:"expect,omitempty"` // a text that page must show
 }
 
 // Setting is one entry of a version's environment: a plain value, the
@@ -117,6 +121,7 @@ type Setting struct {
 	Name   string `json:"name"`
 	Value  string `json:"value,omitempty"`
 	From   string `json:"from,omitempty"`   // a service, or something a target provides: the setting is its address
+	As     string `json:"as,omitempty"`     // how that address is written, with {address} where it goes: "redis://{address}"
 	Secret string `json:"secret,omitempty"` // the name of a secret the target keeps; its value never reaches RAS
 	// Generate lets the target make the secret when it isn't there yet.
 	// Otherwise a person must have put it there.

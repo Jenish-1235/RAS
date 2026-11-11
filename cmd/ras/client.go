@@ -183,7 +183,7 @@ func (c client) release(ctx context.Context, args []string) error {
 		return err
 	}
 	if result.Release == nil {
-		fmt.Fprintf(c.out, "%s %s is ready. It releases by hand: `ras release start`.\n", *service, *tag)
+		fmt.Fprintf(c.out, "%s %s is ready and waits to be asked for: ras release start -service %s -version %s\n", *service, *tag, *service, *tag)
 		return nil
 	}
 	fmt.Fprintf(c.out, "Release %s started: %s %s.\n", result.Release.ID, *service, *tag)
@@ -208,11 +208,11 @@ func asManifestSays(v *engine.Version, dir string) error {
 		if s.Service != v.Service {
 			continue
 		}
-		v.Listens = &engine.Listens{Port: s.Listens.Port, Health: s.Listens.Health}
-		v.Command, v.Data = s.Command, s.Data
+		v.Listens = &engine.Listens{Port: s.Listens.Port, Health: s.Listens.Health, Expect: s.Listens.Expect}
+		v.Command, v.Data, v.OnRequest = s.Command, s.Data, s.Release == manifest.OnRequest
 		for _, name := range slices.Sorted(maps.Keys(s.Settings)) {
 			setting := s.Settings[name]
-			v.Settings = append(v.Settings, engine.Setting{Name: name, Value: setting.Value, From: setting.From, Secret: setting.Secret, Generate: setting.Generate})
+			v.Settings = append(v.Settings, engine.Setting{Name: name, Value: setting.Value, From: setting.From, As: setting.As, Secret: setting.Secret, Generate: setting.Generate})
 		}
 		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
 			if s.Jobs[job].When == manifest.Before {

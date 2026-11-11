@@ -363,3 +363,71 @@ func TestAVersionsCommandAndDataReachItsTargetAndAreBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestABuildThatWaitsToBeAskedForIsNotReleasedUntilSomeoneAsks(t *testing.T) {
+	staging := &scripted{}
+	e := shopOn(t, staging)
+	ctx := context.Background()
+	build := engine.Version{Service: "catalog", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 3550, Health: "/", Expect: "Catalog"}, OnRequest: true}
+	r, err := e.PushVersion(ctx, ci, build, start)
+	if err != nil || r != nil {
+		t.Fatalf("handing it over gave %+v, %v; want it taken and nothing started", r, err)
+	}
+	e.Tick(ctx, start)
+	if len(staging.applied) != 0 {
+		t.Fatal("a build that waits to be asked for was released")
+	}
+	view, _ := e.Snapshot(you, start, nil)
+	if view.Services[0].Waiting != "1.0.0" {
+		t.Fatalf("the catalog shows %+v, want its build shown as waiting", view.Services[0])
+	}
+
+	started, err := e.StartRelease(you, "catalog", "1.0.0", "asked for in the release channel", start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, started.ID, start, &you)
+	if got := staging.last().StableSpec; got.Expect != "Catalog" || got.Health != "/" {
+		t.Fatalf("staging was told %+v, want the text its health page must show", got)
+	}
+}
+
+func TestAnAddressCanBeWrittenInTheFormItsSettingNeeds(t *testing.T) {
+	staging := &scripted{}
+	e := shopOn(t, staging)
+	ctx := context.Background()
+	catalog, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.0.0", Ref: "catalog-img"}, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, _ := e.FastForward(ctx, catalog.ID, start, &you)
+	build := engine.Version{Service: "cart", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 7070}, Settings: []engine.Setting{
+		{Name: "REDIS_URL", From: "redis", As: "redis://{address}/0"},
+		{Name: "CATALOG_URL", From: "catalog", As: "http://{address}"},
+	}}
+	r, err := e.PushVersion(ctx, ci, build, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, now, &you)
+	want := []driver.Setting{
+		{Name: "REDIS_URL", Value: "redis://redis.internal:6379/0"},
+		{Name: "CATALOG_URL", Peer: "catalog", PeerPort: 20000, Form: "http://{address}"},
+	}
+	if got := staging.last().StableSpec.Settings; !reflect.DeepEqual(got, want) {
+		t.Fatalf("staging was told %+v, want %+v", got, want)
+	}
+	for want, bad := range map[string]engine.Version{
+		"says how an address is written": {Settings: []engine.Setting{{Name: "X", Value: "v", As: "{address}"}}},
+		"has {address} once":             {Settings: []engine.Setting{{Name: "X", From: "redis", As: "redis://"}}},
+		"goes with a health path":        {Listens: &engine.Listens{Port: 1, Expect: "Hello"}},
+	} {
+		bad.Service, bad.Tag, bad.Ref = "cart", "2.0.0", "img"
+		if bad.Listens == nil {
+			bad.Listens = &engine.Listens{Port: 7070}
+		}
+		if _, err := e.PushVersion(ctx, ci, bad, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want a refusal about %q", err, want)
+		}
+	}
+}

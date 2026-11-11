@@ -19,6 +19,7 @@ Reads the file in which a service says what it is: `ras.yaml`, in the service's 
 - `Before` and `After` are the two moments of a stage a job can run at: before the new version takes traffic, or once it takes all of it.
 - A `Setting` is one of three kinds: a plain value, which may be written as itself (`LOG_LEVEL: info`); `{from: NAME}`, the address of a service or of something the platform provides; or `{secret: NAME}`, a value the machine keeps under that name and which never enters the repository or RAS. `generate: true` lets the machine make the secret; without it a person provides it. Naming two kinds at once is refused, and so is `secret: true`, which names nothing.
 - A service is built here or is an image someone else made, never both. A ready-made image has nothing in the repository but its manifest, and no jobs.
+- `Listens.Expect` is a text the health page must show, for a service whose address could answer with something else. `Setting.As` writes an address in the form a program needs, with `{address}` once: `redis://{address}`. `Release: on-request` makes every build wait to be asked for.
 - `Data` is a folder inside the container, written in full. What it holds outlives every release, rollback and retirement, and lives on one machine.
 - Names of services, checks and jobs are lower-case letters, digits and dashes, at most 31 characters: they become job names, image names and container names.
 - The package is pure: it reads an `fs.FS` and runs nothing.

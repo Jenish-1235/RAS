@@ -388,3 +388,20 @@ func TestASecretEachMachineMakesForItselfIsRefusedOnSeveralMachines(t *testing.T
 		t.Fatalf("a secret that people provide was refused on two machines: %v", err)
 	}
 }
+
+func TestAnAddressIsWrittenTheWayItsSettingAsksAndHealthExpectsItsText(t *testing.T) {
+	f := newFleet()
+	bridge := driver.Workload{Target: "vms", Service: "bridge"}
+	said := driver.Spec{Port: 80, HostPort: 20001, Health: "/", Expect: "Welcome", Settings: []driver.Setting{
+		{Name: "CONNECTION", Peer: "redis", PeerPort: 20000, Form: "redis://{address}/0"},
+	}}
+	f.Sync("a", Report{})
+	_ = f.Apply(context.Background(), bridge, driver.Split{Stable: "v1", StableSpec: said})
+	order := f.Sync("a", Report{}).Services["bridge"]
+	if got := order.Container.Env["CONNECTION"]; got != "redis://ras-host:20000/0" {
+		t.Fatalf("CONNECTION = %q, want the address written as asked", got)
+	}
+	if order.Health != "http://127.0.0.1:20001/" || order.Expect != "Welcome" {
+		t.Fatalf("health is asked at %q for %q, want the page and its text", order.Health, order.Expect)
+	}
+}

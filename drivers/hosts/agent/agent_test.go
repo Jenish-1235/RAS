@@ -577,11 +577,11 @@ func TestAServiceThatDoesNotSpeakHTTPIsHealthyWhenItTakesAConnection(t *testing.
 		t.Fatal(err)
 	}
 	a := New("http://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if got := a.probe(context.Background(), "tcp://"+listener.Addr().String()); !got.ok {
+	if got := a.probe(context.Background(), hosts.Run{Health: "tcp://" + listener.Addr().String()}); !got.ok {
 		t.Fatal("a listening port was reported as unhealthy")
 	}
 	listener.Close()
-	if got := a.probe(context.Background(), "tcp://"+listener.Addr().String()); got.ok {
+	if got := a.probe(context.Background(), hosts.Run{Health: "tcp://" + listener.Addr().String()}); got.ok {
 		t.Fatal("a port nothing listens on was reported as healthy")
 	}
 }
@@ -691,5 +691,25 @@ func TestAContainerGetsItsSettingsItsMachinesNameAndItsDataInAVolumeOfItsOwn(t *
 		if _, _, err := starting(t, Docker{}, "cart", bad); err == nil {
 			t.Errorf("%+v was passed to docker", bad)
 		}
+	}
+}
+
+func TestAHealthPageMustAlsoShowTheTextItsServiceNames(t *testing.T) {
+	page := "<h1>Master Shop</h1>"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, page) }))
+	defer server.Close()
+	a := New("http://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	run := hosts.Run{Health: server.URL + "/shop", Expect: "Master Shop"}
+	if !a.probe(context.Background(), run).ok {
+		t.Fatal("a page that shows the text was reported as unhealthy")
+	}
+	// The address answers, but with something that isn't this service.
+	page = "<h1>It works!</h1>"
+	if a.probe(context.Background(), run).ok {
+		t.Fatal("a page without the text was reported as healthy")
+	}
+	run.Expect = ""
+	if !a.probe(context.Background(), run).ok {
+		t.Fatal("a service that names no text must only answer")
 	}
 }

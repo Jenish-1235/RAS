@@ -202,3 +202,30 @@ func TestAServiceCanBeAnImageSomeoneElseMade(t *testing.T) {
 		}
 	}
 }
+
+func TestAManifestCanExpectATextWriteAnAddressItsOwnWayAndWaitToBeAskedFor(t *testing.T) {
+	m, err := Parse([]byte(`service: shop
+build: {dockerfile: Dockerfile}
+release: on-request
+listens: {port: 3000, health: /shop, expect: Master Shop}
+settings:
+  REDIS_URL: {from: redis, as: "redis://{address}/0"}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Release != OnRequest || m.Listens.Expect != "Master Shop" || m.Settings["REDIS_URL"] != (Setting{From: "redis", As: "redis://{address}/0"}) {
+		t.Fatalf("read %+v", m)
+	}
+	least := "service: shop\nbuild: {dockerfile: Dockerfile}\n"
+	for content, want := range map[string]string{
+		least + "listens: {port: 3000, expect: Master Shop}\n":                             "listens.expect",
+		least + "listens: {port: 3000}\nrelease: sometimes\n":                              "release:",
+		least + "listens: {port: 3000}\nsettings:\n  X: {value: v, as: \"{address}\"}\n":   "settings.X.as",
+		least + "listens: {port: 3000}\nsettings:\n  X: {from: redis, as: \"redis://\"}\n": "settings.X.as",
+	} {
+		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want it to name %s", content, err, want)
+		}
+	}
+}

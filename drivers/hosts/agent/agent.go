@@ -145,16 +145,16 @@ func (a *Agent) Step(ctx context.Context) error {
 		a.follow(ctx, name, order)
 	}
 	a.takeJobs(ctx, orders.Jobs)
-	running := map[string]string{}
+	running := map[string]hosts.Run{}
 	for name, s := range a.services {
 		if s.version != "" && !s.moving {
-			running[name] = a.health(s.run)
+			running[name] = s.run
 		}
 	}
 	a.mu.Unlock()
 
-	for name, target := range running {
-		result := a.probe(ctx, target)
+	for name, run := range running {
+		result := a.probe(ctx, run)
 		a.mu.Lock()
 		s := a.services[name]
 		s.probes = append(s.probes, result)
@@ -295,7 +295,7 @@ func (a *Agent) switchTo(ctx context.Context, name string, order hosts.Order) (s
 	// After the agent itself restarts it remembers nothing, but the service
 	// is usually still running the ordered release. Restarting it would be an
 	// outage nobody asked for.
-	if target, err := os.Readlink(current); err == nil && target == release && a.probe(ctx, a.health(order.Run)).ok {
+	if target, err := os.Readlink(current); err == nil && target == release && a.probe(ctx, order.Run).ok {
 		return false, nil
 	}
 	staged := current + ".new"
@@ -328,7 +328,7 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	// After the agent itself restarts it remembers nothing, but the container
 	// is usually still running the ordered image. Replacing it would be an
 	// outage nobody asked for.
-	if running, err := a.Containers.Running(ctx, name); err == nil && running == order.Version && a.probe(ctx, a.health(order.Run)).ok {
+	if running, err := a.Containers.Running(ctx, name); err == nil && running == order.Version && a.probe(ctx, order.Run).ok {
 		return false, nil
 	}
 	if err := a.Containers.Pull(ctx, order.Version); err != nil {
@@ -355,7 +355,7 @@ func ending(output string) string {
 func (a *Agent) answers(ctx context.Context, run hosts.Run) error {
 	deadline := time.Now().Add(a.StartTimeout)
 	for {
-		if a.probe(ctx, a.health(run)).ok {
+		if a.probe(ctx, run).ok {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -504,8 +504,15 @@ func (a *Agent) health(run hosts.Run) string {
 	return strings.ReplaceAll(run.Health, "{port}", strconv.Itoa(a.port))
 }
 
-// probe asks a service's health URL once.
-func (a *Agent) probe(ctx context.Context, target string) probe {
+// maxPage is how much of a health page is read to look for the text a
+// service must show.
+const maxPage = 256 << 10
+
+// probe asks a service's health address once. A service that names a text
+// is healthy only when its page also shows it: a page that answers with an
+// error screen, or with another service's page, is not this service.
+func (a *Agent) probe(ctx context.Context, run hosts.Run) probe {
+	target := a.health(run)
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if address, plain := strings.CutPrefix(target, "tcp://"); plain {
@@ -528,9 +535,13 @@ func (a *Agent) probe(ctx context.Context, target string) probe {
 	if err != nil {
 		return probe{}
 	}
-	// Only the status matters; the body is dropped.
-	_ = res.Body.Close()
-	return probe{ok: res.StatusCode < 400, ms: float64(time.Since(start).Microseconds()) / 1000}
+	defer res.Body.Close()
+	ok := res.StatusCode < 400
+	if ok && run.Expect != "" {
+		page, err := io.ReadAll(io.LimitReader(res.Body, maxPage))
+		ok = err == nil && strings.Contains(string(page), run.Expect)
+	}
+	return probe{ok: ok, ms: float64(time.Since(start).Microseconds()) / 1000}
 }
 
 // sync reports what runs and returns what should.

@@ -116,7 +116,7 @@ func join(ctx context.Context, machine setup, ras, code string, out io.Writer) e
 	if err := machine.write("etc/ras/agent.env", 0o600, fmt.Sprintf("RAS_URL=%s\nRAS_AGENT_TOKEN=%s\n", ras, token)); err != nil {
 		return fmt.Errorf("%s joined %s, but its token couldn't be kept, so it can't call in. Fix this and join again with a new code: %w", joined.ID, joined.Target, err)
 	}
-	for _, dir := range []string{"etc/ras/services", "var/lib/ras"} {
+	for _, dir := range []string{"etc/ras/secrets", "var/lib/ras"} {
 		if err := os.MkdirAll(filepath.Join(machine.root, dir), 0o700); err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ func join(ctx context.Context, machine setup, ras, code string, out io.Writer) e
 	fmt.Fprintf(out, "This machine is %s, one of %s. Its agent is running and calls in to %s.\n\n", joined.ID, joined.Target, ras)
 	fmt.Fprintf(out, "Two things stay yours on this machine:\n")
 	fmt.Fprintf(out, "  - It needs Docker, and a `docker login` to the registry your images are in.\n")
-	fmt.Fprintf(out, "  - A service's secrets go in /etc/ras/services/<service>.env. They never pass through RAS.\n")
+	fmt.Fprintf(out, "  - Secrets live in /etc/ras/secrets on this machine and never pass through RAS. It makes the ones a service lets it make; put any other there yourself.\n")
 	return nil
 }
 

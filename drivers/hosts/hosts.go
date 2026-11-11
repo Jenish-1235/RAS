@@ -43,6 +43,13 @@ const (
 	Done     = "done"    // a job that ran to its end
 )
 
+// Secret is a value a host keeps for a container.
+type Secret struct {
+	Name     string `json:"name"`               // the environment variable it becomes
+	Key      string `json:"key"`                // what the host knows it by, under its owner
+	Generate bool   `json:"generate,omitempty"` // whether the host may make it; otherwise a person put it there
+}
+
 // Network is the Docker network a service that runs from its manifest joins
 // on its host. Services on one host reach each other there by name.
 const Network = "ras"
@@ -73,7 +80,8 @@ type Container struct {
 	Network string   `json:"network,omitempty"` // a Docker network on the host to join, to reach a database beside it
 	// What a version that runs from its manifest brings with it.
 	Env     map[string]string `json:"env,omitempty"`     // its settings, written out
-	Secrets []string          `json:"secrets,omitempty"` // names the host's settings file must hold, or the version is refused
+	Secrets []Secret          `json:"secrets,omitempty"` // what the host fills in itself; RAS never sees a value
+	Owner   string            `json:"owner,omitempty"`   // whose secrets those are
 	Machine string            `json:"machine,omitempty"` // a name by which the container reaches the machine it runs on
 	Command []string          `json:"command,omitempty"` // what the image is started with, when not its own command
 	Data    string            `json:"data,omitempty"`    // a folder inside the container kept in a volume of the service's own, which nothing removes
@@ -177,8 +185,11 @@ func described(spec driver.Spec) Run {
 	if spec.Health != "" {
 		health = fmt.Sprintf("http://127.0.0.1:%d%s", spec.HostPort, spec.Health)
 	}
-	how := &Container{Publish: []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, Network: Network, Secrets: spec.Secrets, Machine: Machine,
+	how := &Container{Publish: []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, Network: Network, Owner: spec.Owner, Machine: Machine,
 		Command: spec.Command, Data: spec.Data}
+	for _, s := range spec.Secrets {
+		how.Secrets = append(how.Secrets, Secret{Name: s.Name, Key: s.Key, Generate: s.Generate})
+	}
 	for _, s := range spec.Settings {
 		if how.Env == nil {
 			how.Env = map[string]string{}
@@ -191,9 +202,18 @@ func described(spec driver.Spec) Run {
 	return Run{Container: how, Health: health}
 }
 
-// keepsData reports whether the service keeps a folder that must outlive
-// its versions.
-func (r Run) keepsData() bool { return r.Container != nil && r.Container.Data != "" }
+// keptOnOne says what ties the service to one machine, or "": data on that
+// machine's disk, or a secret that machine makes for itself.
+func (r Run) keptOnOne() string {
+	switch {
+	case r.Container == nil:
+	case r.Container.Data != "":
+		return "data on disk"
+	case slices.ContainsFunc(r.Container.Secrets, func(s Secret) bool { return s.Generate }):
+		return "a secret each machine makes for itself"
+	}
+	return ""
+}
 
 // heldElsewhere reports whether another host was given the service. The
 // caller holds mu.
@@ -275,7 +295,7 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 		// on the old one, and the next Apply counts it in.
 		// A service that keeps data stays on the machine that has it. One
 		// that joins later is never given an empty copy of its own.
-		if f.runs[service].keepsData() && host.assigned[service] == "" && f.heldElsewhere(service, hostID) {
+		if f.runs[service].keptOnOne() != "" && host.assigned[service] == "" && f.heldElsewhere(service, hostID) {
 			continue
 		}
 		switch {
@@ -311,10 +331,10 @@ func (f *Fleet) Apply(_ context.Context, w driver.Workload, s driver.Split) erro
 		return fmt.Errorf("target %s doesn't know how %s runs: its version came without its manifest, and it isn't in the target's services in the settings", w.Target, w.Service)
 	}
 	online := f.online()
-	// Data lives on one machine's disk. Two machines would each keep a copy
-	// of their own, and the service's users would see one or the other.
-	if run.keepsData() && !s.RunsNothing() && len(online) > 1 {
-		return &driver.Rejected{Detail: fmt.Sprintf("%s keeps data on disk and %s has %d machines, which would each keep their own copy; a stage it runs on has one machine", w.Service, w.Target, len(online))}
+	// What one machine keeps for a service, two machines would each keep
+	// differently, and the service's users would get one or the other.
+	if what := run.keptOnOne(); what != "" && !s.RunsNothing() && len(online) > 1 {
+		return &driver.Rejected{Detail: fmt.Sprintf("%s has %s and %s has %d machines, which would each have their own; a stage it runs on has one machine", w.Service, what, w.Target, len(online))}
 	}
 	if len(online) == 0 {
 		return fmt.Errorf("no host of %s is online; start `ras agent` on each one", w.Target)

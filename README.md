@@ -129,7 +129,8 @@ settings:
   LOG_LEVEL: info                 # a plain value
   REDIS_ADDR: { from: redis }     # the address of something the stage provides
   CATALOG_ADDR: { from: catalog } # or of another service
-  API_KEY: { secret: true }       # kept on the machine; never in the repository or in RAS
+  PAYMENT_KEY: { secret: payment-key }                    # a person puts it on the machine
+  TOKEN_SECRET: { secret: token-secret, generate: true }  # the machine makes it, once
 ```
 
 A service that is a ready-made image names it in place of a build, and may say what it is started with and which folder it keeps:
@@ -171,9 +172,11 @@ The first time, the repository describes no service, so `ras attach` drafts a `r
 
 Every service the repository describes takes the path above, and RAS gives each a port of its own on the machines, from 20000, which it keeps for good. So ten services can all listen on 8080 inside their containers. The project's pipeline becomes RAS's, and the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
 
-Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. A service's `settings` are its environment. The address of another service is the machine it runs on and that service's port, so it never changes between releases. Where a stage keeps things RAS doesn't release, such as a database, the target says once: `"provides": { "redis": "redis.internal:6379" }`. A build is refused when it is handed over if some stage can't give it an address it asks for, and a host refuses a version whose secret isn't in its settings file.
+Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. A service's `settings` are its environment. The address of another service is the machine it runs on and that service's port, so it never changes between releases. Where a stage keeps things RAS doesn't release, such as a database, the target says once: `"provides": { "redis": "redis.internal:6379" }`. A build is refused when it is handed over if some stage can't give it an address it asks for, and a host refuses a version that needs a secret it doesn't hold and may not make.
 
-On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name. Its settings and secrets are the file `/etc/ras/services/<service>.env` on the host, when there is one: they never pass through RAS.
+On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name.
+
+A secret never enters the repository or RAS. The machine keeps it in `/etc/ras/secrets`, under the project that names it, so two services of one repository that name the same secret get the same value and no other repository can reach it. With `generate: true` the machine makes the secret the first time it is needed. Without it a person must have put the value there, and a version is refused where it is missing. A secret a machine makes is that machine's own, so a service that has one is refused on a stage with several machines, as a service that keeps data is.
 
 Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
 

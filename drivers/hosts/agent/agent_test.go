@@ -586,60 +586,110 @@ func TestAServiceThatDoesNotSpeakHTTPIsHealthyWhenItTakesAConnection(t *testing.
 	}
 }
 
-func TestAServiceGetsTheSettingsFileItsHostKeepsForIt(t *testing.T) {
-	dir := t.TempDir()
-	kept := filepath.Join(dir, "cart.env")
-	if err := os.WriteFile(kept, []byte("REDIS_ADDR=redis:6379\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	docker := Docker{Settings: dir}
-	for service, want := range map[string]string{"cart": "--env-file " + kept, "mail": ""} {
-		args, err := docker.surroundings(context.Background(), service, hosts.Container{})
-		if got := strings.Join(args, " "); err != nil || got != want {
-			t.Errorf("%s is started with %q, %v; want %q", service, got, err, want)
+// starting returns what a container is started with, and what the file of
+// secrets written for docker held.
+func starting(t *testing.T, docker Docker, service string, how hosts.Container) (args, secrets string, err error) {
+	t.Helper()
+	list, done, err := docker.surroundings(context.Background(), service, how)
+	defer done()
+	for i, arg := range list {
+		if arg == "--env-file" && strings.Contains(list[i+1], ".starting") {
+			raw, readErr := os.ReadFile(list[i+1])
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			secrets, list[i+1] = string(raw), "<secrets>"
 		}
 	}
-	// A service set up by hand names its own file, and that one is used.
-	args, err := docker.surroundings(context.Background(), "cart", hosts.Container{EnvFile: "/etc/shop/cart.env"})
-	if got := strings.Join(args, " "); err != nil || got != "--env-file /etc/shop/cart.env" {
-		t.Errorf("cart is started with %q, %v; want the file it names", got, err)
+	return strings.Join(list, " "), secrets, err
+}
+
+func TestASecretIsMadeOnTheMachineOnceAndSharedByTheServicesOfOneOwner(t *testing.T) {
+	docker := Docker{Secrets: t.TempDir()}
+	app := hosts.Container{Owner: "35", Secrets: []hosts.Secret{{Name: "REDIS_TOKEN", Key: "redis-token", Generate: true}}}
+	bridge := hosts.Container{Owner: "35", Secrets: []hosts.Secret{{Name: "SRH_TOKEN", Key: "redis-token", Generate: true}}}
+
+	args, first, err := starting(t, docker, "app", app)
+	if err != nil || args != "--env-file <secrets>" || !strings.HasPrefix(first, "REDIS_TOKEN=") || len(strings.TrimSpace(first)) != len("REDIS_TOKEN=")+64 {
+		t.Fatalf("app is started with %q and a secret of %d characters, %v; want one made of 32 random bytes", args, len(first), err)
+	}
+	_, shared, err := starting(t, docker, "bridge", bridge)
+	if err != nil || strings.TrimPrefix(shared, "SRH_TOKEN=") != strings.TrimPrefix(first, "REDIS_TOKEN=") {
+		t.Fatalf("the bridge got a different value for the secret it shares with the app: %v", err)
+	}
+	// It is made once: the next version gets the same one.
+	if _, again, _ := starting(t, docker, "app", app); again != first {
+		t.Fatal("the secret changed between two starts")
+	}
+	// Another owner that uses the same name gets a secret of its own.
+	other := app
+	other.Owner = "36"
+	if _, theirs, _ := starting(t, docker, "app", other); theirs == first {
+		t.Fatal("two owners shared a secret by using the same name")
+	}
+	// What was written for docker to read is gone once the container has started.
+	if left, _ := os.ReadDir(filepath.Join(docker.Secrets, ".starting")); len(left) != 0 {
+		t.Fatalf("%d files of secrets were left behind", len(left))
+	}
+	kept, err := os.Stat(filepath.Join(docker.Secrets, "35", "redis-token"))
+	if err != nil || kept.Mode().Perm() != 0o600 {
+		t.Fatalf("the secret is kept as %v, %v; want a file only its owner reads", kept, err)
 	}
 }
 
-func TestAContainerGetsItsSettingsAndIsRefusedWhereASecretIsMissing(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "cart.env"), []byte("# the shop's key\nAPI_KEY=not-shown-here\n"), 0o600); err != nil {
+func TestASecretAPersonMustProvideIsNeverMadeAndItsValueNeverShown(t *testing.T) {
+	docker := Docker{Secrets: t.TempDir()}
+	how := hosts.Container{Owner: "35", Secrets: []hosts.Secret{{Name: "PAYMENT_KEY", Key: "payment-key"}}}
+	_, _, err := starting(t, docker, "shop", how)
+	want := filepath.Join(docker.Secrets, "35", "payment-key")
+	if err == nil || !strings.Contains(err.Error(), "shop needs the secret payment-key") || !strings.Contains(err.Error(), "put its value in "+want) {
+		t.Fatalf("got %v, want the version refused and told where the secret goes", err)
+	}
+	if _, statErr := os.Stat(want); statErr == nil {
+		t.Fatal("a secret that only a person may provide was made")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(want), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	docker := Docker{Settings: dir}
-	how := hosts.Container{Env: map[string]string{"REDIS_ADDR": "redis.internal:6379", "CATALOG_ADDR": "ras-host:20000"}, Secrets: []string{"API_KEY"}, Machine: "ras-host"}
-	args, err := docker.surroundings(context.Background(), "cart", how)
-	want := "--env-file " + filepath.Join(dir, "cart.env") + " --env CATALOG_ADDR=ras-host:20000 --env REDIS_ADDR=redis.internal:6379 --add-host ras-host:host-gateway"
-	if got := strings.Join(args, " "); err != nil || got != want {
-		t.Fatalf("cart is started with %q, %v; want %q", got, err, want)
+	if err := os.WriteFile(want, []byte("sk_live_not-shown-anywhere\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-
-	how.Secrets = []string{"API_KEY", "DB_PASSWORD"}
-	if _, err := docker.surroundings(context.Background(), "cart", how); err == nil || !strings.Contains(err.Error(), "cart needs DB_PASSWORD") || strings.Contains(err.Error(), "not-shown-here") {
-		t.Fatalf("got %v, want cart refused for the secret its host doesn't hold, and no value shown", err)
+	if _, secrets, err := starting(t, docker, "shop", how); err != nil || secrets != "PAYMENT_KEY=sk_live_not-shown-anywhere\n" {
+		t.Fatalf("shop got %q, %v; want the value the person put there", secrets, err)
 	}
-	if _, err := docker.surroundings(context.Background(), "mail", hosts.Container{Secrets: []string{"SMTP_PASSWORD"}}); err == nil || !strings.Contains(err.Error(), "mail needs SMTP_PASSWORD") {
-		t.Fatalf("got %v, want mail refused: its host keeps no settings file for it", err)
+	if err := os.WriteFile(want, []byte("two\nlines\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := docker.surroundings(context.Background(), "cart", hosts.Container{Env: map[string]string{"--privileged": "1"}}); err == nil {
-		t.Fatal("a setting that could be read as an option was passed to docker")
+	if _, _, err := starting(t, docker, "shop", how); err == nil || strings.Contains(err.Error(), "lines") && strings.Contains(err.Error(), "two") {
+		t.Fatalf("got %v, want a secret of several lines refused without showing it", err)
+	}
+	// Neither an owner nor a name can reach outside the folder secrets are kept in.
+	for _, bad := range []hosts.Container{
+		{Owner: "..", Secrets: how.Secrets},
+		{Owner: "35", Secrets: []hosts.Secret{{Name: "X", Key: "../agent.env"}}},
+		{Owner: "35", Secrets: []hosts.Secret{{Name: "--privileged", Key: "x"}}},
+	} {
+		if _, _, err := starting(t, docker, "shop", bad); err == nil {
+			t.Errorf("%+v was taken", bad)
+		}
 	}
 }
 
-func TestDataIsKeptInAVolumeOfTheServicesOwn(t *testing.T) {
-	docker := Docker{Settings: t.TempDir()}
-	args, err := docker.surroundings(context.Background(), "redis", hosts.Container{Data: "/data"})
-	if got := strings.Join(args, " "); err != nil || got != "--volume ras-redis:/data" {
-		t.Fatalf("redis is started with %q, %v; want its data in a volume named after it", got, err)
+func TestAContainerGetsItsSettingsItsMachinesNameAndItsDataInAVolumeOfItsOwn(t *testing.T) {
+	how := hosts.Container{Env: map[string]string{"REDIS_ADDR": "redis.internal:6379", "CATALOG_ADDR": "ras-host:20000"}, Machine: "ras-host", Data: "/data"}
+	args, _, err := starting(t, Docker{}, "cart", how)
+	want := "--env CATALOG_ADDR=ras-host:20000 --env REDIS_ADDR=redis.internal:6379 --volume ras-cart:/data --add-host ras-host:host-gateway"
+	if err != nil || args != want {
+		t.Fatalf("cart is started with %q, %v; want %q", args, err, want)
 	}
-	for _, data := range []string{"data", "/data:/etc", "/da ta"} {
-		if _, err := docker.surroundings(context.Background(), "redis", hosts.Container{Data: data}); err == nil {
-			t.Errorf("%q was taken as a folder to keep data in", data)
+	for _, bad := range []hosts.Container{
+		{Env: map[string]string{"--privileged": "1"}},
+		{Data: "data"}, {Data: "/data:/etc"}, {Data: "/da ta"},
+		{EnvFile: "cart.env"},
+	} {
+		if _, _, err := starting(t, Docker{}, "cart", bad); err == nil {
+			t.Errorf("%+v was passed to docker", bad)
 		}
 	}
 }

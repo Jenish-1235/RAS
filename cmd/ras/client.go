@@ -212,7 +212,7 @@ func asManifestSays(v *engine.Version, dir string) error {
 		v.Command, v.Data = s.Command, s.Data
 		for _, name := range slices.Sorted(maps.Keys(s.Settings)) {
 			setting := s.Settings[name]
-			v.Settings = append(v.Settings, engine.Setting{Name: name, Value: setting.Value, From: setting.From, Secret: setting.Secret})
+			v.Settings = append(v.Settings, engine.Setting{Name: name, Value: setting.Value, From: setting.From, Secret: setting.Secret, Generate: setting.Generate})
 		}
 		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
 			if s.Jobs[job].When == manifest.Before {

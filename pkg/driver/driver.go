@@ -101,10 +101,23 @@ type Spec struct {
 	// workload in more than one place at once.
 	Data     string
 	Settings []Setting // the environment it runs with
-	// Secrets names what its environment must also hold. The target keeps
-	// their values, RAS never sees them, and a version is rejected where
-	// one is missing.
-	Secrets []string
+	// Secrets are the entries of its environment whose values the target
+	// keeps. RAS never sees one.
+	Secrets []Secret
+	// Owner says whose secrets those are. Versions with the same owner
+	// that name the same secret get the same value, and no other owner's
+	// version can reach it.
+	Owner string
+}
+
+// Secret is one entry of a version's environment that the target fills in.
+type Secret struct {
+	Name string // the environment variable it becomes
+	Key  string // what the target knows the secret by
+	// Generate lets the target make the secret the first time it is
+	// needed. Otherwise a person must have put it there, and a version is
+	// rejected where it is missing.
+	Generate bool
 }
 
 // Setting is one entry of a version's environment: a value, or the

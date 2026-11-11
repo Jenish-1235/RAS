@@ -60,7 +60,8 @@ func TestAnAttachedServiceIsReleasedAtOnceAndIsStillThereAfterARestart(t *testin
 		t.Fatal(err)
 	}
 	e.FastForward(ctx, r.ID, now, &you)
-	want := driver.Split{Stable: "img", StableSpec: driver.Spec{Port: 8080, HostPort: 20000, Health: "/healthz"}}
+	// Its secrets, if it had any, would be kept under the project that builds it.
+	want := driver.Split{Stable: "img", StableSpec: driver.Spec{Port: 8080, HostPort: 20000, Health: "/healthz", Owner: "5"}}
 	if got := production.last(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("production was told %+v, want %+v", got, want)
 	}
@@ -255,7 +256,7 @@ func TestAVersionsSettingsReachItsTargetWithEveryAddressTheStageCanGive(t *testi
 			{Name: "LOG_LEVEL", Value: "info"},
 			{Name: "REDIS_ADDR", From: "redis"},
 			{Name: "CATALOG_ADDR", From: "catalog"},
-			{Name: "API_KEY", Secret: true},
+			{Name: "API_KEY", Secret: "api-key", Generate: true},
 		}}
 	// The catalog the cart calls is live first, or the cart would wait for it.
 	catalog, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.0.0", Ref: "catalog-img"}, start)
@@ -269,7 +270,8 @@ func TestAVersionsSettingsReachItsTargetWithEveryAddressTheStageCanGive(t *testi
 	}
 	e.FastForward(ctx, r.ID, now, &you)
 
-	want := driver.Spec{Port: 7070, HostPort: 20001, Secrets: []string{"API_KEY"}, Settings: []driver.Setting{
+	// The cart was attached without a project, so its secrets are its own.
+	want := driver.Spec{Port: 7070, HostPort: 20001, Owner: "cart", Secrets: []driver.Secret{{Name: "API_KEY", Key: "api-key", Generate: true}}, Settings: []driver.Setting{
 		{Name: "LOG_LEVEL", Value: "info"},
 		// What the stage provides is written out. Another service is left
 		// to the target, with the port the platform gave it.
@@ -288,7 +290,9 @@ func TestAVersionIsRefusedWhenAStageCannotGiveItAnAddressItAsksFor(t *testing.T)
 	e := shopOn(t, &scripted{})
 	for want, settings := range map[string][]engine.Setting{
 		"neither a service RAS gave a port nor something staging provides": {{Name: "DB_ADDR", From: "postgres"}},
-		"is one thing":       {{Name: "DB_ADDR", From: "redis", Secret: true}},
+		"is one thing":       {{Name: "DB_ADDR", From: "redis", Secret: "db-password"}},
+		"names its secret":   {{Name: "DB_PASSWORD", Secret: "DB Password"}},
+		"only a secret can":  {{Name: "LOG_LEVEL", Value: "info", Generate: true}},
 		"can't be a setting": {{Name: "db addr", Value: "x"}},
 		"at most 64":         make([]engine.Setting, 65),
 	} {

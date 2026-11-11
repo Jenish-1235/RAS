@@ -289,7 +289,7 @@ func TestAJobOfAServiceNobodySetUpRunsOnTheSharedNetwork(t *testing.T) {
 func TestAVersionsSettingsBecomeItsContainersEnvironmentAndItsJobs(t *testing.T) {
 	f := newFleet()
 	cart := driver.Workload{Target: "vms", Service: "cart"}
-	said := driver.Spec{Port: 7070, HostPort: 20001, Secrets: []string{"API_KEY"}, Settings: []driver.Setting{
+	said := driver.Spec{Port: 7070, HostPort: 20001, Owner: "5", Secrets: []driver.Secret{{Name: "API_KEY", Key: "api-key"}}, Settings: []driver.Setting{
 		{Name: "REDIS_ADDR", Value: "redis.internal:6379"},
 		{Name: "CATALOG_ADDR", Peer: "catalog", PeerPort: 20000},
 	}}
@@ -299,8 +299,8 @@ func TestAVersionsSettingsBecomeItsContainersEnvironmentAndItsJobs(t *testing.T)
 	if how.Env["REDIS_ADDR"] != "redis.internal:6379" || how.Env["CATALOG_ADDR"] != "ras-host:20000" || how.Machine != Machine {
 		t.Fatalf("the host was ordered %+v, want the settings written out and catalog reached on this machine at its port", how)
 	}
-	if len(how.Secrets) != 1 || how.Secrets[0] != "API_KEY" {
-		t.Fatalf("the host must hold %v, want the version's secret", how.Secrets)
+	if len(how.Secrets) != 1 || how.Secrets[0] != (Secret{Name: "API_KEY", Key: "api-key"}) || how.Owner != "5" {
+		t.Fatalf("the host must hold %+v for %q, want the version's secret under its owner", how.Secrets, how.Owner)
 	}
 
 	// A job runs with its version's settings and no port.
@@ -350,7 +350,7 @@ func TestAServiceThatKeepsDataRunsOnOneMachineAndIsNeverGivenASecondCopy(t *test
 	// And the next version is refused there, with the reason.
 	var rejected *driver.Rejected
 	err := f.Apply(context.Background(), redis, driver.Split{Stable: "v1", StableSpec: keeps, Candidate: "v2", CandidateSpec: keeps, Weight: 100})
-	if !errors.As(err, &rejected) || !strings.Contains(rejected.Detail, "keeps data on disk and vms has 2 machines") {
+	if !errors.As(err, &rejected) || !strings.Contains(rejected.Detail, "redis has data on disk and vms has 2 machines") {
 		t.Fatalf("got %v, want the version refused where two machines would each keep a copy", err)
 	}
 	// It can still be told to run nothing.
@@ -366,5 +366,25 @@ func TestAJobGetsNeitherItsServicesCommandNorItsData(t *testing.T) {
 	_ = f.Run(context.Background(), driver.Workload{Target: "vms", Service: "redis"}, driver.Job{ID: "1", Name: "migrate", Image: migration, Spec: said})
 	if job := f.Sync("a", Report{}).Jobs["1"].Container; job.Data != "" || len(job.Command) != 0 || len(job.Publish) != 0 {
 		t.Fatalf("the job was ordered %+v, want its own program, with no port and no data", job)
+	}
+}
+
+func TestASecretEachMachineMakesForItselfIsRefusedOnSeveralMachines(t *testing.T) {
+	f := newFleet()
+	app := driver.Workload{Target: "vms", Service: "app"}
+	made := driver.Spec{Port: 3000, HostPort: 20000, Owner: "35", Secrets: []driver.Secret{{Name: "TOKEN_SECRET", Key: "token-secret", Generate: true}}}
+	given := made
+	given.Secrets = []driver.Secret{{Name: "TOKEN_SECRET", Key: "token-secret"}}
+	f.Sync("a", Report{})
+	f.Sync("b", Report{})
+
+	var rejected *driver.Rejected
+	if err := f.Apply(context.Background(), app, driver.Split{Stable: "v1", StableSpec: made}); !errors.As(err, &rejected) || !strings.Contains(rejected.Detail, "a secret each machine makes for itself and vms has 2 machines") {
+		t.Fatalf("got %v, want it refused: two machines would sign with two different secrets", err)
+	}
+	// One a person put on every machine is the same everywhere.
+	var pending *driver.Pending
+	if err := f.Apply(context.Background(), app, driver.Split{Stable: "v1", StableSpec: given}); !errors.As(err, &pending) {
+		t.Fatalf("a secret that people provide was refused on two machines: %v", err)
 	}
 }

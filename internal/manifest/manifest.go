@@ -88,9 +88,14 @@ type Setting struct {
 	// From names a service, or something the platform provides such as a
 	// database: the setting is its address, which the platform knows.
 	From string `yaml:"from,omitempty"`
-	// Secret marks a value the platform keeps. It never enters the
-	// repository or RAS: a release only checks that it is there.
-	Secret bool `yaml:"secret,omitempty"`
+	// Secret names a value the machine keeps. It never enters the
+	// repository or RAS. Two services of one repository that name the same
+	// secret get the same value.
+	Secret string `yaml:"secret,omitempty"`
+	// Generate lets the machine make the secret the first time it is
+	// needed. Without it a person must have put the value on the machine,
+	// and a release is refused where it is missing.
+	Generate bool `yaml:"generate,omitempty"`
 }
 
 // UnmarshalYAML lets a plain value be written as itself: LOG_LEVEL: info.
@@ -100,13 +105,13 @@ func (s *Setting) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	}
 	if node.Kind != yaml.MappingNode {
-		return errors.New("a setting is a value, or one of {from: NAME} and {secret: true}")
+		return errors.New("a setting is a value, or one of {from: NAME} and {secret: NAME}")
 	}
 	// The keys are checked here: a decoder's strictness doesn't reach
 	// inside a type that reads itself.
 	for i := 0; i < len(node.Content); i += 2 {
-		if key := node.Content[i].Value; key != "value" && key != "from" && key != "secret" {
-			return fmt.Errorf("a setting has no %q; it is a value, or one of {from: NAME} and {secret: true}", key)
+		if key := node.Content[i].Value; key != "value" && key != "from" && key != "secret" && key != "generate" {
+			return fmt.Errorf("a setting has no %q; it is a value, or one of {from: NAME} and {secret: NAME}", key)
 		}
 	}
 	type fields Setting
@@ -115,7 +120,7 @@ func (s *Setting) UnmarshalYAML(node *yaml.Node) error {
 
 // MarshalYAML writes a plain value as itself.
 func (s Setting) MarshalYAML() (any, error) {
-	if s.From == "" && !s.Secret {
+	if s.From == "" && s.Secret == "" {
 		return s.Value, nil
 	}
 	type fields Setting
@@ -198,8 +203,12 @@ func (m Manifest) validate() error {
 		switch {
 		case !setting.MatchString(key):
 			return fmt.Errorf("settings.%s: a setting is named like an environment variable", key)
-		case s.Value != "" && (s.From != "" || s.Secret), s.From != "" && s.Secret:
-			return fmt.Errorf("settings.%s: it is one thing: a value, {from: NAME} or {secret: true}", key)
+		case s.Value != "" && (s.From != "" || s.Secret != ""), s.From != "" && s.Secret != "":
+			return fmt.Errorf("settings.%s: it is one thing: a value, {from: NAME} or {secret: NAME}", key)
+		case s.Secret == "true" || s.Secret == "false" || (s.Secret != "" && !name.MatchString(s.Secret)):
+			return fmt.Errorf("settings.%s.secret: name the secret, such as {secret: api-key}", key)
+		case s.Generate && s.Secret == "":
+			return fmt.Errorf("settings.%s.generate: only a secret can be made by the machine", key)
 		case len(s.Value) > maxValue:
 			return fmt.Errorf("settings.%s: a value has at most %d characters", key, maxValue)
 		case s.From != "" && !name.MatchString(s.From):

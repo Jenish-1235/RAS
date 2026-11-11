@@ -229,7 +229,7 @@ func TestReleaseSendsWhatTheManifestOfThisCommitSaysAboutRunningTheService(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manifest.WriteString("settings:\n  REDIS_ADDR: {from: redis}\n  API_KEY: {secret: true}\n"); err != nil {
+	if _, err := manifest.WriteString("settings:\n  REDIS_ADDR: {from: redis}\n  API_KEY: {secret: api-key, generate: true}\n"); err != nil {
 		t.Fatal(err)
 	}
 	if err := manifest.Close(); err != nil {
@@ -242,7 +242,7 @@ func TestReleaseSendsWhatTheManifestOfThisCommitSaysAboutRunningTheService(t *te
 	if v.Listens == nil || v.Listens.Port != 8080 || !slices.Equal(v.Before, []string{"migrate"}) || len(v.After) != 0 {
 		t.Fatalf("version = %+v, want where the manifest says it listens and its migration before traffic", v)
 	}
-	if want := []engine.Setting{{Name: "API_KEY", Secret: true}, {Name: "REDIS_ADDR", From: "redis"}}; !slices.Equal(v.Settings, want) {
+	if want := []engine.Setting{{Name: "API_KEY", Secret: "api-key", Generate: true}, {Name: "REDIS_ADDR", From: "redis"}}; !slices.Equal(v.Settings, want) {
 		t.Fatalf("settings = %+v, want %+v", v.Settings, want)
 	}
 

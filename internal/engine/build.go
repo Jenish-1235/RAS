@@ -55,8 +55,10 @@ func (e *Engine) settled(svc Service, v Version) error {
 		switch {
 		case !settingName.MatchString(s.Name) || len(s.Value) > maxValue:
 			return invalid("%q can't be a setting: it is named like an environment variable, and its value has at most %d characters.", s.Name, maxValue)
-		case s.Value != "" && (s.From != "" || s.Secret), s.From != "" && s.Secret:
+		case s.Value != "" && (s.From != "" || s.Secret != ""), s.From != "" && s.Secret != "":
 			return invalid("The setting %s is one thing: a value, the address of something, or a secret.", s.Name)
+		case s.Secret != "" && !shortName.MatchString(s.Secret), s.Generate && s.Secret == "":
+			return invalid("The setting %s names its secret in lower-case letters, digits and dashes, and only a secret can be made by the target.", s.Name)
 		case s.From == "":
 			continue
 		}

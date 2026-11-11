@@ -117,7 +117,10 @@ type Setting struct {
 	Name   string `json:"name"`
 	Value  string `json:"value,omitempty"`
 	From   string `json:"from,omitempty"`   // a service, or something a target provides: the setting is its address
-	Secret bool   `json:"secret,omitempty"` // its value never reaches RAS; a target checks that it is there
+	Secret string `json:"secret,omitempty"` // the name of a secret the target keeps; its value never reaches RAS
+	// Generate lets the target make the secret when it isn't there yet.
+	// Otherwise a person must have put it there.
+	Generate bool `json:"generate,omitempty"`
 }
 
 // settingName is what an entry of a version's environment may be called.

@@ -336,11 +336,16 @@ func (e *Engine) spec(service, tag, target string) driver.Spec {
 		return driver.Spec{}
 	}
 	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Command: v.Command, Data: v.Data}
+	// Services built from one project share its secrets by name. A
+	// service that no project builds has its own.
+	if spec.Owner = service; e.services[service].Origin != nil {
+		spec.Owner = e.services[service].Origin.ID
+	}
 	for _, s := range v.Settings {
 		at, provided := e.cfg.Provides[target][s.From]
 		switch {
-		case s.Secret:
-			spec.Secrets = append(spec.Secrets, s.Name)
+		case s.Secret != "":
+			spec.Secrets = append(spec.Secrets, driver.Secret{Name: s.Name, Key: s.Secret, Generate: s.Generate})
 		case s.From == "":
 			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: s.Value})
 		case provided:

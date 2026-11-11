@@ -133,11 +133,11 @@ func TestOneManifestThatCannotBeFollowedFailsTheRepositoryAndIsNamed(t *testing.
 
 func TestSettingsAreValuesAddressesOrSecrets(t *testing.T) {
 	least := "service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\n"
-	m, err := Parse([]byte(least + "settings:\n  PORT: 7070\n  LOG_LEVEL: info\n  REDIS_ADDR: {from: redis}\n  API_KEY: {secret: true}\n"))
+	m, err := Parse([]byte(least + "settings:\n  PORT: 7070\n  LOG_LEVEL: info\n  REDIS_ADDR: {from: redis}\n  API_KEY: {secret: api-key}\n  TOKEN_SECRET: {secret: token-secret, generate: true}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]Setting{"PORT": {Value: "7070"}, "LOG_LEVEL": {Value: "info"}, "REDIS_ADDR": {From: "redis"}, "API_KEY": {Secret: true}}
+	want := map[string]Setting{"PORT": {Value: "7070"}, "LOG_LEVEL": {Value: "info"}, "REDIS_ADDR": {From: "redis"}, "API_KEY": {Secret: "api-key"}, "TOKEN_SECRET": {Secret: "token-secret", Generate: true}}
 	if !reflect.DeepEqual(m.Settings, want) {
 		t.Fatalf("settings = %+v, want %+v", m.Settings, want)
 	}
@@ -150,11 +150,14 @@ func TestSettingsAreValuesAddressesOrSecrets(t *testing.T) {
 	}
 
 	for settings, fault := range map[string]string{
-		"  REDIS_ADDR: {form: redis}\n":               "has no \"form\"",
-		"  REDIS_ADDR: {from: redis, secret: true}\n": "settings.REDIS_ADDR: it is one thing",
-		"  REDIS_ADDR: {from: Redis Cart}\n":          "settings.REDIS_ADDR.from",
-		"  redis addr: x\n":                           "settings.redis addr",
-		"  REDIS_ADDR: [a, b]\n":                      "a setting is a value",
+		"  REDIS_ADDR: {form: redis}\n":                      "has no \"form\"",
+		"  REDIS_ADDR: {from: redis, secret: redis-token}\n": "settings.REDIS_ADDR: it is one thing",
+		"  API_KEY: {secret: true}\n":                        "settings.API_KEY.secret: name the secret",
+		"  API_KEY: {secret: Api Key}\n":                     "settings.API_KEY.secret",
+		"  LOG_LEVEL: {value: info, generate: true}\n":       "settings.LOG_LEVEL.generate",
+		"  REDIS_ADDR: {from: Redis Cart}\n":                 "settings.REDIS_ADDR.from",
+		"  redis addr: x\n":                                  "settings.redis addr",
+		"  REDIS_ADDR: [a, b]\n":                             "a setting is a value",
 	} {
 		if _, err := Parse([]byte(least + "settings:\n" + settings)); err == nil || !strings.Contains(err.Error(), fault) {
 			t.Errorf("%q: got %v, want it to say %s", settings, err, fault)

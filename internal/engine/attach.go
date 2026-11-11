@@ -20,7 +20,7 @@ const (
 )
 
 // originID is what a forge may call a project.
-var originID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var originID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // Attach puts services under RAS while it runs: what a settings file and a
 // restart did before. Each one is given a port of its own on the platform's

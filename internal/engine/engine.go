@@ -127,6 +127,9 @@ type Job struct {
 	// On names the stages that run it. Every stage does when left out. A
 	// load test belongs on staging and nowhere near production.
 	On []string `json:"on,omitempty"`
+	// Every makes it a job no release runs: each stage runs it against
+	// the version that is live there, this many seconds apart.
+	Every int `json:"every,omitempty"`
 }
 
 // runsOn reports whether the stage runs the job.
@@ -368,7 +371,7 @@ func (s Service) plan(v Version) []Stage {
 		var before, after []Step
 		for _, job := range v.Jobs {
 			switch {
-			case !job.runsOn(spec.Name):
+			case !job.runsOn(spec.Name) || job.Every > 0:
 			case job.After:
 				after = append(after, Step{Run: job.Name})
 			default:

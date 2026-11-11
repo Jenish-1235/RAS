@@ -129,6 +129,7 @@ jobs:
   migrate: { dockerfile: Dockerfile.migrate, when: before }          # before the new version takes traffic
   smoke:   { dockerfile: Dockerfile.smoke, when: after }             # a test of it, once it has
   load:    { dockerfile: Dockerfile.load, when: after, on: [staging] }   # only where it belongs
+  digest:  { dockerfile: Dockerfile.digest, every: 24h }                 # on a schedule, against the live version
 settings:
   LOG_LEVEL: info                 # a plain value
   REDIS_ADDR: { from: redis }     # the address of something the stage provides

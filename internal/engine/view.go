@@ -314,9 +314,10 @@ func (e *Engine) Events(release string, limit int, at *time.Time) []ledger.Event
 	return out
 }
 
-// news are the moments of a release people are told about as they happen:
-// the ones someone may have to act on, and how it ended.
-var news = []string{evReleaseStarted, evGateWaiting, evPaused, evRollbackStarted, evRolledBack, evCompleted}
+// news is what people are told about as it happens: the moments of a
+// release someone may have to act on, how it ended, and a scheduled job
+// that failed.
+var news = []string{evReleaseStarted, evGateWaiting, evPaused, evRollbackStarted, evRolledBack, evCompleted, evJobFailed}
 
 // News returns the events recorded after the one numbered after that
 // people are told about, oldest first.

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -151,14 +152,35 @@ const (
 	After  = "after"  // once it takes all of it: a test of the new version
 )
 
-// Job is an image built with the service and run to its end at one moment
-// of every stage.
+// Job is an image built with the service and run to its end: at one moment
+// of every stage's release, or every so often against the version that is
+// live.
 type Job struct {
 	Dockerfile string `yaml:"dockerfile"`
-	When       string `yaml:"when"` // before or after
+	When       string `yaml:"when,omitempty"` // before or after
+	// Every makes it a job that runs on a schedule and not at a release:
+	// "15m", "24h". Runs start on the clock, so one for every 24h starts
+	// at midnight UTC.
+	Every string `yaml:"every,omitempty"`
 	// On names the stages that run the job. Every stage does when left
 	// out. A load test belongs on staging and nowhere near production.
 	On []string `yaml:"on,omitempty"`
+}
+
+// How close together and how far apart a scheduled job's runs may start.
+const (
+	MinEvery = time.Minute
+	MaxEvery = 30 * 24 * time.Hour
+)
+
+// Interval is how far apart a scheduled job's runs start, or 0 for a job
+// that runs at a release, or whose Every can't be read.
+func (j Job) Interval() time.Duration {
+	every, err := time.ParseDuration(j.Every)
+	if err != nil {
+		return 0
+	}
+	return every
 }
 
 var (
@@ -256,8 +278,10 @@ func (m Manifest) validate() error {
 		switch {
 		case !name.MatchString(job) || j.Dockerfile == "":
 			return fmt.Errorf("jobs.%s: a job has a short name and the Dockerfile of what it runs", job)
-		case j.When != Before && j.When != After:
-			return fmt.Errorf("jobs.%s.when: say whether it runs before or after the stage's traffic moves", job)
+		case j.Every != "" && (j.When != "" || j.Interval() < MinEvery || j.Interval() > MaxEvery || j.Interval()%time.Second != 0):
+			return fmt.Errorf("jobs.%s.every: it is how far apart its runs start, such as 15m or 24h, between a minute and 30 days, and goes without when", job)
+		case j.Every == "" && j.When != Before && j.When != After:
+			return fmt.Errorf("jobs.%s.when: say whether it runs before or after the stage's traffic moves, or how often it runs under every", job)
 		case slices.ContainsFunc(j.On, func(stage string) bool { return !name.MatchString(stage) }):
 			return fmt.Errorf("jobs.%s.on: it lists the stages that run the job, by name", job)
 		}

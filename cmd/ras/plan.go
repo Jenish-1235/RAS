@@ -150,6 +150,10 @@ func describe(out io.Writer, found []manifest.Located) {
 			does[len(does)-1] = "the image " + s.Image
 		}
 		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
+			if every := s.Jobs[job].Every; every != "" {
+				does = append(does, fmt.Sprintf("%s (every %s)", job, every))
+				continue
+			}
 			does = append(does, fmt.Sprintf("%s (%s traffic)", job, s.Jobs[job].When))
 		}
 		listens := fmt.Sprintf("listens on %d", s.Listens.Port)

@@ -273,3 +273,93 @@ func said(t *testing.T, e *engine.Engine, now time.Time) string {
 	}
 	return view.Releases[0].Said
 }
+
+func TestAScheduledJobRunsAgainstTheLiveVersionOnceEachTimeItIsDue(t *testing.T) {
+	log, staging, production := ledger.Memory(), &scripted{}, &scripted{}
+	e := platform(t, log, staging, production)
+	ctx := context.Background()
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
+		t.Fatal(err)
+	}
+	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080},
+		Parts: map[string]string{"digest": "img-digest"},
+		Jobs:  []engine.Job{{Name: "digest", Every: 3600, On: []string{"production"}}}}
+	r, err := e.PushVersion(ctx, ci, build, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It is no step of the release: a release moves traffic, a schedule doesn't.
+	for _, st := range r.Stages {
+		if len(st.Steps) != 1 || st.Steps[0].Run != "" {
+			t.Fatalf("%s does %+v, want only its traffic", st.Name, st.Steps)
+		}
+	}
+	e.FastForward(ctx, r.ID, start, &you)
+
+	asked := func() int { return len(production.jobs) }
+	hour := start.Add(24 * time.Hour) // on the hour, a day on: well after the release
+	before := asked()
+	e.Tick(ctx, hour.Add(time.Second))
+	e.Tick(ctx, hour.Add(10*time.Minute))
+	if asked() != before+1 {
+		t.Fatalf("the job was asked for %d times in one hour, want once", asked()-before)
+	}
+	run := production.jobs[asked()-1]
+	if run.Image != "img-digest" || run.Spec.HostPort == 0 || !strings.HasPrefix(run.ID, "api/digest/production/") {
+		t.Fatalf("ran %+v, want the live version's part, run the way that version runs", run)
+	}
+	if len(staging.jobs) != 0 {
+		t.Fatalf("staging ran %+v, and the job names production only", staging.jobs)
+	}
+
+	// A run still going when the next is due is finished first.
+	production.job = &driver.Pending{Detail: "running"}
+	e.Tick(ctx, hour.Add(time.Hour))
+	slow := production.jobs[asked()-1].ID
+	e.Tick(ctx, hour.Add(2*time.Hour))
+	if again := production.jobs[asked()-1].ID; again != slow {
+		t.Fatalf("asked for %s while %s was still running, want runs never to overlap", again, slow)
+	}
+	production.job = nil
+	e.Tick(ctx, hour.Add(2*time.Hour+time.Second))
+	e.Tick(ctx, hour.Add(2*time.Hour+2*time.Second))
+	if next := production.jobs[asked()-1].ID; next == slow {
+		t.Fatal("the run that was due meanwhile never started")
+	}
+
+	// A run that fails is recorded, told, and not tried again before the next is due.
+	production.job = &driver.Rejected{Detail: "exit status 1: no space left"}
+	told := e.Recorded()
+	e.Tick(ctx, hour.Add(3*time.Hour))
+	failed := asked()
+	e.Tick(ctx, hour.Add(3*time.Hour+time.Minute))
+	news := e.News(told)
+	if asked() != failed || len(news) != 1 || news[0].Summary != "The digest job of api failed on production. exit status 1: no space left" {
+		t.Fatalf("asked %d more times and told %+v, want one failure told and no second try", asked()-failed, news)
+	}
+
+	// After a restart the runs that ended are known from the ledger.
+	production.job = nil
+	restarted := platform(t, log, staging, production)
+	restarted.Tick(ctx, hour.Add(3*time.Hour+2*time.Minute))
+	if asked() != failed {
+		t.Fatal("a run that had ended was started again after a restart")
+	}
+}
+
+func TestAScheduledJobThatCouldNeverRunIsRefusedWhenItIsHandedOver(t *testing.T) {
+	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
+		t.Fatal(err)
+	}
+	for want, job := range map[string]engine.Job{
+		"between a minute and 30 days": {Name: "digest", Every: 30},
+		"no moment of a release":       {Name: "digest", Every: 3600, After: true},
+		"without a part named report":  {Name: "report", Every: 3600},
+	} {
+		build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"digest": "img-digest"}, Jobs: []engine.Job{job}}
+		if _, err := e.PushVersion(context.Background(), ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want a refusal about %q", err, want)
+		}
+	}
+}

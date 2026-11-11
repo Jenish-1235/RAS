@@ -217,7 +217,7 @@ func asManifestSays(v *engine.Version, dir string) error {
 		}
 		for _, name := range slices.Sorted(maps.Keys(s.Jobs)) {
 			job := s.Jobs[name]
-			v.Jobs = append(v.Jobs, engine.Job{Name: name, After: job.When == manifest.After, On: job.On})
+			v.Jobs = append(v.Jobs, engine.Job{Name: name, After: job.When == manifest.After, On: job.On, Every: int(job.Interval() / time.Second)})
 		}
 	}
 	return nil

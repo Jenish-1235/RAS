@@ -37,6 +37,8 @@ const (
 	evCompleted       = "release.completed"
 	evGrantCreated    = "grant.created"
 	evGrantRevoked    = "grant.revoked"
+	evJobRan          = "job.ran"
+	evJobFailed       = "job.failed"
 	evDenied          = "action.denied"
 )
 
@@ -67,6 +69,8 @@ type payload struct {
 	Said     string         `json:"said,omitempty"`    // what the target or a job said when it failed
 	By       string         `json:"by,omitempty"`
 	Action   policy.Action  `json:"action,omitempty"`
+	Job      string         `json:"job,omitempty"`  // a scheduled job that ran
+	Slot     int64          `json:"slot,omitempty"` // which of its runs: the time it was due, counted in its intervals
 }
 
 // state is everything the engine knows, rebuilt from the ledger.
@@ -81,6 +85,13 @@ type state struct {
 	proof    map[string]Proof // by service
 	acted    map[string]int   // changes made, by actor
 	denied   map[string]int   // requests refused, by actor
+	ran      map[due]int64    // the last run of each scheduled job that ended, well or not
+}
+
+// due names a scheduled job of a service on one target.
+type due struct {
+	driver.Workload
+	Job string
 }
 
 func newState() *state {
@@ -90,6 +101,7 @@ func newState() *state {
 		proof:    map[string]Proof{},
 		acted:    map[string]int{},
 		denied:   map[string]int{},
+		ran:      map[due]int64{},
 	}
 }
 
@@ -152,6 +164,9 @@ func (s *state) apply(e ledger.Event) error {
 			return nil
 		}
 		s.attached = append(s.attached, *p.Attached)
+		return nil
+	case evJobRan, evJobFailed:
+		s.ran[due{driver.Workload{Target: p.Target, Service: e.Service}, p.Job}] = p.Slot
 		return nil
 	case evHostInvited:
 		s.invites = append(s.invites, *p.Invite)

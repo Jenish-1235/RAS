@@ -21,6 +21,7 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	defer e.schedule(ctx, now)
 	// A release takes several moves in a row when nothing makes it wait.
 	for range 64 {
 		moved := false
@@ -34,6 +35,58 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) {
 		}
 		if !moved {
 			return
+		}
+	}
+}
+
+// schedule runs the jobs that live versions want run every so often. A
+// job's runs start on the clock: run n is due n intervals after the epoch,
+// so one for every 24 hours starts at midnight UTC. Each run is asked for
+// under one name until it ends, so it happens once, and a run that is
+// still going when the next is due is finished first: runs never overlap.
+// How a run ended is recorded; a failed one is not tried again before the
+// next is due.
+func (e *Engine) schedule(ctx context.Context, now time.Time) {
+	for _, name := range e.order {
+		svc := e.services[name]
+		for _, st := range svc.Path {
+			workload := driver.Workload{Target: st.Target, Service: name}
+			v, _ := e.state.version(name, e.state.live[workload])
+			for _, job := range v.Jobs {
+				runner, runs := e.cfg.Drivers[st.Target].(driver.Jobs)
+				if job.Every == 0 || !job.runsOn(st.Name) || !runs {
+					continue
+				}
+				key := due{workload, job.Name}
+				slot, started := e.running[key]
+				if !started {
+					slot = now.Unix() / int64(job.Every)
+				}
+				if e.state.ran[key] >= slot {
+					continue
+				}
+				e.running[key] = slot
+				err := runner.Run(ctx, workload, driver.Job{
+					ID: fmt.Sprintf("%s/%s/%s/%d", name, job.Name, st.Name, slot), Name: job.Name,
+					Image: v.Parts[job.Name], Spec: e.spec(name, v.Tag, st.Target),
+				})
+				var rejected *driver.Rejected
+				ended := payload{Target: st.Target, Job: job.Name, Slot: slot}
+				switch {
+				case err == nil:
+					summary := fmt.Sprintf("The %s job of %s ran on %s.", job.Name, name, st.Name)
+					err = e.emit(now, evJobRan, System, name, "", summary, ended)
+				case errors.As(err, &rejected):
+					ended.Said = rejected.Detail
+					summary := fmt.Sprintf("The %s job of %s failed on %s. %s", job.Name, name, st.Name, rejected.Detail)
+					err = e.emit(now, evJobFailed, System, name, "", summary, ended)
+				}
+				// Still running, or the target or the ledger couldn't be
+				// reached: the same run is asked for again on the next tick.
+				if err == nil {
+					delete(e.running, key)
+				}
+			}
 		}
 	}
 }

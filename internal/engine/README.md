@@ -17,6 +17,7 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 
 ## Rules
 - A stage's `Steps` are done in order, and a `Step` is one of two kinds: a job run to its end (`Run`), or a traffic weight the stage moves to and holds at. A job can come before any traffic moves (a migration) or after (a test of the new version).
+- A job with `Every` is no step of a release: `Tick` has each stage it names run it against the version live there, that many seconds apart, on the clock (run n is due n intervals after the epoch). Runs never overlap, each end is recorded (`job.ran`, `job.failed`), a failed run waits for the next one due, and one that could never run is refused at hand-over.
 - A job step asks the stage's target, through `driver.Jobs`, to run the version's part of that name. It is asked on every tick under one ID, so the job runs once. A job that fails ends the release like a failed check does, and what the job changed stays: going back restores the version, never the database.
 - A service that names no path takes the platform's (`Config.Path`). With `Stages` it takes only the stages of that path it names, as the platform describes them: a service that keeps data names the stages that have one machine.
 - A version brings how it runs with it, from its manifest: where it listens (`Listens`) and its `Jobs`. Each job is one of its parts, run before a stage moves any traffic (a migration) or once the stage has all of it (`After`: a test of the new version), on every stage or only on those it names (`On`: a load test belongs on staging). A release's stages are its service's path with those jobs around each stage's steps, fixed when the release starts. So a changed port, a new migration or a new test is released, and rolled back, with the code.
@@ -56,5 +57,4 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - `Tick` holds the lock across `Apply`, `Sample` and the upload at a stage's start. A slow target delays every command and read for up to its timeout.
 - `latest`, `trouble`, `failures`, `applying`, `judged`, `trend` and `health` live in memory and are not replayed. After a restart `health` is empty until the first `Observe`.
 - `Tick` has nobody to return an error to. When `emit` can't write the ledger, the release's sentence says so, and nothing moves until it can.
-- `StartRelease`, `PushVersion` and `Drill` return a copy of the release as it started. Read `Snapshot` for where it is now.
-- A step with checks needs a hold: `New` refuses `holdSeconds: 0` there, because there would be nothing to measure.
+- `StartRelease`, `PushVersion` and `Drill` return a copy of the release as it started; read `Snapshot` for where it is now. A step with checks needs a hold: `New` refuses `holdSeconds: 0` there, because there would be nothing to measure.

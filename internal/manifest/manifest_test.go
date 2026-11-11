@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 const cart = `service: cart
@@ -224,8 +225,16 @@ settings:
 	if err != nil || len(staged.Jobs["load"].On) != 1 || staged.Jobs["load"].On[0] != "staging" {
 		t.Fatalf("read %+v, %v; want the load test on staging only", staged.Jobs, err)
 	}
+	nightly, err := Parse([]byte("service: shop\nbuild: {dockerfile: Dockerfile}\njobs: {digest: {dockerfile: Dockerfile.digest, every: 24h, on: [production]}}\n"))
+	if err != nil || nightly.Jobs["digest"].Interval() != 24*time.Hour || nightly.Jobs["digest"].When != "" {
+		t.Fatalf("read %+v, %v; want a job that runs every day", nightly.Jobs, err)
+	}
 	least := "service: shop\nbuild: {dockerfile: Dockerfile}\n"
 	for content, want := range map[string]string{
+		least + "jobs: {digest: {dockerfile: Dockerfile.digest, every: 10s}}\n":                                        "jobs.digest.every",
+		least + "jobs: {digest: {dockerfile: Dockerfile.digest, every: 24h, when: after}}\n":                           "jobs.digest.every",
+		least + "jobs: {digest: {dockerfile: Dockerfile.digest, every: often}}\n":                                      "jobs.digest.every",
+		least + "jobs: {digest: {dockerfile: Dockerfile.digest}}\n":                                                    "jobs.digest.when",
 		least + "listens: {port: 3000}\njobs: {load: {dockerfile: Dockerfile.load, when: after, on: [Staging One]}}\n": "jobs.load.on",
 		least + "listens: {port: 3000, expect: Master Shop}\n":                                                         "listens.expect",
 		least + "listens: {port: 3000}\nrelease: sometimes\n":                                                          "release:",

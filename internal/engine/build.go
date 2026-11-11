@@ -111,6 +111,26 @@ func (e *Engine) settled(svc Service, v Version) error {
 	return nil
 }
 
+// scheduled checks a job that runs every so often, so that none is taken
+// that could never run: it has its part, a pace RAS keeps, and every stage
+// it runs on can run jobs.
+func scheduled(job Job, v Version, svc Service, runsJobs func(target string) bool) error {
+	switch {
+	case job.Every == 0:
+		return nil
+	case job.Every < minEvery || job.Every > maxEvery || job.After || !shortName.MatchString(job.Name):
+		return invalid("The %s job runs on a schedule: a short name, its runs between a minute and 30 days apart, and no moment of a release.", job.Name)
+	case v.Parts[job.Name] == "":
+		return invalid("The %s job runs every %s, and this version came without a part named %s. Hand it over with the build: -part %s=IMAGE.", job.Name, time.Duration(job.Every)*time.Second, job.Name, job.Name)
+	}
+	for _, st := range svc.Path {
+		if job.runsOn(st.Name) && !runsJobs(st.Target) {
+			return invalid("%s can't run jobs, so the %s job can't run there.", capitalize(st.Name), job.Name)
+		}
+	}
+	return nil
+}
+
 // written reports whether a setting's As can be followed: it is one line
 // with the place of the address the setting names, or of its secret, once.
 func written(s Setting) bool {
@@ -277,6 +297,9 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 			if !slices.ContainsFunc(svc.Path, func(st StageSpec) bool { return st.Name == stage }) {
 				return nil, invalid("The %s job runs on %s, which isn't a stage %s goes through.", job.Name, stage, svc.Name)
 			}
+		}
+		if err := scheduled(job, v, svc, e.runsJobs); err != nil {
+			return nil, err
 		}
 	}
 	if l := v.Listens; l != nil && (l.Port < 0 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && (l.Port == 0 || !strings.HasPrefix(l.Health, "/")))) {

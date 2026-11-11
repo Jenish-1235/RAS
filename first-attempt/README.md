@@ -16,7 +16,7 @@ One Go binary. No dependencies beyond the standard library and no database. It r
 go run ./cmd/ras plan -dir /path/to/a/repository
 ```
 
-RAS reads the repository and says what its pipeline should run and why, with the file behind each step. It needs no settings, no token and no running RAS, and it changes nothing. What it can't tell, it says. A repository that holds several services, each in a folder with its own Dockerfile, is listed one line per service.
+RAS reads the repository and says what its pipeline should run and why, with the file behind each step. It needs no settings, no token and no running RAS, and it changes nothing. What it can't tell, it says. A repository that holds several services, each in a folder with its own Dockerfile, is listed one line per service, and its pipeline checks, builds and releases only the services a push changed.
 
 ## What it does
 

@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -184,4 +186,77 @@ func TestAPipelineIsKnownByItsProjectsIDNotByWhatTheProjectIsCalled(t *testing.T
 	if ok || !strings.Contains(refusal, "protected branch") {
 		t.Fatalf("an unprotected branch: ok = %v, %q; want it refused", ok, refusal)
 	}
+}
+
+// git runs a git command in dir and returns what it printed.
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.com"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestOnlyTheServicesAPushChangedGetJobs(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, dir, "init", "-q", "-b", "main")
+	write("src/cart/Dockerfile", "FROM scratch\n")
+	write("src/checkout/Dockerfile", "FROM scratch\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "two services")
+	before := git(t, dir, "rev-parse", "HEAD")
+	write("src/cart/main.go", "package main\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "change the cart")
+
+	newRAS(t)
+	t.Setenv("CI_COMMIT_BRANCH", "main")
+	t.Setenv("CI_DEFAULT_BRANCH", "main")
+	t.Setenv("CI_COMMIT_REF_PROTECTED", "true")
+	t.Setenv("CI_COMMIT_SHA", git(t, dir, "rev-parse", "HEAD"))
+	jobs := func() map[string]json.RawMessage {
+		t.Helper()
+		said, err := say(t, "plan", "-pipeline", "gitlab", "-dir", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pipeline map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(said), &pipeline); err != nil {
+			t.Fatalf("the pipeline isn't JSON: %v\n%s", err, said)
+		}
+		return pipeline
+	}
+
+	t.Setenv("CI_COMMIT_BEFORE_SHA", before)
+	if got := jobs(); got["cart release"] == nil || got["checkout build"] != nil {
+		t.Fatalf("jobs = %v, want the cart released and checkout left alone", keys(got))
+	}
+	// A first push has no commit before it, so RAS can't tell what changed.
+	t.Setenv("CI_COMMIT_BEFORE_SHA", strings.Repeat("0", 40))
+	if got := jobs(); got["cart release"] == nil || got["checkout release"] == nil {
+		t.Fatalf("jobs = %v, want every service released when what changed can't be told", keys(got))
+	}
+}
+
+func keys(m map[string]json.RawMessage) []string {
+	var names []string
+	for name := range m {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }

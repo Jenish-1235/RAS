@@ -108,6 +108,9 @@ type Client struct {
 	// Job is the pipeline job that is running, when there is one. It makes
 	// each run's version its own, so a job can be run again for the same commit.
 	Job string
+	// Before is the commit this pipeline's changes are measured from: the
+	// one before the push, or where a merge request branched off.
+	Before string
 }
 
 // Host is where a host's agent finds RAS and the token that says which host it is.
@@ -130,6 +133,9 @@ func HostFromEnv() (Host, error) {
 func ClientFromEnv() (Client, error) {
 	c := Client{URL: os.Getenv("RAS_URL"), Token: os.Getenv("RAS_TOKEN"), Commit: os.Getenv("CI_COMMIT_SHA")}
 	c.Job = os.Getenv("CI_JOB_ID")
+	if c.Before = os.Getenv("CI_MERGE_REQUEST_DIFF_BASE_SHA"); c.Before == "" {
+		c.Before = os.Getenv("CI_COMMIT_BEFORE_SHA")
+	}
 	branch := os.Getenv("CI_COMMIT_BRANCH")
 	c.MayRelease = branch != "" && branch == os.Getenv("CI_DEFAULT_BRANCH") && os.Getenv("CI_COMMIT_REF_PROTECTED") == "true"
 	if c.URL == "" {

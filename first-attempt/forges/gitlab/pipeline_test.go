@@ -20,7 +20,7 @@ var greeter = plan.Plan{
 // render returns the pipeline's jobs by name.
 func render(t *testing.T, p plan.Plan, run Run) map[string]map[string]any {
 	t.Helper()
-	raw, err := Render(p, run)
+	raw, err := Render([]plan.Service{{Dir: ".", Plan: p}}, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +92,11 @@ func TestARepositoryRASCannotBuildFailsAndSaysWhy(t *testing.T) {
 }
 
 func TestOnlyAPipelineThatReleasesNeedsItsServiceAndRASsAddress(t *testing.T) {
-	if _, err := Render(greeter, Run{RAS: "https://ras.example.com", Release: true}); err == nil {
+	one := []plan.Service{{Dir: ".", Plan: greeter}}
+	if _, err := Render(one, Run{RAS: "https://ras.example.com", Release: true}); err == nil {
 		t.Fatal("rendered a releasing pipeline without a service")
 	}
-	if _, err := Render(greeter, Run{}); err != nil {
+	if _, err := Render(one, Run{}); err != nil {
 		t.Fatalf("a merge request's run asks RAS for nothing: %v", err)
 	}
 }
@@ -155,5 +156,69 @@ func TestATestStepGetsWhatItNeedsBesideItOrFailsSayingWhy(t *testing.T) {
 	blocked := script(render(t, needy, Run{})["test"])
 	if !strings.Contains(blocked, "skip without it") || !strings.HasSuffix(blocked, "exit 1") || strings.Contains(blocked, "go test") {
 		t.Fatalf("a step that can't be trusted runs:\n%s\nwant it to say why and fail, without running", blocked)
+	}
+}
+
+// several returns the jobs of a pipeline for a repository of several services.
+func several(t *testing.T, services []plan.Service, run Run) map[string]map[string]any {
+	t.Helper()
+	raw, err := Render(services, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pipeline map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &pipeline); err != nil {
+		t.Fatal(err)
+	}
+	jobs := map[string]map[string]any{}
+	for name, body := range pipeline {
+		if name != "stages" {
+			var j map[string]any
+			if err := json.Unmarshal(body, &j); err != nil {
+				t.Fatal(err)
+			}
+			jobs[name] = j
+		}
+	}
+	return jobs
+}
+
+func TestEachServiceOfARepositoryIsItsOwnChainOfJobs(t *testing.T) {
+	services := []plan.Service{
+		{Name: "checkout", Dir: "src/checkout", Plan: greeter},
+		{Name: "email", Dir: "src/email", Plan: plan.Plan{Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"}}},
+	}
+	jobs := several(t, services, Run{RAS: "https://ras.example.com", Release: true})
+	if len(jobs) != 6 {
+		t.Fatalf("jobs = %v, want checkout's lint, test, build and release, and email's build and release", jobs)
+	}
+
+	build := jobs["checkout build"]
+	if needs := build["needs"].([]any); len(needs) != 2 || needs[0] != "checkout lint" || needs[1] != "checkout test" {
+		t.Fatalf("checkout's build needs %v, want its own checks and no other service's", needs)
+	}
+	text := script(build)
+	if !strings.HasPrefix(text, "cd 'src/checkout'") || !strings.Contains(text, `--tag "$CI_REGISTRY_IMAGE/checkout:$CI_COMMIT_SHORT_SHA" .`) {
+		t.Fatalf("checkout builds with:\n%s\nwant it built from its own folder, under its own name", text)
+	}
+	if paths := build["artifacts"].(map[string]any)["paths"].([]any); paths[0] != "src/checkout/image.txt" {
+		t.Fatalf("checkout's build keeps %v, want its digest where the release job will read it", paths)
+	}
+	release := jobs["checkout release"]
+	if !strings.Contains(script(release), `ras release -service 'checkout' -image "$(cat src/checkout/image.txt)" -wait`) || release["needs"].([]any)[0] != "checkout build" {
+		t.Fatalf("checkout's release = %v, want its own image handed over under its own name, after its own build", release)
+	}
+	if !strings.HasPrefix(script(jobs["checkout test"]), "cd 'src/checkout'") {
+		t.Fatalf("checkout's test runs:\n%s\nwant it run in its own folder", script(jobs["checkout test"]))
+	}
+	if needs := jobs["email build"]["needs"].([]any); len(needs) != 0 {
+		t.Fatalf("email's build needs %v, want nothing: it has no checks and must not wait for checkout's", needs)
+	}
+}
+
+func TestAPushThatChangedNoServiceGetsAPipelineThatSaysSo(t *testing.T) {
+	jobs := several(t, nil, Run{RAS: "https://ras.example.com", Release: true})
+	if len(jobs) != 1 || !strings.Contains(script(jobs["nothing to do"]), "No service changed") {
+		t.Fatalf("jobs = %v, want one job that says nothing changed, and passes", jobs)
 	}
 }

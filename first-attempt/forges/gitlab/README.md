@@ -6,7 +6,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - `Identity`: checks ID tokens issued by one GitLab for one audience. `NewIdentity(url, audience, now)`.
 - `Identity.Verify`: returns the `Pipeline` a token proves, or why it proves nothing.
 - `Pipeline`: the project's ID and its full path today, the branch or tag, whether GitLab protects it, and who started the pipeline.
-- `Render(plan, run)`: a plan as a GitLab pipeline: the checks, the build, and the hand-over to RAS.
+- `Render(services, run)`: the pipeline for the services a run touches: for each, its checks, its build and the hand-over to RAS.
 - `Entry(ras)`: the one pipeline every attached project shares. Its first job runs `ras plan -pipeline gitlab` and its second runs what that wrote.
 
 ## Rules
@@ -19,6 +19,8 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - The fetch has a 10 second timeout and reads at most 1 MB. A token longer than 16 KB is refused unread.
 - The clock is injected through `NewIdentity`.
 - `Render` writes JSON, which GitLab reads as the YAML it is, so no value needs escaping by hand. Text that goes into a shell command passes through `quote`.
+- Each service is its own chain of jobs, tied by `needs`: its build waits for its own checks and its release for its own build, so a service that fails holds back only itself. In a repository of several services a job is named `<service> <step>`, runs in the service's folder, and pushes to `<project image>/<service>`.
+- A run that touches no service gets one job that says so and passes, because GitLab refuses a pipeline with no jobs.
 - Only a run that may release logs in to the registry, pushes the image and gets a `release` job. Every other run builds the image and pushes nothing, so a broken Dockerfile is found before the merge.
 - What is released is the image's digest, read back after the push. A tag is never handed to RAS.
 - Every part of the build is built in the same job, pushed under the project's image as `<image>/<part>`, and handed over with the service as `-part <name>=<digest>`.
@@ -36,4 +38,5 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - The job must ask for the token with RAS's address as its audience: `id_tokens: { RAS_ID_TOKEN: { aud: https://ras.example.com } }`.
 - GitLab writes `ref_protected` as the text `"true"` or `"false"`, not as a boolean.
 - The build job uses the `docker` command, so the runner must let jobs reach Docker (its socket, or Docker-in-Docker).
+- `Entry` installs git in its first job and clones 100 commits deep, so `ras plan` can ask what a push changed. A push of more commits than that is treated as changing every service.
 - A project fetches `Entry` from RAS for every pipeline. While RAS is down, its pipelines can't start.

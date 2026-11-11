@@ -221,3 +221,27 @@ func TestARepositoryWithNoDockerfileAnywhereIsStillOneServiceThatSaysSo(t *testi
 		t.Fatalf("services = %+v, want the root alone, saying it can't be built", got)
 	}
 }
+
+func TestAPushTouchesOnlyTheServicesWhoseFoldersItChanged(t *testing.T) {
+	services := Services(repo(map[string]string{"src/cart/Dockerfile": "", "src/checkout/Dockerfile": "", "src/email/Dockerfile": "", "README.md": ""}))
+	names := func(list []Service) string {
+		var out []string
+		for _, s := range list {
+			out = append(out, s.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := names(Touched(services, []string{"src/cart/main.go", "src/email/templates/hi.html", "README.md"})); got != "cart email" {
+		t.Fatalf("touched = %q, want cart and email", got)
+	}
+	if got := names(Touched(services, []string{"README.md", "src/cartridge/x"})); got != "" {
+		t.Fatalf("touched = %q, want none: nothing in a service's folder changed", got)
+	}
+	if got := names(Touched(services, nil)); got != "cart checkout email" {
+		t.Fatalf("touched = %q, want every service when what changed can't be told", got)
+	}
+	one := Services(repo(map[string]string{"Dockerfile": "", "main.go": ""}))
+	if got := Touched(one, []string{"docs/notes.md"}); len(got) != 1 {
+		t.Fatalf("touched = %+v, want a repository that is one service touched by any change", got)
+	}
+}

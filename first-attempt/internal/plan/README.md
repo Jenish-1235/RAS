@@ -22,6 +22,7 @@ Works out what a repository's pipeline should run by reading the repository. Lay
 - npm's placeholder `test` script, which always fails, is not a test.
 - A language is one `detector`. Adding a language is adding a function to `detectors`; `Read` doesn't change.
 - With two languages in one repository, each step's name starts with its language, so both can have a `test`.
+- `Touched(services, changed)` keeps the services that hold a changed path. With no paths at all it keeps every service: when what changed can't be told, all are treated as changed. A path outside every service's folder touches none.
 - Nothing is looked for inside a service: what is in its folder belongs to it. Hidden folders, `vendor`, `node_modules`, `testdata` and `third_party` hold no service.
 - A service's paths, such as its Dockerfile, are from its own folder, which is also what it is built from.
 - The package is pure: it reads an `fs.FS`, and runs nothing.

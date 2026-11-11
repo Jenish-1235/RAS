@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Jenish-1235/ras/first-attempt/forges/gitlab"
 	"github.com/Jenish-1235/ras/first-attempt/internal/config"
@@ -41,9 +44,6 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return nil
 	case "gitlab":
-		if len(services) > 1 {
-			return fmt.Errorf("this repository holds %d services, and RAS writes a pipeline for one service at a time today", len(services))
-		}
 	default:
 		return fmt.Errorf("RAS can't write a pipeline for %q yet; it knows gitlab", *forge)
 	}
@@ -52,10 +52,10 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Only a run that may release has to say what it releases, and only that
-	// run is believed by RAS: a merge request's run asks RAS for nothing.
-	if settings.MayRelease && *service == "" {
-		// A pipeline is tied to the services of its project, so RAS knows.
+	// A repository that is one service is called what RAS calls it. Only a
+	// run that may release has to ask, and only that run is believed by RAS:
+	// a merge request's run asks RAS for nothing.
+	if settings.MayRelease && *service == "" && services[0].Name == "" {
 		var view engine.View
 		if err := (client{settings, out}).call(ctx, http.MethodGet, "/api/state", nil, &view); err != nil {
 			return err
@@ -65,12 +65,37 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 		}
 		*service = view.Me.Services[0]
 	}
-	pipeline, err := gitlab.Render(p, gitlab.Run{Service: *service, RAS: strings.TrimSuffix(settings.URL, "/"), Release: settings.MayRelease})
+	touched := plan.Touched(services, changed(ctx, *dir, settings.Before, settings.Commit))
+	pipeline, err := gitlab.Render(touched, gitlab.Run{Service: *service, RAS: strings.TrimSuffix(settings.URL, "/"), Release: settings.MayRelease})
 	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(out, "%s\n", pipeline)
 	return err
+}
+
+var commit = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// changed lists the files that differ between two commits of the repository
+// in dir. It returns nil when that can't be told: a first push, where there
+// is no commit before, a clone too shallow to hold it, or no git to ask.
+func changed(ctx context.Context, dir, before, after string) []string {
+	if !commit.MatchString(before) || !commit.MatchString(after) || strings.Trim(before, "0") == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--name-only", before, after).Output()
+	if err != nil {
+		return nil
+	}
+	files := []string{}
+	for _, file := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if file != "" {
+			files = append(files, file)
+		}
+	}
+	return files
 }
 
 // list prints a repository that holds several services: one line each, and

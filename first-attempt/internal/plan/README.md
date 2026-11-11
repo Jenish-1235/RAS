@@ -16,7 +16,7 @@ Works out what a repository's pipeline should run by reading the repository. Lay
 - Every step carries its reason in `Why`: the file it came from and what that file says, including where the language version came from.
 - What the rules can't tell goes in `Unknown`, in words a person can act on. Nothing is filled in to look complete: no tests found is said, not papered over.
 - A project's own choices win. Python uses the linter and test runner the project names, and the installer its lock file belongs to. Node runs the `lint`, `typecheck` and `test` scripts that `package.json` defines, and no others. Go uses golangci-lint when the project has its config.
-- A second Dockerfile is never left out silently: it becomes a part, or it is listed in `Unknown` with the reason.
+- A second Dockerfile is never left out silently: it becomes a part, or it is listed in `Unknown` with the reason. The one exception is a variant for a developer's machine (`Dockerfile.debug`, `.dev`, `.development`, `.local`, `.test`, `.ci`), which builds the same service another way and is not a job.
 - A test that skips passes, so tests that skip without a setting can't be trusted until the repository gives that setting in `.ras.json`. Until then the test step is `Blocked`, and a pipeline made from the plan fails there with what to add. For Go, the rule is an `os.Getenv` with a `Skip` within a few lines after it.
 - What `.ras.json` says about tests goes to test steps only.
 - npm's placeholder `test` script, which always fails, is not a test.
@@ -34,6 +34,6 @@ Works out what a repository's pipeline should run by reading the repository. Lay
 ## Gotchas
 - `Backing` is what a test step needs beside it, such as a database. It is not a `Service`, which is something that is released.
 - A file larger than 1 MB, or one that can't be read, counts as absent.
-- Python, Node and Go are known. Anything else gets no checks and an entry in `Unknown`.
+- Python, Node, Go, Java (Gradle and Maven) and .NET are known. Anything else gets no checks and an entry in `Unknown`. Java and .NET get a test step and no lint step: neither has a linter every project shares.
 - Only Go tests are searched for skips. Python and Node tests that skip without a setting are not found yet.
 - The search for skips skips `vendor`, `node_modules`, `testdata` and hidden folders, and stops after 5,000 Go files.

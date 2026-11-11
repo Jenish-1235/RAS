@@ -21,6 +21,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -507,6 +508,17 @@ func (a *Agent) health(run hosts.Run) string {
 func (a *Agent) probe(ctx context.Context, target string) probe {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	if address, plain := strings.CutPrefix(target, "tcp://"); plain {
+		// A service that doesn't speak HTTP is healthy when it takes a
+		// connection: that it listens is all RAS can ask of it.
+		start := time.Now()
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return probe{}
+		}
+		_ = conn.Close() // nothing was sent, so nothing can be lost
+		return probe{ok: true, ms: float64(time.Since(start).Microseconds()) / 1000}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return probe{}

@@ -245,3 +245,35 @@ func TestAPushTouchesOnlyTheServicesWhoseFoldersItChanged(t *testing.T) {
 		t.Fatalf("touched = %+v, want a repository that is one service touched by any change", got)
 	}
 }
+
+func TestAJavaProjectIsTestedWithItsOwnBuildTool(t *testing.T) {
+	gradle := Read(repo(map[string]string{"build.gradle": "sourceCompatibility = JavaVersion.VERSION_21\n", "gradlew": "", "src/test/java/AdTest.java": "", "Dockerfile": ""}))
+	if test := step(t, gradle, "test"); test.Commands[0] != "./gradlew test" || test.Image != "eclipse-temurin:21-jdk" || !strings.Contains(test.Why, "asks for Java 21") {
+		t.Fatalf("test = %+v, want the project's Gradle wrapper on Java 21", test)
+	}
+	maven := Read(repo(map[string]string{"pom.xml": "<maven.compiler.release>17</maven.compiler.release>", "src/test/java/com/x/AdTest.java": "", "Dockerfile": ""}))
+	if test := step(t, maven, "test"); test.Commands[0] != "mvn --batch-mode test" || test.Image != "maven:3-eclipse-temurin-17" {
+		t.Fatalf("test = %+v, want Maven on Java 17", test)
+	}
+	untested := Read(repo(map[string]string{"build.gradle": "", "gradlew": "", "src/main/java/Ad.java": "", "Dockerfile": ""}))
+	if len(untested.Steps) != 0 || len(untested.Unknown) != 1 || !strings.Contains(untested.Unknown[0], "no Java tests") {
+		t.Fatalf("plan = %+v, want no steps and the missing tests said", untested)
+	}
+}
+
+func TestADotNetProjectRunsItsTestProject(t *testing.T) {
+	p := Read(repo(map[string]string{
+		"cart.sln": "", "src/cart.csproj": "<TargetFramework>net10.0</TargetFramework>", "tests/cart.tests.csproj": "<TargetFramework>net10.0</TargetFramework>", "src/Dockerfile": "",
+	}))
+	test := step(t, p, "test")
+	if len(p.Languages) != 1 || p.Languages[0] != ".NET" || test.Commands[0] != "dotnet test tests/cart.tests.csproj" || test.Image != "mcr.microsoft.com/dotnet/sdk:10.0" {
+		t.Fatalf("languages = %v, test = %+v; want .NET 10.0 running its test project", p.Languages, test)
+	}
+}
+
+func TestADockerfileForADevelopersMachineIsNotAJobToRelease(t *testing.T) {
+	p := Read(repo(map[string]string{"go.mod": "module x\ngo 1.26\n", "Dockerfile": "", "Dockerfile.debug": "", "Dockerfile.dev": "", "Dockerfile.migrate": ""}))
+	if len(p.Build.Parts) != 1 || p.Build.Parts[0].Name != "migrate" || len(p.Unknown) != 0 {
+		t.Fatalf("parts = %+v, unknown = %v; want the migration as the one part and the debug and dev variants left out", p.Build.Parts, p.Unknown)
+	}
+}

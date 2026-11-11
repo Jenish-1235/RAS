@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -76,7 +77,7 @@ type Plan struct {
 type detector func(repo fs.FS) (language string, steps []Step, unknown []string)
 
 // The languages RAS understands. Order is the order their steps run in.
-var detectors = []detector{python, node, golang}
+var detectors = []detector{python, node, golang, java, dotnet}
 
 // Read works out the plan for the repository at repo's root.
 func Read(repo fs.FS) Plan {
@@ -110,7 +111,7 @@ func Read(repo fs.FS) Plan {
 		}
 	}
 	if len(p.Languages) == 0 {
-		p.Unknown = append(p.Unknown, "RAS doesn't recognise the language of this repository, so it runs no checks. It knows Python, Node and Go.")
+		p.Unknown = append(p.Unknown, "RAS doesn't recognise the language of this repository, so it runs no checks. It knows Python, Node, Go, Java and .NET.")
 	}
 
 	if dockerfile := first(repo, dockerfiles...); dockerfile != "" {
@@ -122,7 +123,8 @@ func Read(repo fs.FS) Plan {
 		for _, other := range others {
 			name := strings.TrimPrefix(path.Base(other), "Dockerfile.")
 			switch {
-			case name == "dockerignore":
+			case name == "dockerignore" || slices.Contains(variants, name):
+				// Another way to build the same service, not a job of its own.
 			case partName.MatchString(name):
 				p.Build.Parts = append(p.Build.Parts, Part{Name: name, Dockerfile: other,
 					Why: other + " is beside the service's Dockerfile, so it is built as the part \"" + name + "\" and released with the service"})
@@ -135,6 +137,10 @@ func Read(repo fs.FS) Plan {
 	}
 	return p
 }
+
+// variants are the names a second Dockerfile carries when it builds the
+// service another way, for a developer's machine. Those are not parts.
+var variants = []string{"debug", "dev", "development", "local", "test", "ci"}
 
 var partName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 

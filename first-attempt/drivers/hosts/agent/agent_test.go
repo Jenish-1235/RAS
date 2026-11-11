@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -567,5 +568,20 @@ func TestAnArchiveServiceOrderedToRunNothingIsStopped(t *testing.T) {
 	}
 	if m := s.machines[0]; m.stops != 1 || s.running()[v1] != 0 {
 		t.Fatalf("stopped %d times with %v running, want the unit stopped once and nothing running", m.stops, s.running())
+	}
+}
+
+func TestAServiceThatDoesNotSpeakHTTPIsHealthyWhenItTakesAConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New("http://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if got := a.probe(context.Background(), "tcp://"+listener.Addr().String()); !got.ok {
+		t.Fatal("a listening port was reported as unhealthy")
+	}
+	listener.Close()
+	if got := a.probe(context.Background(), "tcp://"+listener.Addr().String()); got.ok {
+		t.Fatal("a port nothing listens on was reported as healthy")
 	}
 }

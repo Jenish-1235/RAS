@@ -11,6 +11,7 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.
 
 ## Rules
+- `Run.Health` is the address the agent probes: an HTTP URL, healthy when it answers below 400, or `tcp://host:port` for a service that doesn't speak HTTP, healthy when it takes a connection.
 - A split's weight is a share of the online hosts, rounded up, and at least one host when the weight is above zero.
 - Hosts that already have the new version keep it. A step from 25% to 50% adds hosts and never swaps them.
 - An empty split orders every host to stop the service. A host counts as done only when it reports the state `Stopped`, so a version RAS gave up on can't come back when a host or its agent restarts.

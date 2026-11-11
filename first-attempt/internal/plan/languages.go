@@ -23,6 +23,8 @@ var (
 	nodeVersion   = regexp.MustCompile(`(\d{2})`)
 	goVersion     = regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`)
 	golangciV2    = regexp.MustCompile(`(?m)^version\s*[:=]\s*"?2`)
+	javaVersion   = regexp.MustCompile(`(?:VERSION_|JavaLanguageVersion\.of\(|<maven\.compiler\.(?:source|release)>|<java\.version>)(\d{1,2})`)
+	dotnetVersion = regexp.MustCompile(`<TargetFramework>net(\d{1,2}\.\d)`)
 	goGetenv      = regexp.MustCompile(`os\.(?:Getenv|LookupEnv)\("([A-Z][A-Z0-9_]*)"\)`)
 	goSkip        = regexp.MustCompile(`\.Skip(f|Now)?\(`)
 )
@@ -193,4 +195,58 @@ func skippedWithout(repo fs.FS) []string {
 		return nil
 	})
 	return names
+}
+
+// java recognises a Gradle or Maven project. Its tests are run with the
+// project's own build tool; there is no linter every Java project shares.
+func java(repo fs.FS) (string, []Step, []string) {
+	build := first(repo, "build.gradle", "build.gradle.kts", "pom.xml")
+	if build == "" {
+		return "", nil, nil
+	}
+	version, versionWhy := "21", "no file names a Java version, so RAS uses 21"
+	if m := javaVersion.FindStringSubmatch(read(repo, build)); m != nil {
+		version, versionWhy = m[1], build+" asks for Java "+m[1]
+	}
+	if !glob(repo, "src/test/java/*", "src/test/java/*/*", "src/test/java/*/*/*", "src/test/kotlin/*") {
+		return "Java", nil, []string{"RAS found no Java tests, so nothing checks this code before it is released."}
+	}
+	command, tool := "mvn --batch-mode test", "pom.xml is at the root, so RAS runs Maven's tests"
+	switch {
+	case build != "pom.xml" && has(repo, "gradlew"):
+		command, tool = "./gradlew test", "the project has its own Gradle wrapper, so RAS runs its tests with it"
+	case build != "pom.xml":
+		command, tool = "gradle test", build+" is at the root, so RAS runs Gradle's tests"
+	}
+	image := "eclipse-temurin:" + version + "-jdk"
+	if command == "mvn --batch-mode test" {
+		image = "maven:3-eclipse-temurin-" + version
+	} else if command == "gradle test" {
+		image = "gradle:jdk" + version
+	}
+	return "Java", []Step{{Name: "test", Image: image, Commands: []string{command}, Why: tool + "; " + versionWhy}}, nil
+}
+
+// dotnet recognises a .NET project by its solution or project file. Its
+// tests are the test projects the solution holds.
+func dotnet(repo fs.FS) (string, []Step, []string) {
+	if !glob(repo, "*.sln", "*.csproj", "src/*.csproj") {
+		return "", nil, nil
+	}
+	version, versionWhy := "10.0", "no project file names a .NET version, so RAS uses 10.0"
+	for _, pattern := range []string{"*.csproj", "src/*.csproj", "tests/*.csproj"} {
+		files, _ := fs.Glob(repo, pattern)
+		for _, file := range files {
+			if m := dotnetVersion.FindStringSubmatch(read(repo, file)); m != nil {
+				version, versionWhy = m[1], file+" targets .NET "+m[1]
+			}
+		}
+	}
+	tests, _ := fs.Glob(repo, "tests/*.csproj")
+	more, _ := fs.Glob(repo, "*[Tt]ests/*.csproj")
+	if tests = append(tests, more...); len(tests) == 0 {
+		return ".NET", nil, []string{"RAS found no .NET test project, so nothing checks this code before it is released."}
+	}
+	return ".NET", []Step{{Name: "test", Image: "mcr.microsoft.com/dotnet/sdk:" + version, Commands: []string{"dotnet test " + tests[0]},
+		Why: tests[0] + " is a test project, so RAS runs it; " + versionWhy}}, nil
 }

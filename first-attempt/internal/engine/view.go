@@ -115,7 +115,7 @@ func (e *Engine) Snapshot(actor policy.Actor, now time.Time, at *time.Time) (Vie
 		}
 		v.Releases = append(v.Releases, rv)
 	}
-	for _, svc := range e.cfg.Services {
+	for _, svc := range e.inOrder() {
 		sv := ServiceView{Service: svc, Active: active[svc.Name]}
 		for _, st := range svc.Path {
 			sv.Live = append(sv.Live, s.live[driver.Workload{Target: st.Target, Service: svc.Name}])

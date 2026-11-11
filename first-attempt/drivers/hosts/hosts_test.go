@@ -223,3 +223,43 @@ func TestAJobNeedsAContainerServiceAnImagePinnedByDigestAndAHost(t *testing.T) {
 		t.Fatalf("err = %v, want it said that no host is there to run it", err)
 	}
 }
+
+func TestAFleetCanBeToldHowAServiceRunsWhileItRuns(t *testing.T) {
+	f := newFleet()
+	cart := driver.Workload{Target: "vms", Service: "cart"}
+	f.Sync("a", Report{})
+	if err := f.Apply(context.Background(), cart, driver.Split{Stable: "v1"}); err == nil || !strings.Contains(err.Error(), "doesn't know how cart runs") {
+		t.Fatalf("a service nobody described was applied: %v", err)
+	}
+
+	how := `{"container": {"publish": ["7070:7070"], "network": "shop"}, "health": "tcp://127.0.0.1:7070"}`
+	if err := f.Configure(cart, []byte(how)); err != nil {
+		t.Fatal(err)
+	}
+	var pending *driver.Pending
+	if err := f.Apply(context.Background(), cart, driver.Split{Stable: "v1"}); !errors.As(err, &pending) {
+		t.Fatalf("a described service wasn't taken: %v", err)
+	}
+	order := f.Sync("a", Report{}).Services["cart"]
+	if order.Version != "v1" || order.Container == nil || order.Container.Network != "shop" || order.Health != "tcp://127.0.0.1:7070" {
+		t.Fatalf("the host was ordered %+v", order)
+	}
+}
+
+func TestAFleetRefusesADescriptionItCannotFollow(t *testing.T) {
+	f := newFleet()
+	api := driver.Workload{Target: "vms", Service: "api"}
+	for how, why := range map[string]string{
+		`{"unit": "api.service", "container": {}, "health": "http://127.0.0.1/"}`: "one way",
+		`{"health": "http://127.0.0.1/"}`:                                         "one way",
+		`{"unit": "api.service"}`:                                                 "health address",
+		`{"unit": "api.service", "health": "http://127.0.0.1/", "replicas": 3}`:   "replicas",
+		`not json`: "isn't what RAS reads",
+	} {
+		if err := f.Configure(api, []byte(how)); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: got %v, want a refusal about %q", how, err, why)
+		}
+	}
+	// A refusal changes nothing: the service still runs as it did.
+	f.settle(t, driver.Split{Stable: "v1"}, "a")
+}

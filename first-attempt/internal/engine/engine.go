@@ -7,6 +7,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -63,15 +64,28 @@ type StageSpec struct {
 }
 
 // Service is one independently released piece of software and its path. A
-// name and a path of stages, each with a name and a target, is enough: the
-// rest has defaults.
+// name is enough where the platform has a path of its own: the rest has
+// defaults.
 type Service struct {
 	Name      string      `json:"name"`
 	Owner     string      `json:"owner,omitempty"`
 	ReleaseOn string      `json:"releaseOn,omitempty"` // "push" (the default) or "manual"
-	Path      []StageSpec `json:"path"`
-	SLO       *Objective  `json:"slo,omitempty"`   // what the service promises; measured on the last stage
-	Drill     *DrillSpec  `json:"drill,omitempty"` // how to make a build misbehave on purpose
+	Path      []StageSpec `json:"path,omitempty"`      // the platform's path when left out
+	// Before names the jobs every stage runs before it moves traffic, such
+	// as "migrate". It is for a service that takes the platform's path: one
+	// with a path of its own puts its jobs in its steps.
+	Before []string        `json:"before,omitempty"`
+	Run    json.RawMessage `json:"run,omitempty"`    // how it runs, in its targets' own words; the engine only passes it on
+	Origin *Origin         `json:"origin,omitempty"` // the project it is built from, when a forge builds it
+	SLO    *Objective      `json:"slo,omitempty"`    // what the service promises; measured on the last stage
+	Drill  *DrillSpec      `json:"drill,omitempty"`  // how to make a build misbehave on purpose
+}
+
+// Origin is the forge project a service is built from. That project's
+// pipelines may hand RAS versions of the service, and of no other.
+type Origin struct {
+	ID   string `json:"id"`   // the forge's own name for the project: what it is called can pass to another, this can't
+	Path string `json:"path"` // what people call it, such as "platform/links"; only a label
 }
 
 // DrillSpec is how RAS makes a deliberately broken copy of the running
@@ -191,10 +205,18 @@ type Proof struct {
 }
 
 // withDefaults fills in what a service left out, so the least a service has
-// to say is its name and where it runs. Applying it twice changes nothing.
-func (s Service) withDefaults(hasMeter func(target string) bool) Service {
+// to say is its name. One without a path takes the platform's, with its
+// Before jobs ahead of each stage's traffic. Applying it twice changes nothing.
+func (s Service) withDefaults(platform []StageSpec, hasMeter func(target string) bool) Service {
 	if s.ReleaseOn == "" {
 		s.ReleaseOn = "push"
+	}
+	var before []Step
+	if len(s.Path) == 0 {
+		s.Path = platform
+		for _, job := range s.Before {
+			before = append(before, Step{Run: job})
+		}
 	}
 	s.Path = slices.Clone(s.Path)
 	for i := range s.Path {
@@ -202,6 +224,7 @@ func (s Service) withDefaults(hasMeter func(target string) bool) Service {
 		if len(st.Steps) == 0 {
 			st.Steps = []Step{{Weight: 10, HoldSeconds: 300}, {Weight: 50, HoldSeconds: 300}, {Weight: 100, HoldSeconds: 300}}
 		}
+		st.Steps = append(slices.Clone(before), st.Steps...)
 		switch {
 		case st.Checks != nil:
 		case hasMeter(st.Target):
@@ -226,7 +249,7 @@ func (s Service) validate(hasDriver, hasMeter, runsJobs func(target string) bool
 		return fmt.Errorf("service %s: releaseOn must be push or manual", s.Name)
 	}
 	if len(s.Path) == 0 {
-		return fmt.Errorf("service %s: the path needs at least one stage", s.Name)
+		return fmt.Errorf("service %s: it names no path and the platform has none; give it one, or set path in RAS's settings to the stages every service takes", s.Name)
 	}
 	for _, st := range s.Path {
 		where := fmt.Sprintf("service %s, stage %s", s.Name, st.Name)

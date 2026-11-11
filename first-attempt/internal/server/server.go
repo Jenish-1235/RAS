@@ -99,6 +99,7 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/versions", s.handle(s.pushVersion))
 	mux.HandleFunc("POST /api/adoptions", s.handle(s.adopt))
 	mux.HandleFunc("POST /api/retirements", s.handle(s.retire))
+	mux.HandleFunc("POST /api/attachments", s.handle(s.attach))
 	mux.HandleFunc("POST /api/releases", s.handle(s.startRelease))
 	mux.HandleFunc("POST /api/releases/{id}/{action}", s.handle(s.act))
 	mux.HandleFunc("POST /api/rehearsals", s.handle(s.rehearse))
@@ -203,6 +204,16 @@ func (s *Server) retire(r *http.Request, actor policy.Actor) (any, error) {
 	}
 	err := s.engine.Retire(r.Context(), actor, in.Service, in.Reason, s.now())
 	return map[string]bool{"ok": err == nil}, err
+}
+
+// attach puts services under RAS: a repository's, in one request.
+func (s *Server) attach(r *http.Request, actor policy.Actor) (any, error) {
+	var in struct{ Services []engine.Service }
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	attached, err := s.engine.Attach(actor, in.Services, s.now())
+	return map[string][]engine.Service{"services": attached}, err
 }
 
 func (s *Server) drill(r *http.Request, actor policy.Actor) (any, error) {

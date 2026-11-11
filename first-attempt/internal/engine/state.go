@@ -15,6 +15,7 @@ const (
 	evVersionPushed   = "version.pushed"
 	evAdopted         = "version.adopted"
 	evRetired         = "service.retired"
+	evAttached        = "service.attached"
 	evPrepared        = "version.prepared"
 	evReviewed        = "release.reviewed"
 	evReleaseStarted  = "release.started"
@@ -39,6 +40,7 @@ const (
 // payload is the structured detail of an event. Each event uses a few fields.
 type payload struct {
 	Version  *Version       `json:"version,omitempty"`
+	Attached *Service       `json:"attached,omitempty"` // a service as it was attached, before its gaps were filled
 	Release  *Release       `json:"release,omitempty"`
 	Grant    *policy.Grant  `json:"grant,omitempty"`
 	GrantID  string         `json:"grantId,omitempty"`
@@ -63,6 +65,7 @@ type payload struct {
 
 // state is everything the engine knows, rebuilt from the ledger.
 type state struct {
+	attached []Service            // the services attached while RAS ran, as they were given, in the order they first came
 	versions map[string][]Version // by service, oldest first
 	releases []*Release           // oldest first
 	live     map[driver.Workload]string
@@ -134,6 +137,13 @@ func (s *state) apply(e ledger.Event) error {
 		for _, target := range p.Targets {
 			s.live[driver.Workload{Target: target, Service: e.Service}] = p.Version.Tag
 		}
+		return nil
+	case evAttached:
+		if i := slices.IndexFunc(s.attached, func(a Service) bool { return a.Name == p.Attached.Name }); i >= 0 {
+			s.attached[i] = *p.Attached
+			return nil
+		}
+		s.attached = append(s.attached, *p.Attached)
 		return nil
 	case evRetired:
 		for _, target := range p.Targets {

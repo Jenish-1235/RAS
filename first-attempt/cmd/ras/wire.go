@@ -60,9 +60,12 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 			cf := cloudflare.New(t.AccountID, t.Token)
 			drivers[t.Name], meters[t.Name], formats[t.Name] = cf, cf, formatWorker
 		case "hosts":
+			// A target can start with none: services are attached to it later.
 			var runs map[string]hosts.Run
-			if err := json.Unmarshal(t.Services, &runs); err != nil {
-				return fmt.Errorf("target %s: its services say how each one runs on a host: %w", t.Name, err)
+			if len(t.Services) > 0 {
+				if err := json.Unmarshal(t.Services, &runs); err != nil {
+					return fmt.Errorf("target %s: its services say how each one runs on a host: %w", t.Name, err)
+				}
 			}
 			fleet := hosts.New(runs, settings.PublicURL, time.Now)
 			drivers[t.Name], meters[t.Name], fleets[t.Name], formats[t.Name] = fleet, fleet, fleet, formatArchive
@@ -71,8 +74,16 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		}
 	}
 	var services []engine.Service
-	if err := json.Unmarshal(settings.Services, &services); err != nil {
-		return fmt.Errorf("services in the settings file: %w", err)
+	if len(settings.Services) > 0 {
+		if err := json.Unmarshal(settings.Services, &services); err != nil {
+			return fmt.Errorf("services in the settings file: %w", err)
+		}
+	}
+	var path []engine.StageSpec
+	if len(settings.Path) > 0 {
+		if err := json.Unmarshal(settings.Path, &path); err != nil {
+			return fmt.Errorf("path in the settings file: %w", err)
+		}
 	}
 	var actors []policy.Actor
 	tokens, machines := map[string]policy.Actor{}, map[string]machine{}
@@ -91,11 +102,15 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 	}
 
 	logger := slog.New(slog.NewTextHandler(out, nil))
-	pipelines, attached, err := forge(settings, logger)
+	identity, fixed, err := forge(settings)
 	if err != nil {
 		return err
 	}
-	actors = append(actors, attached...)
+	if settings.Forge != nil {
+		for _, project := range settings.Forge.Projects {
+			actors = append(actors, fixed[project.ID])
+		}
+	}
 
 	log, err := ledger.Open(settings.Ledger)
 	if err != nil {
@@ -107,14 +122,29 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		return err
 	}
 	e, err := engine.New(engine.Config{
-		Services: services, Actors: actors, Ledger: log, Builds: builds,
+		Services: services, Path: path, Actors: actors, Ledger: log, Builds: builds,
 		Drivers: drivers, Meters: meters, Kinds: kinds, Formats: formats,
 	})
 	if err != nil {
 		return err
 	}
 	srv := server.New(e, builds, tokens, time.Now, logger)
-	srv.Pipelines = pipelines
+	if identity != nil {
+		srv.Pipelines = func(ctx context.Context, token string) (policy.Actor, string, bool) {
+			pipeline, err := identity.Verify(ctx, token)
+			if err != nil {
+				logger.Warn("a token that is not an actor's was refused", "err", err)
+				return policy.Actor{}, "", false
+			}
+			return attached(pipeline, func(projectID string) (policy.Actor, bool) {
+				if actor, named := fixed[projectID]; named {
+					return actor, true
+				}
+				called, services := e.BuiltFrom(projectID)
+				return pipelineOf(projectID, called, services), len(services) > 0
+			})
+		}
+	}
 	mux := srv.Routes()
 	mux.Handle("POST /mcp", mcp.New(e, srv.Actor, time.Now))
 	mux.Handle("POST /agent/sync", hosts.Handler(fleets, identify(machines)))
@@ -138,9 +168,10 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 	return serve(ctx, settings.Listen, e, mux)
 }
 
-// forge returns how a pipeline of the settings' forge is identified, and the
-// actors those pipelines act as. Without a forge both are nil.
-func forge(settings config.File, logger *slog.Logger) (func(context.Context, string) (policy.Actor, string, bool), []policy.Actor, error) {
+// forge returns what tells a pipeline of the settings' forge from anyone
+// else, and the actors the projects named in the settings act as, by
+// project ID. Without a forge both are nil.
+func forge(settings config.File) (*gitlab.Identity, map[string]policy.Actor, error) {
 	f := settings.Forge
 	if f == nil {
 		return nil, nil, nil
@@ -151,35 +182,30 @@ func forge(settings config.File, logger *slog.Logger) (func(context.Context, str
 	if settings.PublicURL == "" {
 		return nil, nil, errors.New("forge: set publicUrl, the address pipelines know RAS by; their ID tokens are issued for it")
 	}
-	byID := map[string]policy.Actor{}
-	var actors []policy.Actor
+	fixed := map[string]policy.Actor{}
 	for _, project := range f.Projects {
 		if project.ID == "" || len(project.Services) == 0 {
 			return nil, nil, fmt.Errorf("forge: project %q needs its id on the forge and the services its pipelines may release", project.Path)
 		}
-		actor := policy.Actor{ID: "gitlab:project-" + project.ID, Name: project.Path + " pipeline", Kind: policy.CI, Services: project.Services}
-		byID[project.ID] = actor
-		actors = append(actors, actor)
+		fixed[project.ID] = pipelineOf(project.ID, project.Path, project.Services)
 	}
-	identity := gitlab.NewIdentity(f.URL, settings.PublicURL, time.Now)
-	return func(ctx context.Context, token string) (policy.Actor, string, bool) {
-		pipeline, err := identity.Verify(ctx, token)
-		if err != nil {
-			logger.Warn("a token that is not an actor's was refused", "err", err)
-			return policy.Actor{}, "", false
-		}
-		return attached(pipeline, byID)
-	}, actors, nil
+	return gitlab.NewIdentity(f.URL, settings.PublicURL, time.Now), fixed, nil
+}
+
+// pipelineOf is the actor a project's pipelines act as: tied to the
+// services built from that project.
+func pipelineOf(id, path string, services []string) policy.Actor {
+	return policy.Actor{ID: "gitlab:project-" + id, Name: path + " pipeline", Kind: policy.CI, Services: services}
 }
 
 // attached returns the actor a pipeline acts as, or why it may not act. A
-// project is matched by its ID alone: the path in a token is whatever the
+// project is found by its ID alone: the path in a token is whatever the
 // project is called today, and another project may be called that tomorrow.
-func attached(pipeline gitlab.Pipeline, byID map[string]policy.Actor) (actor policy.Actor, refusal string, ok bool) {
-	actor, known := byID[pipeline.ProjectID]
+func attached(pipeline gitlab.Pipeline, find func(projectID string) (policy.Actor, bool)) (actor policy.Actor, refusal string, ok bool) {
+	actor, known := find(pipeline.ProjectID)
 	switch {
 	case !known:
-		return policy.Actor{}, fmt.Sprintf("RAS isn't attached to %s (project %s). Add it to the forge's projects in RAS's settings.", pipeline.Project, pipeline.ProjectID), false
+		return policy.Actor{}, fmt.Sprintf("RAS isn't attached to %s (project %s). Run `ras attach` in a checkout of it.", pipeline.Project, pipeline.ProjectID), false
 	case !pipeline.Protected:
 		return policy.Actor{}, fmt.Sprintf("RAS takes builds only from a protected branch or tag, and %s of %s isn't one.", pipeline.Ref, pipeline.Project), false
 	}

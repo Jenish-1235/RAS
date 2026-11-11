@@ -14,6 +14,7 @@ Decides who may do what. A missing rule means no. Layer: core.
 - A person may do everything.
 - A pipeline may only `VersionPush`.
 - `Retire`, which takes a service down, is for people only: it can't be put in a grant.
+- `Attach`, which puts a service under RAS, is for people only, and an agent is told so in those words.
 - An actor with `Services` set may act on those services and no other, whatever its kind. A project's pipeline is tied this way to the services built from that project.
 - An agent can never `Approve`, `SkipWait`, `GrantCreate` or `GrantRevoke`, whatever its grants say.
 - For any other action an agent must give a reason and hold a grant that has not expired and names both the action and the service. A service of `*` means every service.

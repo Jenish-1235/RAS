@@ -6,6 +6,7 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Fleet`: the hosts of one target. It implements `driver.Driver`, `driver.Meter`, `driver.Preparer` and `driver.Inventory`.
 - `Fleet.Sync`: takes one host's `Report` and returns its `Orders`.
 - `Report`, `Status`, `Orders`, `Order`, `Run`: what a host and RAS say to each other, as JSON.
+- `Fleet.Configure`: tells the fleet how a service runs, as a `Run` in JSON, while RAS runs. It implements `driver.Configurer`.
 - `Container`: how a service's image runs on a host. `IsImage`: whether a version is an image pinned by its digest.
 - `Handler`: the HTTP endpoint agents sync with. `Builds`: the endpoint they fetch builds from.
 - `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.

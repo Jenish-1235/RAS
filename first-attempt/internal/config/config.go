@@ -33,8 +33,8 @@ type Actor struct {
 	TokenSHA256 string `json:"tokenSha256"`
 }
 
-// File is the settings file. Services stay raw: their shape belongs to the
-// engine, which the wiring decodes them into.
+// File is the settings file. Services and the path stay raw: their shape
+// belongs to the engine, which the wiring decodes them into.
 type File struct {
 	Listen    string `json:"listen"`
 	Ledger    string `json:"ledger"`
@@ -44,7 +44,8 @@ type File struct {
 
 	Forge    *Forge          `json:"forge,omitempty"`
 	Targets  []Target        `json:"targets"`
-	Services json.RawMessage `json:"services"`
+	Path     json.RawMessage `json:"path,omitempty"` // the stages a service goes through when it names none; the engine owns the shape
+	Services json.RawMessage `json:"services,omitempty"`
 	Actors   []Actor         `json:"actors"`
 }
 
@@ -111,6 +112,16 @@ type Client struct {
 	// Before is the commit this pipeline's changes are measured from: the
 	// one before the push, or where a merge request branched off.
 	Before string
+}
+
+// ForgeTokenFromEnv reads GITLAB_TOKEN: a person's own token for the forge,
+// used from their machine to point a project at RAS. RAS is never sent it.
+func ForgeTokenFromEnv() (string, error) {
+	token := os.Getenv("GITLAB_TOKEN")
+	if token == "" {
+		return "", fmt.Errorf("set GITLAB_TOKEN to a token of yours that may change the project's settings (the api scope, as a Maintainer); it is used from this machine and never sent to RAS")
+	}
+	return token, nil
 }
 
 // Host is where a host's agent finds RAS and the token that says which host it is.

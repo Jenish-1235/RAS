@@ -46,7 +46,8 @@ type Ledger interface {
 
 // Config is everything an engine is built from.
 type Config struct {
-	Services []Service
+	Services []Service   // the fixed ones; more are attached while it runs
+	Path     []StageSpec // the platform's path: what a service that names none goes through
 	Actors   []policy.Actor
 	Ledger   Ledger
 	Drivers  map[string]driver.Driver // by target
@@ -66,8 +67,9 @@ type Builds interface {
 type Engine struct {
 	mu       sync.Mutex
 	cfg      Config
-	services map[string]Service
-	names    map[string]string // actor ID to display name
+	services map[string]Service // every service, fixed and attached, with its gaps filled
+	order    []string           // their names: the fixed ones, then the attached as they came
+	names    map[string]string  // actor ID to display name
 	state    *state
 	events   []ledger.Event
 
@@ -95,19 +97,13 @@ func New(cfg Config) (*Engine, error) {
 		trend:    map[string][]Reading{},
 		health:   map[string]Health{},
 	}
-	hasDriver := func(t string) bool { return cfg.Drivers[t] != nil }
-	hasMeter := func(t string) bool { return cfg.Meters[t] != nil }
-	runsJobs := func(t string) bool { _, ok := cfg.Drivers[t].(driver.Jobs); return ok }
-	e.cfg.Services = make([]Service, len(cfg.Services))
-	for i, s := range cfg.Services {
-		s = s.withDefaults(hasMeter)
-		if err := s.validate(hasDriver, hasMeter, runsJobs); err != nil {
-			return nil, err
-		}
+	for _, s := range cfg.Services {
 		if _, dup := e.services[s.Name]; dup {
 			return nil, fmt.Errorf("service %s is defined twice", s.Name)
 		}
-		e.services[s.Name], e.cfg.Services[i] = s, s
+		if err := e.take(s); err != nil {
+			return nil, err
+		}
 	}
 	for _, a := range cfg.Actors {
 		e.names[a.ID] = a.Name
@@ -116,6 +112,14 @@ func New(cfg Config) (*Engine, error) {
 	state, err := fold(e.events)
 	if err != nil {
 		return nil, fmt.Errorf("replay the ledger: %w", err)
+	}
+	for _, s := range state.attached {
+		if _, dup := e.services[s.Name]; dup {
+			return nil, fmt.Errorf("service %s was attached while RAS ran and is now in its settings as well; take it out of the settings", s.Name)
+		}
+		if err := e.take(s); err != nil {
+			return nil, fmt.Errorf("a service attached earlier can't run with these settings: %w", err)
+		}
 	}
 	e.state = state
 	return e, nil

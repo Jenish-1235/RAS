@@ -172,7 +172,7 @@ func TestReleaseRefusesWhatCouldChangeAfterItWasTested(t *testing.T) {
 
 func TestAPipelineIsKnownByItsProjectsIDNotByWhatTheProjectIsCalled(t *testing.T) {
 	links := policy.Actor{ID: "gitlab:project-42", Name: "platform/links pipeline", Kind: policy.CI, Services: []string{"links"}}
-	byID := map[string]policy.Actor{"42": links}
+	byID := func(projectID string) (policy.Actor, bool) { return links, projectID == "42" }
 
 	if actor, _, ok := attached(gitlab.Pipeline{ProjectID: "42", Project: "platform/links-renamed", Ref: "main", Protected: true}, byID); !ok || actor.ID != links.ID {
 		t.Fatalf("a renamed project: %+v, %v; want it still known, by its ID", actor, ok)

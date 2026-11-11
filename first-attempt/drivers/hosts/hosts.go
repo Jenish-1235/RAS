@@ -14,12 +14,14 @@
 package hosts
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -132,11 +134,11 @@ type member struct {
 
 // Fleet is the hosts of one target. It is safe for concurrent use.
 type Fleet struct {
-	runs      map[string]Run
 	publicURL string
 	now       func() time.Time
 
 	mu     sync.Mutex
+	runs   map[string]Run // by service
 	hosts  map[string]*member
 	splits map[string]driver.Split // by service
 	tasks  map[string]*task        // by job ID
@@ -145,14 +147,48 @@ type Fleet struct {
 // New returns a fleet whose services run as runs describes. publicURL is
 // where the hosts reach RAS, which is where they fetch builds from.
 func New(runs map[string]Run, publicURL string, now func() time.Time) *Fleet {
+	if runs = maps.Clone(runs); runs == nil {
+		runs = map[string]Run{}
+	}
 	return &Fleet{runs: runs, publicURL: strings.TrimSuffix(publicURL, "/"), now: now, hosts: map[string]*member{}, splits: map[string]driver.Split{}, tasks: map[string]*task{}}
+}
+
+// Configure states how a service runs on the hosts, as a Run in JSON. A
+// service that is running keeps its version and is run the new way from the
+// next time a host switches it.
+func (f *Fleet) Configure(w driver.Workload, how json.RawMessage) error {
+	var run Run
+	decoder := json.NewDecoder(bytes.NewReader(how))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&run); err != nil {
+		return fmt.Errorf("how it runs on a host isn't what RAS reads: %w", err)
+	}
+	ways := 0
+	for _, set := range []bool{run.Unit != "", len(run.Command) > 0, run.Container != nil} {
+		if set {
+			ways++
+		}
+	}
+	switch {
+	case ways != 1:
+		return errors.New("a service runs on a host one way: as a unit, a command or a container")
+	case run.Health == "":
+		return errors.New("a host needs the service's health address, to tell that a new version answers")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[w.Service] = run
+	return nil
 }
 
 // Prepare names a build RAS holds so that a host can fetch it from RAS and
 // check it: where it is, and what it must hash to. Nothing is uploaded: the
 // hosts pull.
 func (f *Fleet) Prepare(_ context.Context, w driver.Workload, a driver.Artifact, o driver.Options) (string, error) {
-	if f.runs[w.Service].Container != nil {
+	f.mu.Lock()
+	container := f.runs[w.Service].Container != nil
+	f.mu.Unlock()
+	if container {
 		return "", fmt.Errorf("%s runs as a container, so hand RAS its image and not a folder: ras release -service %s -image <image>@sha256:<digest>", w.Service, w.Service)
 	}
 	if len(o.Env) > 0 {
@@ -218,7 +254,7 @@ func (f *Fleet) Apply(_ context.Context, w driver.Workload, s driver.Split) erro
 	defer f.mu.Unlock()
 
 	if _, ok := f.runs[w.Service]; !ok {
-		return fmt.Errorf("target %s doesn't know how %s runs; add it to the target's services", w.Target, w.Service)
+		return fmt.Errorf("target %s doesn't know how %s runs; attach the service, or add it to the target's services in the settings", w.Target, w.Service)
 	}
 	online := f.online()
 	if len(online) == 0 {
@@ -276,7 +312,7 @@ func (f *Fleet) Run(_ context.Context, w driver.Workload, job driver.Job) error 
 	run, known := f.runs[w.Service]
 	switch {
 	case !known:
-		return fmt.Errorf("target %s doesn't know how %s runs; add it to the target's services", w.Target, w.Service)
+		return fmt.Errorf("target %s doesn't know how %s runs; attach the service, or add it to the target's services in the settings", w.Target, w.Service)
 	case run.Container == nil:
 		return fmt.Errorf("%s doesn't run as a container on %s, and a job is an image run beside one", w.Service, w.Target)
 	case !IsImage(job.Image):

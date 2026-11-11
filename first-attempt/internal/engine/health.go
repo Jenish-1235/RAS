@@ -54,7 +54,7 @@ func (e *Engine) Observe(ctx context.Context, now time.Time) {
 	}
 	e.mu.Lock()
 	var watches []watch
-	for _, svc := range e.cfg.Services {
+	for _, svc := range e.inOrder() {
 		last := svc.Path[len(svc.Path)-1]
 		workload := driver.Workload{Target: last.Target, Service: svc.Name}
 		if meter := e.cfg.Meters[last.Target]; meter != nil && e.state.live[workload] != "" {

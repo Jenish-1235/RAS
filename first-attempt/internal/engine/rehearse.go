@@ -95,7 +95,7 @@ func (e *Engine) rehearse(ctx context.Context, svc Service, v Version, events []
 	}
 	director := policy.Actor{ID: "rehearsal", Name: "Rehearsal", Kind: policy.Person}
 	sandbox, err := New(Config{
-		Services: e.cfg.Services, Actors: append([]policy.Actor{director}, e.cfg.Actors...),
+		Services: e.cfg.Services, Path: e.cfg.Path, Actors: append([]policy.Actor{director}, e.cfg.Actors...),
 		Ledger: ledger.Memory(events...), Drivers: drivers, Meters: meters,
 	})
 	if err != nil {

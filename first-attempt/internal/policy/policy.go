@@ -2,8 +2,8 @@
 //
 // People may do everything. A CI pipeline may only push versions. An agent
 // may do only what a live grant names, must always say why, and can never
-// approve, skip a wait or touch grants, whatever its grants say. An actor
-// tied to named services may act on no other.
+// approve, skip a wait, attach a service or touch grants, whatever its
+// grants say. An actor tied to named services may act on no other.
 package policy
 
 import (
@@ -49,6 +49,7 @@ const (
 	Drill        Action = "release.drill"
 	Review       Action = "release.review"
 	Retire       Action = "service.retire"
+	Attach       Action = "service.attach"
 	GrantCreate  Action = "grant.create"
 	GrantRevoke  Action = "grant.revoke"
 )
@@ -78,6 +79,8 @@ func (a Action) Phrase() string {
 		return "review a release"
 	case Retire:
 		return "retire a service"
+	case Attach:
+		return "attach a service"
 	case GrantCreate, GrantRevoke:
 		return "change a grant"
 	}
@@ -164,6 +167,8 @@ func decideAgent(req Request, grants []Grant, now time.Time) error {
 		return errors.New("only a person can end a wait early")
 	case GrantCreate, GrantRevoke:
 		return errors.New("only a person can change what agents may do")
+	case Attach:
+		return errors.New("only a person can attach a service")
 	}
 	if strings.TrimSpace(req.Reason) == "" {
 		return errors.New("an agent must say why; add a reason")

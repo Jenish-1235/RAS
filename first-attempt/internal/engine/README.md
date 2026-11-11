@@ -3,20 +3,25 @@
 Owns releases: a service's path, the state of each release, and the rules for moving it forward or back. Layer: core.
 
 ## Owns
-- `Service`, `StageSpec`, `Step`: a service's path, from settings. `withDefaults` fills in what was left out.
+- `Service`, `StageSpec`, `Step`: a service and its path. A service is fixed, from the settings, or attached while RAS runs. `withDefaults` fills in what was left out.
+- `Origin`: the forge project a service is built from. `BuiltFrom` lists a project's services, which is what its pipelines may hand over.
 - `Version`: one immutable build, held by RAS (`Artifact`) or named by the target (`Ref`, `Refs`). `Parts` is what else was built with it, by name, such as a migration's image.
 - `Release`, `Stage`: one version moving along a path. The stage specs are copied into the release when it starts.
-- Commands: `PushVersion`, `Adopt`, `StartRelease`, `Drill`, `Approve`, `Pause`, `Resume`, `Rollback`, `SkipWait`, `Review`, `Retire`, `Grant`, `Revoke`.
+- Commands: `PushVersion`, `Adopt`, `StartRelease`, `Drill`, `Approve`, `Pause`, `Resume`, `Rollback`, `SkipWait`, `Review`, `Retire`, `Attach`, `Grant`, `Revoke`.
 - `Tick` moves releases. `Observe` measures services against their `Objective`. `Reassert` tells targets their split again after a start.
 - Reads: `Snapshot` (a `View`, now or at a past moment), `Events`, `VerifyLedger`, `Format`, `Rehearse`.
 - `Explanation`: the one sentence about a release that every surface shows.
 - `Error` with a `Kind` (`Invalid`, `Denied`, `NotFound`): a refusal each surface maps to its own answer.
 - Ports it declares: `Ledger` (`Append`, `Events`) and `Builds` (`Has`, `Open`).
-- Ports it calls: `driver.Driver`, `driver.Meter`, and `driver.Preparer` and `driver.Inventory` when a driver has them.
+- Ports it calls: `driver.Driver`, `driver.Meter`, and `driver.Preparer`, `driver.Jobs`, `driver.Configurer` and `driver.Inventory` when a driver has them.
 
 ## Rules
 - A stage's `Steps` are done in order, and a `Step` is one of two kinds: a job run to its end (`Run`), or a traffic weight the stage moves to and holds at. A job can come before any traffic moves (a migration) or after (a test of the new version).
 - A job step asks the stage's target, through `driver.Jobs`, to run the version's part of that name. It is asked on every tick under one ID, so the job runs once. A job that fails ends the release like a failed check does, and what the job changed stays: going back restores the version, never the database.
+- A service that names no path takes the platform's (`Config.Path`), with the jobs it names in `Before` ahead of each stage's traffic. `Before` with a path of its own is refused.
+- `Attach` records each service as a `service.attached` event, as it was given: its gaps are filled when it is read, so a new platform path reaches every service that takes it at the next start. Attaching again replaces the description. A service in the settings, or one built from another project, can't be attached over.
+- `Attach` checks every service before it attaches any. Only a target's refusal comes later, and the services before that one stay attached.
+- `Service.Run` is how a service runs, in its targets' own words. The engine never reads it: it hands it to each target on the path that is a `driver.Configurer`, when the service is attached and after every start.
 - A version without a part for a job on its service's path is refused when it is handed over, not at the stage.
 - A path whose job steps can't work is refused at startup: a target that can't run jobs, a job that is also a weight, or traffic steps that don't end at 100.
 - A first release on a stage drops every traffic step but the move to 100% and keeps its jobs.
@@ -39,6 +44,7 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - Used by: `internal/server` and `internal/mcp`, which call it, and `cmd/ras`, which builds it and runs `Tick`, `Observe` and `Reassert`.
 
 ## Gotchas
+- An attached service that no longer fits the settings (its target is gone, or the platform has no path) stops `New`, with the service named. Put the setting back to start.
 - `Retire` tells every target on a service's path to run nothing and records each as stopped once it has been told, not once it has stopped. Retiring again tells them again. A target that answers `*driver.Kept` stays live.
 - A job that is running when its release is rolled back or paused keeps running on its host to its end. Nothing waits for it.
 - Rolling back a first version sends its target an empty split, so the target stops being told to run it. A target that answers `*driver.Kept` keeps the version, and the ledger says so.

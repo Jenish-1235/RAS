@@ -153,3 +153,23 @@ func TestAPipelineIsWhoTheForgeSaysItIs(t *testing.T) {
 		t.Fatalf("an actor's own token still works: %d", code)
 	}
 }
+
+func TestAPersonAttachesAServiceAndItIsThereAtOnce(t *testing.T) {
+	api := newAPI(t)
+	cart := `{"services": [{"name": "cart", "origin": {"id": "5", "path": "lab/shop"},
+		"path": [{"name": "production", "target": "prod", "steps": [{"weight": 100, "holdSeconds": 10}]}]}]}`
+
+	if code, body := do(api, http.MethodPost, "/api/attachments", "ci-token", cart); code != http.StatusForbidden {
+		t.Fatalf("a pipeline attaching: %d %s, want 403", code, body)
+	}
+	code, body := do(api, http.MethodPost, "/api/attachments", "person-token", cart)
+	if code != http.StatusOK || !strings.Contains(body, `"releaseOn":"push"`) {
+		t.Fatalf("a person attaching: %d %s, want the service back with its gaps filled", code, body)
+	}
+	if code, body := do(api, http.MethodPost, "/api/versions", "ci-token", `{"service":"cart","tag":"1.0.0","ref":"v1"}`); code != http.StatusOK {
+		t.Fatalf("a build of the attached service: %d %s", code, body)
+	}
+	if code, body := do(api, http.MethodPost, "/api/attachments", "person-token", `{"services": [{"name": "links"}]}`); code != http.StatusBadRequest || !strings.Contains(body, "settings file") {
+		t.Fatalf("attaching over a service in the settings: %d %s, want 400 with the reason", code, body)
+	}
+}

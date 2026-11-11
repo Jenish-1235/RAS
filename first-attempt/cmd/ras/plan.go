@@ -52,21 +52,26 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// A repository that is one service is called what RAS calls it. Only a
-	// run that may release has to ask, and only that run is believed by RAS:
-	// a merge request's run asks RAS for nothing.
-	if settings.MayRelease && *service == "" && services[0].Name == "" {
+	// Only a run that may release asks RAS, and only that run is believed
+	// by RAS: a merge request's run asks it for nothing. RAS says which
+	// services it takes from this project, and a repository that is one
+	// service is called what RAS calls it.
+	run := gitlab.Run{Service: *service, RAS: strings.TrimSuffix(settings.URL, "/"), Release: settings.MayRelease}
+	if settings.MayRelease {
 		var view engine.View
 		if err := (client{settings, out}).call(ctx, http.MethodGet, "/api/state", nil, &view); err != nil {
 			return err
 		}
-		if len(view.Me.Services) != 1 {
-			return fmt.Errorf("say which service this repository builds: ras plan -pipeline gitlab -service NAME")
+		run.Takes = view.Me.Services
+		if run.Service == "" && services[0].Name == "" {
+			if len(run.Takes) != 1 {
+				return fmt.Errorf("say which service this repository builds: ras plan -pipeline gitlab -service NAME")
+			}
+			run.Service = run.Takes[0]
 		}
-		*service = view.Me.Services[0]
 	}
 	touched := plan.Touched(services, changed(ctx, *dir, settings.Before, settings.Commit))
-	pipeline, err := gitlab.Render(touched, gitlab.Run{Service: *service, RAS: strings.TrimSuffix(settings.URL, "/"), Release: settings.MayRelease})
+	pipeline, err := gitlab.Render(touched, run)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/Jenish-1235/ras/first-attempt/internal/plan"
@@ -18,9 +19,10 @@ const (
 
 // Run is one run of a project's pipeline.
 type Run struct {
-	Service string // the service this project's build belongs to
-	RAS     string // where the jobs reach RAS; their ID token is issued for it
-	Release bool   // whether this run may release: it is on the protected default branch
+	Service string   // what RAS calls the service, for a repository that is one service
+	Takes   []string // the services RAS takes from this project; one it doesn't know is built and not released
+	RAS     string   // where the jobs reach RAS; their ID token is issued for it
+	Release bool     // whether this run may release: it is on the protected default branch
 }
 
 // Render writes the pipeline for the services a run touches: for each one
@@ -40,7 +42,7 @@ func Render(services []plan.Service, run Run) ([]byte, error) {
 	}
 	for _, service := range services {
 		u := unit{service: service, run: run}
-		if run.Release && (u.name() == "" || run.RAS == "") {
+		if u.released() && (u.name() == "" || run.RAS == "") {
 			return nil, errors.New("a pipeline that releases needs the service it builds and RAS's address")
 		}
 		u.addTo(pipeline)
@@ -65,6 +67,13 @@ func (u unit) name() string {
 		return u.service.Name
 	}
 	return u.run.Service
+}
+
+// released reports whether this run hands the service's build to RAS: the
+// run may release, and RAS takes the service from this project. A folder of
+// the repository that RAS was never told is a service is only built.
+func (u unit) released() bool {
+	return u.run.Release && (u.service.Name == "" || slices.Contains(u.run.Takes, u.service.Name))
 }
 
 // title names one of the service's jobs. A repository that is one service
@@ -99,7 +108,7 @@ func (u unit) addTo(pipeline job) {
 		return
 	}
 	build := u.buildOnly()
-	if u.run.Release {
+	if u.released() {
 		build = u.buildAndPush()
 		release := u.handOver()
 		release["needs"] = []string{u.title("build")}

@@ -34,21 +34,29 @@ func repo(t *testing.T) string {
 }
 
 // ras is a pretend RAS. It records what it was asked and says the caller is
-// the pipeline of a project that builds the service "api".
+// the pipeline of a project that builds the services it takes: "api", unless
+// a test says otherwise.
 type ras struct {
 	*httptest.Server
+	takes    []string
 	asked    []string
+	tokens   []string // what each caller sent to prove who it is
 	versions []engine.Version
+	attached []engine.Service
 }
 
 func newRAS(t *testing.T) *ras {
 	t.Helper()
-	r := &ras{}
+	r := &ras{takes: []string{"api"}}
 	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.asked = append(r.asked, req.Method+" "+req.URL.Path)
+		r.tokens = append(r.tokens, req.Header.Get("Authorization"))
 		switch req.URL.Path {
 		case "/api/state":
-			io.WriteString(w, `{"me": {"id": "gitlab:platform/api", "name": "platform/api pipeline", "kind": "ci", "services": ["api"]}}`)
+			me := policy.Actor{ID: "gitlab:project-42", Name: "platform/api pipeline", Kind: policy.CI, Services: r.takes}
+			if err := json.NewEncoder(w).Encode(map[string]policy.Actor{"me": me}); err != nil {
+				t.Error(err)
+			}
 		case "/api/versions":
 			var v engine.Version
 			if err := json.NewDecoder(req.Body).Decode(&v); err != nil {
@@ -56,6 +64,19 @@ func newRAS(t *testing.T) *ras {
 			}
 			r.versions = append(r.versions, v)
 			io.WriteString(w, `{"version": "`+v.Tag+`", "release": null}`)
+		case "/api/attachments":
+			var in struct{ Services []engine.Service }
+			if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+				t.Error(err)
+			}
+			// Each one takes the platform's path, as the real RAS would say.
+			r.attached = in.Services
+			for i := range in.Services {
+				in.Services[i].Path = []engine.StageSpec{{Name: "staging"}, {Name: "production"}}
+			}
+			if err := json.NewEncoder(w).Encode(in); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, req)
 		}
@@ -223,7 +244,7 @@ func TestOnlyTheServicesAPushChangedGetJobs(t *testing.T) {
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-q", "-m", "change the cart")
 
-	newRAS(t)
+	newRAS(t).takes = []string{"cart", "checkout"}
 	t.Setenv("CI_COMMIT_BRANCH", "main")
 	t.Setenv("CI_DEFAULT_BRANCH", "main")
 	t.Setenv("CI_COMMIT_REF_PROTECTED", "true")
@@ -252,11 +273,150 @@ func TestOnlyTheServicesAPushChangedGetJobs(t *testing.T) {
 	}
 }
 
-func keys(m map[string]json.RawMessage) []string {
+func keys[V any](m map[string]V) []string {
 	var names []string
 	for name := range m {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	return names
+}
+
+// lab is a pretend GitLab that holds one project, lab/shop, as number 5.
+// It records the settings the project was given.
+type lab struct {
+	*httptest.Server
+	settings map[string]any
+}
+
+func newLab(t *testing.T) *lab {
+	t.Helper()
+	f := &lab{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Header.Get("PRIVATE-TOKEN") != "a-person's-forge-token":
+			w.WriteHeader(http.StatusUnauthorized)
+		case req.Method == http.MethodGet && req.URL.EscapedPath() == "/api/v4/projects/lab%2Fshop":
+			io.WriteString(w, `{"id": 5, "path_with_namespace": "lab/shop"}`)
+		case req.Method == http.MethodPut && req.URL.Path == "/api/v4/projects/5":
+			if err := json.NewDecoder(req.Body).Decode(&f.settings); err != nil {
+				t.Error(err)
+			}
+			io.WriteString(w, `{}`)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(f.Close)
+	t.Setenv("GITLAB_TOKEN", "a-person's-forge-token")
+	return f
+}
+
+// checkout is a checkout of lab/shop from the pretend GitLab, holding files.
+func checkout(t *testing.T, f *lab, files map[string]string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	for name, content := range files {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "remote", "add", "origin", f.URL+"/lab/shop.git")
+	return dir
+}
+
+func TestAttachPutsEveryServiceOfARepositoryUnderRASInOneStep(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	dir := checkout(t, hub, map[string]string{
+		"src/cart/Dockerfile":             "FROM scratch\nEXPOSE 7070\n",
+		"src/checkout/Dockerfile":         "FROM scratch\nEXPOSE 5050\n",
+		"src/checkout/Dockerfile.migrate": "FROM scratch\n",
+		"src/frontend/Dockerfile":         "FROM scratch\nEXPOSE 8080\n",
+		"src/frontend/.ras.json":          `{"run": {"container": {"publish": ["80:8080"]}, "health": "http://127.0.0.1/healthz"}}`,
+		"src/loadgenerator/Dockerfile":    "FROM scratch\n",
+		"src/assistant/Dockerfile":        "FROM scratch\nEXPOSE 8080\n",
+		"src/ads/Dockerfile":              "FROM scratch\nEXPOSE 9555\n",
+		"src/mail/Dockerfile":             "FROM scratch\nEXPOSE 9555\n",
+	})
+
+	said, err := say(t, "attach", "-dir", dir, "-skip", "assistant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]engine.Service{}
+	for _, s := range server.attached {
+		byName[s.Name] = s
+		if s.Origin == nil || *s.Origin != (engine.Origin{ID: "5", Path: "lab/shop"}) {
+			t.Errorf("%s is built from %+v, want project 5, lab/shop", s.Name, s.Origin)
+		}
+	}
+	if len(byName) != 3 {
+		t.Fatalf("RAS was told of %v, want cart, checkout and frontend", keys(byName))
+	}
+	if got := string(byName["cart"].Run); !strings.Contains(got, `"7070:7070"`) || !strings.Contains(got, `"tcp://127.0.0.1:7070"`) {
+		t.Errorf("cart runs as %s, want its Dockerfile's port published and probed", got)
+	}
+	if got := byName["checkout"].Before; !slices.Equal(got, []string{"migrate"}) {
+		t.Errorf("checkout runs %v before its traffic, want its migration", got)
+	}
+	if got := string(byName["frontend"].Run); !strings.Contains(got, `"80:8080"`) {
+		t.Errorf("frontend runs as %s, want what its .ras.json says", got)
+	}
+
+	if hub.settings["ci_config_path"] != server.URL+"/forge/gitlab/pipeline.yml" {
+		t.Errorf("the project was set to %v, want RAS's pipeline", hub.settings)
+	}
+	for _, want := range []string{"Attached lab/shop to RAS: 3 services, released along staging, production.", "listens on 7070", "loadgenerator", "exposes no port", "you said to skip it", "ads, mail all listen on 9555", "pipeline is now RAS's"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("it said:\n%s\nwant it to say %q", said, want)
+		}
+	}
+	for _, sent := range server.tokens {
+		if strings.Contains(sent, "forge-token") {
+			t.Fatal("the person's forge token was sent to RAS")
+		}
+	}
+}
+
+func TestAttachNamesARepositoryThatIsOneServiceAfterItsProject(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	dir := checkout(t, hub, map[string]string{"Dockerfile": "FROM scratch\nEXPOSE 8080\n"})
+
+	if _, err := say(t, "attach", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	if len(server.attached) != 1 || server.attached[0].Name != "shop" {
+		t.Fatalf("RAS was told of %+v, want one service named after the project", server.attached)
+	}
+	if _, err := say(t, "attach", "-dir", dir, "-service", "storefront"); err != nil {
+		t.Fatal(err)
+	}
+	if server.attached[0].Name != "storefront" {
+		t.Fatalf("RAS was told of %q, want the name given", server.attached[0].Name)
+	}
+}
+
+func TestAttachChangesNothingWhenItCannotTellWhatToAttach(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	dir := checkout(t, hub, map[string]string{"main.go": "package main\n"})
+
+	_, err := say(t, "attach", "-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "no Dockerfile") {
+		t.Fatalf("got %v, want to be told there is nothing to build", err)
+	}
+	if len(server.asked) != 0 || hub.settings != nil {
+		t.Fatalf("RAS was asked %v and the project set to %v, want neither touched", server.asked, hub.settings)
+	}
+
+	t.Setenv("GITLAB_TOKEN", "")
+	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "never sent to RAS") {
+		t.Fatalf("got %v, want to be told which token is needed and where it goes", err)
+	}
 }

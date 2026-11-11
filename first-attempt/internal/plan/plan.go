@@ -14,6 +14,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -43,6 +44,7 @@ type Needs struct {
 		Beside []Backing         `json:"beside"`
 		Env    map[string]string `json:"env"`
 	} `json:"test"`
+	Run json.RawMessage `json:"run"`
 }
 
 // needsFile is where a repository says what the rules can't see.
@@ -52,6 +54,7 @@ const needsFile = ".ras.json"
 type Build struct {
 	Kind       string `json:"kind"`            // "image"
 	Dockerfile string `json:"dockerfile"`      // its path in the repository
+	Port       int    `json:"port,omitempty"`  // the port the Dockerfile says the service listens on; 0 when it says none
 	Parts      []Part `json:"parts,omitempty"` // other images built with it, such as a migration
 	Why        string `json:"why"`
 }
@@ -70,6 +73,10 @@ type Plan struct {
 	Steps     []Step   `json:"steps"`             // the checks, in the order they run
 	Build     *Build   `json:"build,omitempty"`   // nil when RAS can't tell how to build it
 	Unknown   []string `json:"unknown,omitempty"` // what the rules couldn't tell, in words
+	// Run is how the repository says the service runs, in its target's own
+	// words, when .ras.json says. It is for what no file shows: where its
+	// settings live on a host, or a port the world reaches it by.
+	Run json.RawMessage `json:"run,omitempty"`
 }
 
 // detector recognises one language. It returns the language's name and its
@@ -98,6 +105,7 @@ func Read(repo fs.FS) Plan {
 			p.Unknown = append(p.Unknown, needsFile+" isn't valid JSON, so RAS ignores what it says: "+err.Error())
 		}
 	}
+	p.Run = needs.Run
 	for _, language := range p.Languages {
 		for _, step := range found[language] {
 			if step.Name == "test" {
@@ -115,7 +123,8 @@ func Read(repo fs.FS) Plan {
 	}
 
 	if dockerfile := first(repo, dockerfiles...); dockerfile != "" {
-		p.Build = &Build{Kind: "image", Dockerfile: dockerfile, Why: dockerfile + " is the service's Dockerfile, so the build is the image it describes"}
+		p.Build = &Build{Kind: "image", Dockerfile: dockerfile, Port: exposed(read(repo, dockerfile)),
+			Why: dockerfile + " is the service's Dockerfile, so the build is the image it describes"}
 		// A Dockerfile.<name> beside it is a job that belongs to the service,
 		// such as a migration. It is built as the part <name> and released
 		// with the service: leaving it out would ship half a release.
@@ -136,6 +145,19 @@ func Read(repo fs.FS) Plan {
 		p.Unknown = append(p.Unknown, "RAS found no Dockerfile here or in deploy, docker, build or src, so it can't tell how to build this. Add one and RAS builds and releases its image.")
 	}
 	return p
+}
+
+var expose = regexp.MustCompile(`(?mi)^[ \t]*EXPOSE[ \t]+([0-9]{1,5})\b`)
+
+// exposed returns the port a Dockerfile says its image listens on: the
+// first one of its last EXPOSE, which is the one of the image that ships.
+func exposed(dockerfile string) int {
+	all := expose.FindAllStringSubmatch(dockerfile, -1)
+	if len(all) == 0 {
+		return 0
+	}
+	port, _ := strconv.Atoi(all[len(all)-1][1])
+	return port
 }
 
 // variants are the names a second Dockerfile carries when it builds the

@@ -188,7 +188,7 @@ func TestEachServiceOfARepositoryIsItsOwnChainOfJobs(t *testing.T) {
 		{Name: "checkout", Dir: "src/checkout", Plan: greeter},
 		{Name: "email", Dir: "src/email", Plan: plan.Plan{Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"}}},
 	}
-	jobs := several(t, services, Run{RAS: "https://ras.example.com", Release: true})
+	jobs := several(t, services, Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"checkout", "email"}})
 	if len(jobs) != 6 {
 		t.Fatalf("jobs = %v, want checkout's lint, test, build and release, and email's build and release", jobs)
 	}
@@ -220,5 +220,19 @@ func TestAPushThatChangedNoServiceGetsAPipelineThatSaysSo(t *testing.T) {
 	jobs := several(t, nil, Run{RAS: "https://ras.example.com", Release: true})
 	if len(jobs) != 1 || !strings.Contains(script(jobs["nothing to do"]), "No service changed") {
 		t.Fatalf("jobs = %v, want one job that says nothing changed, and passes", jobs)
+	}
+}
+
+func TestAFolderRASWasNeverToldIsAServiceIsBuiltAndNotReleased(t *testing.T) {
+	services := []plan.Service{
+		{Name: "checkout", Dir: "src/checkout", Plan: plan.Plan{Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"}}},
+		{Name: "loadgenerator", Dir: "src/loadgenerator", Plan: plan.Plan{Build: &plan.Build{Kind: "image", Dockerfile: "Dockerfile"}}},
+	}
+	jobs := several(t, services, Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"checkout"}})
+	if jobs["checkout release"] == nil || jobs["loadgenerator release"] != nil {
+		t.Fatalf("jobs = %v, want only checkout released", jobs)
+	}
+	if text := script(jobs["loadgenerator build"]); text == "" || strings.Contains(text, "docker push") {
+		t.Fatalf("loadgenerator's build runs %q, want it built and nothing pushed", text)
 	}
 }

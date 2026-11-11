@@ -107,11 +107,34 @@ RAS reads a repository and works out its checks and its build. Run it anywhere t
 ras plan
 ```
 
-With a forge in the settings, RAS serves one pipeline for every project at `/forge/gitlab/pipeline.yml`. Set a project's CI/CD configuration file to that address (Settings, CI/CD, General pipelines) and the repository needs no pipeline file: each run reads the code, writes its own pipeline and runs it. Python, Node and Go are understood, and the build is the image a `Dockerfile` at the root describes.
+With a forge in the settings, RAS serves one pipeline for every project at `/forge/gitlab/pipeline.yml`. A project whose CI/CD configuration file is that address needs no pipeline file: each run reads the code, writes its own pipeline and runs it. `ras attach` sets it for you. Python, Node and Go are understood, and the build is the image a `Dockerfile` at the root describes.
+
+### Attach a repository in one step
+
+Say once which stages a service goes through, in RAS's settings:
+
+```json
+"path": [{ "name": "staging", "target": "staging" },
+         { "name": "production", "target": "vms", "approval": true }]
+```
+
+Then, in a checkout of any repository on your GitLab:
+
+```sh
+export RAS_URL=https://ras.example.com RAS_TOKEN=…   # yours, as a person
+export GITLAB_TOKEN=…                                # yours: api scope, Maintainer on the project
+ras attach
+```
+
+RAS reads the checkout, and every folder with a Dockerfile becomes a service, named after its folder. A repository that is one service is named after its project, or `-service NAME`. Each service takes the path above, with the port its Dockerfile exposes published and probed, and a `Dockerfile.migrate` beside it run as a job before each stage's traffic. The project's pipeline becomes RAS's, so the next push to the default branch is checked, built and released. Nothing is written to the repository, RAS isn't restarted, and your GitLab token goes to GitLab only.
+
+What no file shows, the repository says once in `.ras.json`, in the service's folder: `{"run": {"container": {"publish": ["80:8080"], "envFile": "/etc/shop/shop.env"}, "health": "http://127.0.0.1/healthz"}}`. `ras attach` prints each service it left out and what it needs: one with no Dockerfile, one that exposes no port, or several that expose the same one. Run it again whenever the repository gains a service.
+
+Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
 
 ### Pipelines without a stored secret
 
-With GitLab, a pipeline needs no RAS token. Name your GitLab and say which services each project may release:
+With GitLab, a pipeline needs no RAS token. Name your GitLab in the settings. An attached project's pipelines may release the services attached from it; `projects` does the same for services in the settings file:
 
 ```json
 "forge": { "kind": "gitlab", "url": "https://gitlab.example.com",

@@ -26,6 +26,11 @@ Run it
   ras token                     make a token and the hash to put in ras.json
   ras agent -dir /var/lib/ras   on each host of a hosts target (needs RAS_URL and RAS_AGENT_TOKEN)
 
+Put a repository under RAS (needs RAS_URL, RAS_TOKEN and your own GITLAB_TOKEN)
+  ras attach [-dir .] [-service NAME] [-skip a,b]
+                                reads the checkout for its services, tells RAS about them and
+                                makes the project's pipeline RAS's; nothing is written to the repository
+
 In any repository: what its pipeline should run, and why
   ras plan [-dir .]             reads the code and names its checks and its build
   ras plan -pipeline gitlab     writes that pipeline for GitLab (needs RAS_URL and a token)
@@ -82,6 +87,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runAgent(ctx, args[1:], out)
 	case "plan":
 		return runPlan(ctx, args[1:], out)
+	case "attach":
+		return runAttach(ctx, args[1:], out)
 	case "ledger":
 		if len(args) != 3 || args[1] != "verify" {
 			return fmt.Errorf("usage: ras ledger verify FILE")

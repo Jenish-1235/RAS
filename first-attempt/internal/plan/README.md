@@ -7,8 +7,8 @@ Works out what a repository's pipeline should run by reading the repository. Lay
 - `Services(repo fs.FS) []Service`: finds everything a repository releases, each with its folder and its plan. A repository with a Dockerfile of its own is one service; otherwise every folder that has one, up to three levels down, is a service named after the folder.
 - `Plan`: the languages found, the checks to run, how the repository is built, and what the rules couldn't tell.
 - `Step`: one check, with the image it runs in, its commands and the file that made RAS choose it. A test step also carries what it needs beside it (`Beside`, `Env`), the settings its tests skip without (`Skips`), and `Blocked` when it can't be trusted as it stands.
-- `Needs`: what a repository says about itself that the rules can't see. It is `.ras.json` at the root: what the tests need beside them and the settings they run with.
-- `Build`: how the repository becomes something a target can run: the image from the service's `Dockerfile`, looked for at the root and then in `deploy`, `docker` and `build`.
+- `Needs`: what a repository says about itself that the rules can't see. It is `.ras.json` at the root: what the tests need beside them, the settings they run with, and under `run` how the service runs, which is passed on unread as `Plan.Run`.
+- `Build`: how the repository becomes something a target can run: the image from the service's `Dockerfile`, looked for at the root and then in `deploy`, `docker` and `build`. `Build.Port` is the port its last `EXPOSE` names, or 0.
 - `Part`: another image built with the service. A `Dockerfile.<name>` beside the service's Dockerfile is the part `<name>`, so `Dockerfile.migrate` is the part `migrate`.
 
 ## Rules

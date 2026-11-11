@@ -277,3 +277,27 @@ func TestADockerfileForADevelopersMachineIsNotAJobToRelease(t *testing.T) {
 		t.Fatalf("parts = %+v, unknown = %v; want the migration as the one part and the debug and dev variants left out", p.Build.Parts, p.Unknown)
 	}
 }
+
+func TestTheDockerfileSaysWhichPortTheServiceListensOn(t *testing.T) {
+	for dockerfile, want := range map[string]int{
+		"FROM golang AS build\nEXPOSE 6060\nFROM scratch\nEXPOSE 3550\n": 3550,
+		"FROM scratch\n  expose 8080/tcp 9090\n":                         8080,
+		"FROM scratch\nEXPOSE $PORT\n":                                   0,
+		"FROM scratch\n# EXPOSE 8080\n":                                  0,
+	} {
+		p := Read(fstest.MapFS{"Dockerfile": {Data: []byte(dockerfile)}})
+		if p.Build == nil || p.Build.Port != want {
+			t.Errorf("%q: build = %+v, want port %d", dockerfile, p.Build, want)
+		}
+	}
+}
+
+func TestARepositoryCanSayHowItsServiceRuns(t *testing.T) {
+	p := Read(fstest.MapFS{
+		"Dockerfile": {Data: []byte("FROM scratch\n")},
+		".ras.json":  {Data: []byte(`{"run": {"container": {"envFile": "/etc/api/api.env"}, "health": "http://127.0.0.1:8080/healthz"}}`)},
+	})
+	if !strings.Contains(string(p.Run), "/etc/api/api.env") {
+		t.Fatalf("run = %s, want what .ras.json says", p.Run)
+	}
+}

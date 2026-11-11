@@ -330,6 +330,13 @@ func (b *box) Running(context.Context, string) (string, string, error) {
 	return b.running, b.way, nil
 }
 
+// Up says the container has stayed up when its image name starts with "ok".
+func (b *box) Up(context.Context, string) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.HasPrefix(b.running, "ok"), nil
+}
+
 func (b *box) Pull(_ context.Context, image string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -578,11 +585,11 @@ func TestAServiceThatDoesNotSpeakHTTPIsHealthyWhenItTakesAConnection(t *testing.
 		t.Fatal(err)
 	}
 	a := New("http://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if got := a.probe(context.Background(), hosts.Run{Health: "tcp://" + listener.Addr().String()}); !got.ok {
+	if got := a.probe(context.Background(), "links", hosts.Run{Health: "tcp://" + listener.Addr().String()}); !got.ok {
 		t.Fatal("a listening port was reported as unhealthy")
 	}
 	listener.Close()
-	if got := a.probe(context.Background(), hosts.Run{Health: "tcp://" + listener.Addr().String()}); got.ok {
+	if got := a.probe(context.Background(), "links", hosts.Run{Health: "tcp://" + listener.Addr().String()}); got.ok {
 		t.Fatal("a port nothing listens on was reported as healthy")
 	}
 }
@@ -701,16 +708,16 @@ func TestAHealthPageMustAlsoShowTheTextItsServiceNames(t *testing.T) {
 	defer server.Close()
 	a := New("http://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	run := hosts.Run{Health: server.URL + "/shop", Expect: "Master Shop"}
-	if !a.probe(context.Background(), run).ok {
+	if !a.probe(context.Background(), "shop", run).ok {
 		t.Fatal("a page that shows the text was reported as unhealthy")
 	}
 	// The address answers, but with something that isn't this service.
 	page = "<h1>It works!</h1>"
-	if a.probe(context.Background(), run).ok {
+	if a.probe(context.Background(), "shop", run).ok {
 		t.Fatal("a page without the text was reported as healthy")
 	}
 	run.Expect = ""
-	if !a.probe(context.Background(), run).ok {
+	if !a.probe(context.Background(), "shop", run).ok {
 		t.Fatal("a service that names no text must only answer")
 	}
 }
@@ -745,5 +752,35 @@ func TestAChangeToHowAServiceRunsIsCarriedOutThoughItsImageIsTheSame(t *testing.
 	// Asked for what already runs, the host leaves it alone.
 	if err := s.settle(driver.Split{Stable: image, StableSpec: before}); err != nil || b.replaced != 3 {
 		t.Fatalf("started %d times, %v; want a container that already runs as ordered left alone", b.replaced, err)
+	}
+}
+
+func TestAServiceWithNoPortIsHealthyWhileItsContainerStaysUp(t *testing.T) {
+	_, b := yard(t)
+	a := New("http://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Containers = b
+	worker := hosts.Run{Container: &hosts.Container{Network: "ras-5"}}
+
+	b.running = "ok/worker"
+	if !a.probe(context.Background(), "worker", worker).ok {
+		t.Fatal("a worker whose container stays up was reported as unhealthy")
+	}
+	// Docker keeps restarting it: it runs for moments, and isn't up.
+	b.running = "crashing/worker"
+	if a.probe(context.Background(), "worker", worker).ok {
+		t.Fatal("a worker that keeps restarting was reported as healthy")
+	}
+}
+
+func TestAContainerAnswersToItsOwnNameAndToTheNameItsNeighboursUse(t *testing.T) {
+	args, err := known("vote-db", hosts.Container{Network: "ras-7", Aliases: []string{"db"}})
+	if got := strings.Join(args, " "); err != nil || got != "--network-alias vote-db --network-alias db" {
+		t.Fatalf("named %q, %v", got, err)
+	}
+	if args, _ := known("vote-db", hosts.Container{Aliases: []string{"db"}}); len(args) != 0 {
+		t.Fatalf("a container on no network was named %v", args)
+	}
+	if _, err := known("vote-db", hosts.Container{Network: "ras-7", Aliases: []string{"--privileged"}}); err == nil {
+		t.Fatal("a name that could be read as an option was passed to docker")
 	}
 }

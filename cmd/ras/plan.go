@@ -152,7 +152,11 @@ func describe(out io.Writer, found []manifest.Located) {
 		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
 			does = append(does, fmt.Sprintf("%s (%s traffic)", job, s.Jobs[job].When))
 		}
-		fmt.Fprintf(out, "  %-22s %-34s %s; listens on %d\n", s.Service, filepath.Join(s.Dir, manifest.File), strings.Join(does, ", "), s.Listens.Port)
+		listens := fmt.Sprintf("listens on %d", s.Listens.Port)
+		if s.Listens.Port == 0 {
+			listens = "listens on no port"
+		}
+		fmt.Fprintf(out, "  %-22s %-34s %s; %s\n", s.Service, filepath.Join(s.Dir, manifest.File), strings.Join(does, ", "), listens)
 	}
 	fmt.Fprintln(out)
 }

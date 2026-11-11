@@ -10,6 +10,8 @@ The program on each host of a hosts target. It syncs with RAS once a second and 
 - `Containers`: the port that runs services that ship as images. `Docker` fills it with the `docker` command.
 
 ## Rules
+- A container with no health address, such as a worker's, is healthy while it runs and has not been restarted since it started (`Containers.Up`). One Docker keeps restarting is unhealthy even in the moments it runs.
+- A container answers on its network to its service's name and to the aliases its order lists. A job's container answers to none.
 - A service is switched when its order names another version or another way of running the same one (`Order.Revision`). A container carries both as labels, so an agent that restarts leaves alone what already runs as ordered and replaces what doesn't.
 - A probe of an HTTP health address passes when the page answers and, if the order names a text (`Run.Expect`), shows it within its first 256 KB. A port that answers with another program's page is not the service.
 - The agent only calls out: `POST /agent/sync` on RAS, the download of a release, and the service's health URL.

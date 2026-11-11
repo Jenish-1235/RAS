@@ -6,14 +6,14 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Fleet`: the hosts of one target. It implements `driver.Driver`, `driver.Meter`, `driver.Preparer` and `driver.Inventory`.
 - `Fleet.Sync`: takes one host's `Report` and returns its `Orders`.
 - `Report`, `Status`, `Orders`, `Order`, `Run`: what a host and RAS say to each other, as JSON.
-- `Network`: the Docker network a service that runs from its manifest joins on its host.
+- `Network`: the start of the name of the Docker network a service that runs from its manifest joins. Each owner has one (`ras-<owner>`), so the services of one repository reach each other by the names their code uses and no other repository's service answers to them. Addresses RAS writes go through the machine, not the network, so services of different repositories still reach each other.
 - `JoinScript(ras)`: what a machine runs to join. It fetches the `ras` program from RAS, checks it against the checksum RAS publishes, and hands over to `ras join` with the one-time code.
 - `Container`: how a service's image runs on a host. `IsImage`: whether a version is an image pinned by its digest.
 - `Handler`: the HTTP endpoint agents sync with. `Builds`: the endpoint they fetch builds from.
 - `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.
 
 ## Rules
-- A version whose split says how it runs (`driver.Spec`) needs no setting up: it runs as a container on `Network`, its own port published on the port the platform gave the service, with its health asked there, over HTTP when it names a path. During a release each host runs its version the way that version says. A version that says nothing runs as the target's `services` in the settings say.
+- A version whose split says how it runs (`driver.Spec`) needs no setting up: it runs as a container on its owner's network, its own port published on the port the platform gave the service, with its health asked there, over HTTP when it names a path. One that answers on no port publishes none and has no health address. During a release each host runs its version the way that version says. A version that says nothing runs as the target's `services` in the settings say.
 - Each order names the way its version is to be run (`Order.Revision`, a hash of the `Run`). A host counts as switched only when it reports that version run that way, and a host's failure counts against a split only when it tried it that way. So a version that is the same image as the one before, with other settings or another command, is rolled out, checked and rolled back like any other.
 - What the newest version said is kept as how the service runs, so a host told to run nothing still knows it has a container to stop.
 - A version's settings become its container's environment. The address of another service is `Machine` (`ras-host`, the machine the container runs on) and that service's port: every service of a target runs on each of its machines, and no release changes a service's port. Its secrets go to the host by name and owner only.

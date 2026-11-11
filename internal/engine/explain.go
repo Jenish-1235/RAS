@@ -49,7 +49,7 @@ func (e *Engine) explain(s *state, r *Release, now time.Time) Explanation {
 	st := r.Stages[i]
 	if st.Status == StagePending {
 		if needed := e.awaits(s, r, st.Target); needed != "" {
-			return Explanation{Sentence: fmt.Sprintf("Waiting for %s to be live on %s: %s takes its address.", needed, st.Name, r.Service), Needs: "dependency"}
+			return Explanation{Sentence: fmt.Sprintf("Waiting for %s to be live on %s: %s needs it.", needed, st.Name, r.Service), Needs: "dependency"}
 		}
 		return explainGate(s, r, i, now)
 	}

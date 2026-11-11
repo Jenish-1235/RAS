@@ -80,6 +80,24 @@ func (Docker) Running(ctx context.Context, service string) (version, revision st
 	return state[1], state[2], nil
 }
 
+// Up reports whether the service's container is running and has stayed up
+// since it was started. One that Docker keeps restarting is not up, even
+// in the moments it runs.
+func (Docker) Up(ctx context.Context, service string) (bool, error) {
+	name, err := containerName(service)
+	if err != nil {
+		return false, err
+	}
+	out, err := docker(ctx, 30*time.Second, "inspect", "--format", `{{.State.Running}} {{.RestartCount}}`, name)
+	if err != nil {
+		if strings.Contains(err.Error(), "No such") {
+			return false, nil
+		}
+		return false, err
+	}
+	return out == "true 0", nil
+}
+
 // Pull fetches an image. The registry login is the host's own.
 func (Docker) Pull(ctx context.Context, image string) error {
 	if !hosts.IsImage(image) {
@@ -118,10 +136,11 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 		return err
 	}
 	defer done()
-	if how.Network != "" {
-		// The other services on the network reach it by its name.
-		args = append(args, "--network-alias", service)
+	names, err := known(service, how)
+	if err != nil {
+		return err
 	}
+	args = append(args, names...)
 	// Whatever follows the image is handed to the program inside it, word
 	// by word and through no shell, so it can't be read as an option here.
 	args = append(append(append(args, settings...), image), how.Command...)
@@ -175,6 +194,24 @@ func (Docker) Remove(ctx context.Context, service string) error {
 		return err
 	}
 	return nil
+}
+
+// known returns the docker options that name a service's container on its
+// network: its own name, and any other name the services beside it already
+// use for it. A job's container gets none of them: a job must never be
+// sent what is meant for the service.
+func known(service string, how hosts.Container) ([]string, error) {
+	if how.Network == "" {
+		return nil, nil
+	}
+	var args []string
+	for _, alias := range append([]string{service}, how.Aliases...) {
+		if !network.MatchString(alias) {
+			return nil, fmt.Errorf("%s is known as %q, which can't be a name on a network", service, alias)
+		}
+		args = append(args, "--network-alias", alias)
+	}
+	return args, nil
 }
 
 // surroundings returns the docker options that give a container the

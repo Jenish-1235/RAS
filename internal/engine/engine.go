@@ -100,6 +100,12 @@ type Version struct {
 	Listens  *Listens          `json:"listens,omitempty"`  // where it answers, as its manifest says; nil when its target was set up by hand
 	Jobs     []Job             `json:"jobs,omitempty"`     // its parts that stages run to their end: a migration, a test
 	Settings []Setting         `json:"settings,omitempty"` // the environment it runs with, as its manifest says
+	// Needs names the services that must be live on a stage before this
+	// version starts there, beside those whose address it takes.
+	Needs []string `json:"needs,omitempty"`
+	// Alias is another name the services built from the same project reach
+	// it by, beside its own: the name their code already uses.
+	Alias string `json:"alias,omitempty"`
 	// OnRequest keeps the version from releasing when it is handed over:
 	// it waits for a person, or an agent with a grant, to start it.
 	OnRequest bool              `json:"onRequest,omitempty"`
@@ -130,7 +136,7 @@ func (j Job) runsOn(stage string) bool {
 
 // Listens is where a version answers, inside its container.
 type Listens struct {
-	Port   int    `json:"port"`
+	Port   int    `json:"port,omitempty"`   // 0 for a version that answers on no port: a worker
 	Health string `json:"health,omitempty"` // the path that answers over HTTP when it is healthy
 	Expect string `json:"expect,omitempty"` // a text that page must show
 }

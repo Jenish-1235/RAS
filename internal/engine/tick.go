@@ -336,11 +336,7 @@ func (e *Engine) spec(service, tag, target string) driver.Spec {
 		return driver.Spec{}
 	}
 	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Expect: v.Listens.Expect, Command: v.Command, Data: v.Data}
-	// Services built from one project share its secrets by name. A
-	// service that no project builds has its own.
-	if spec.Owner = service; e.services[service].Origin != nil {
-		spec.Owner = e.services[service].Origin.ID
-	}
+	spec.Owner, spec.Alias = e.owner(service), v.Alias
 	for _, s := range v.Settings {
 		at, provided := e.cfg.Provides[target][s.From]
 		switch {
@@ -385,7 +381,22 @@ func (e *Engine) awaits(s *state, r *Release, target string) string {
 			return setting.From
 		}
 	}
+	for _, needed := range r.Version.Needs {
+		if s.live[driver.Workload{Target: target, Service: needed}] == "" {
+			return needed
+		}
+	}
 	return ""
+}
+
+// owner says whose a service's secrets and private names are: the project
+// it is built from, so the services of one repository share them, or the
+// service itself when no project builds it.
+func (e *Engine) owner(service string) string {
+	if origin := e.services[service].Origin; origin != nil {
+		return origin.ID
+	}
+	return service
 }
 
 // reverting reports whether a release of the service is still undoing its

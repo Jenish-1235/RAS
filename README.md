@@ -149,6 +149,24 @@ listens: { port: 6379 }
 data: /data                      # outlives every release, rollback and retirement
 ```
 
+A worker, which answers on no port, leaves `listens` out and is healthy while it stays up. A service that needs another without taking its address says so, and one whose neighbours already know it by a name says that too:
+
+```yaml
+service: vote-worker
+build: { dockerfile: Dockerfile }
+needs: [vote-db, vote-redis]     # live on a stage before this starts there
+```
+
+```yaml
+service: vote-db
+image: postgres:15-alpine
+alias: db                        # what the other services of this repository call it
+listens: { port: 5432 }
+data: /var/lib/postgresql/data
+```
+
+The services of one repository share a network of their own on each machine, so those names reach the right service and no other repository's.
+
 RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order.
 
 `ras plan -write` drafts it from the code for every service that has none, and lists what it guessed and what it couldn't tell. Review it and commit it like code. A key RAS doesn't know is an error that names the key.

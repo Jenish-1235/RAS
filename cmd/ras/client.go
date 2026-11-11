@@ -210,6 +210,7 @@ func asManifestSays(v *engine.Version, dir string) error {
 		}
 		v.Listens = &engine.Listens{Port: s.Listens.Port, Health: s.Listens.Health, Expect: s.Listens.Expect}
 		v.Command, v.Data, v.OnRequest = s.Command, s.Data, s.Release == manifest.OnRequest
+		v.Needs, v.Alias = s.Needs, s.Alias
 		for _, name := range slices.Sorted(maps.Keys(s.Settings)) {
 			setting := s.Settings[name]
 			v.Settings = append(v.Settings, engine.Setting{Name: name, Value: setting.Value, From: setting.From, As: setting.As, Secret: setting.Secret, Generate: setting.Generate})

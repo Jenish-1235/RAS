@@ -92,7 +92,7 @@ func (s Split) RunsNothing() bool { return s.Stable == "" && s.Candidate == "" }
 // the service. A zero Spec says nothing: the target runs the version the
 // way it was set up to.
 type Spec struct {
-	Port     int      // the port the version answers on inside its container
+	Port     int      // the port the version answers on inside its container; 0 for one that answers on none, such as a worker
 	HostPort int      // the port of each machine the platform gave the service
 	Health   string   // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
 	Expect   string   // a text the health page must show; a page that answers without it is not this service
@@ -106,6 +106,9 @@ type Spec struct {
 	// Secrets are the entries of its environment whose values the target
 	// keeps. RAS never sees one.
 	Secrets []Secret
+	// Alias is another name the workloads of the same owner reach it by,
+	// beside its own: the name their code already uses, such as "db".
+	Alias string
 	// Owner says whose secrets those are. Versions with the same owner
 	// that name the same secret get the same value, and no other owner's
 	// version can reach it.
@@ -146,8 +149,9 @@ func (s Setting) Written(address string) string {
 	return strings.ReplaceAll(s.Form, Placeholder, address)
 }
 
-// Told reports whether the spec says how the version runs.
-func (s Spec) Told() bool { return s.Port != 0 && s.HostPort != 0 }
+// Told reports whether the spec says how the version runs. One that does
+// always carries the port the platform gave the service.
+func (s Spec) Told() bool { return s.HostPort != 0 }
 
 // Job is something a target runs to its end for a release: a migration
 // before the new version starts, a test after it has.

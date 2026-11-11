@@ -51,6 +51,29 @@ func (e *Engine) settled(svc Service, v Version) error {
 	case v.Data != "" && (!path.IsAbs(v.Data) || path.Clean(v.Data) != v.Data || len(v.Data) > maxRef):
 		return invalid("A version's data is a folder inside its container, written in full, such as /data.")
 	}
+	if len(v.Needs) > maxSettings || (v.Alias != "" && !shortName.MatchString(v.Alias)) {
+		return invalid("A version names at most %d services it needs, and its alias is a short name such as db.", maxSettings)
+	}
+	for _, needed := range v.Needs {
+		switch {
+		case needed == v.Service:
+			return invalid("%s can't need itself.", v.Service)
+		case e.services[needed].Name == "":
+			return invalid("%s needs %s, which isn't a service RAS has. Attach it first.", v.Service, needed)
+		case e.reaches(needed, v.Service, map[string]bool{}):
+			return invalid("%s needs %s, which in turn needs %s: neither could start first.", v.Service, needed, v.Service)
+		}
+	}
+	// Two services of one project under one name would each get half of
+	// what is meant for the other.
+	if v.Alias != "" {
+		for _, other := range e.inOrder() {
+			versions := e.state.versions[other.Name]
+			if other.Name != v.Service && e.owner(other.Name) == e.owner(v.Service) && len(versions) > 0 && versions[len(versions)-1].Alias == v.Alias {
+				return invalid("%s is also what %s is known as. Two services of one project can't share a name.", v.Alias, other.Name)
+			}
+		}
+	}
 	// What one machine keeps for a service, several would each keep
 	// differently. A stage that has several is known now, so the build is
 	// refused now, not after the stages before it have switched.
@@ -130,8 +153,14 @@ func (e *Engine) reaches(from, to string, seen map[string]bool) bool {
 	if len(versions) == 0 {
 		return false
 	}
-	for _, s := range versions[len(versions)-1].Settings {
+	newest := versions[len(versions)-1]
+	for _, s := range newest.Settings {
 		if s.From != "" && e.reaches(s.From, to, seen) {
+			return true
+		}
+	}
+	for _, needed := range newest.Needs {
+		if e.reaches(needed, to, seen) {
 			return true
 		}
 	}
@@ -163,7 +192,7 @@ func (e *Engine) drillBuild(service string) (Version, error) {
 		Service: service, Tag: fmt.Sprintf("%s-drill.%d", tag, drills), Commit: running.Commit,
 		Artifact: running.Artifact, Parts: running.Parts, Env: svc.Drill.Env, Drill: true,
 		Listens: running.Listens, Jobs: running.Jobs, Settings: running.Settings,
-		Command: running.Command, Data: running.Data,
+		Command: running.Command, Data: running.Data, Needs: running.Needs, Alias: running.Alias,
 	}, nil
 }
 
@@ -239,8 +268,8 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 			}
 		}
 	}
-	if l := v.Listens; l != nil && (l.Port < 1 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && !strings.HasPrefix(l.Health, "/"))) {
-		return nil, invalid("A version that says where it listens needs a port, and its health is a path such as /healthz.")
+	if l := v.Listens; l != nil && (l.Port < 0 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && (l.Port == 0 || !strings.HasPrefix(l.Health, "/")))) {
+		return nil, invalid("A version's port is one a program can listen on, and its health is a path on that port, such as /healthz.")
 	}
 	if l := v.Listens; l != nil && l.Expect != "" && (l.Health == "" || len(l.Expect) > maxHealth) {
 		return nil, invalid("A text to expect goes with a health path, and is short.")

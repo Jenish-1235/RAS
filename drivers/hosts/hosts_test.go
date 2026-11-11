@@ -289,13 +289,13 @@ func TestAVersionThatSaysHowItRunsNeedsNoSettingUp(t *testing.T) {
 		t.Fatalf("a version that says nothing, of a service nobody set up, was applied: %v", err)
 	}
 
-	said := driver.Spec{Port: 8080, HostPort: 20000}
+	said := driver.Spec{Port: 8080, HostPort: 20000, Owner: "5"}
 	var pending *driver.Pending
 	if err := f.Apply(context.Background(), cart, driver.Split{Stable: "v1", StableSpec: said}); !errors.As(err, &pending) {
 		t.Fatalf("a version that says how it runs wasn't taken: %v", err)
 	}
 	order := f.Sync("a", Report{}).Services["cart"]
-	if order.Version != "v1" || order.Container == nil || order.Container.Publish[0] != "20000:8080" || order.Container.Network != Network || order.Health != "tcp://127.0.0.1:20000" {
+	if order.Version != "v1" || order.Container == nil || order.Container.Publish[0] != "20000:8080" || order.Container.Network != "ras-5" || order.Health != "tcp://127.0.0.1:20000" {
 		t.Fatalf("the host was ordered %+v, want its own port published on the platform's and probed there", order)
 	}
 
@@ -330,7 +330,7 @@ func TestEachHostRunsItsVersionTheWayThatVersionSays(t *testing.T) {
 	}
 }
 
-func TestAJobOfAServiceNobodySetUpRunsOnTheSharedNetwork(t *testing.T) {
+func TestAJobOfAServiceNobodySetUpRunsOnANetworkOfItsOwn(t *testing.T) {
 	f := newFleet()
 	f.Sync("a", Report{})
 	var pending *driver.Pending
@@ -338,7 +338,7 @@ func TestAJobOfAServiceNobodySetUpRunsOnTheSharedNetwork(t *testing.T) {
 		t.Fatalf("a first job, before any version ran: %v", err)
 	}
 	job := f.Sync("a", Report{}).Jobs["1"]
-	if job.Container.Network != Network || len(job.Container.Publish) != 0 {
+	if job.Container.Network != "ras-cart" || len(job.Container.Publish) != 0 {
 		t.Fatalf("the job was ordered %+v, want the shared network and no port", job)
 	}
 }
@@ -366,7 +366,7 @@ func TestAVersionsSettingsBecomeItsContainersEnvironmentAndItsJobs(t *testing.T)
 		t.Fatal(err)
 	}
 	job := f.Sync("a", Report{}).Jobs["1"].Container
-	if job.Env["REDIS_ADDR"] != "redis.internal:6379" || len(job.Publish) != 0 || job.Network != Network {
+	if job.Env["REDIS_ADDR"] != "redis.internal:6379" || len(job.Publish) != 0 || job.Network != "ras-5" {
 		t.Fatalf("the job was ordered %+v, want its version's settings and no port", job)
 	}
 }
@@ -460,5 +460,22 @@ func TestAnAddressIsWrittenTheWayItsSettingAsksAndHealthExpectsItsText(t *testin
 	}
 	if order.Health != "http://127.0.0.1:20001/" || order.Expect != "Welcome" {
 		t.Fatalf("health is asked at %q for %q, want the page and its text", order.Health, order.Expect)
+	}
+}
+
+func TestAWorkerPublishesNoPortAndIsKnownToItsNeighboursByTheNameTheyUse(t *testing.T) {
+	f := newFleet()
+	f.Sync("a", Report{})
+	worker := driver.Spec{HostPort: 20003, Owner: "7"}
+	_ = f.Apply(context.Background(), driver.Workload{Target: "vms", Service: "vote-worker"}, driver.Split{Stable: "v1", StableSpec: worker})
+	order := f.Sync("a", Report{}).Services["vote-worker"]
+	if order.Container == nil || len(order.Container.Publish) != 0 || order.Health != "" || order.Container.Network != "ras-7" {
+		t.Fatalf("the host was ordered %+v with health %q, want no port, no address to ask, and its project's network", order.Container, order.Health)
+	}
+
+	store := driver.Spec{Port: 5432, HostPort: 20004, Owner: "7", Alias: "db"}
+	_ = f.Apply(context.Background(), driver.Workload{Target: "vms", Service: "vote-db"}, driver.Split{Stable: "v1", StableSpec: store})
+	if got := f.Sync("a", Report{}).Services["vote-db"].Container; len(got.Aliases) != 1 || got.Aliases[0] != "db" || got.Network != "ras-7" {
+		t.Fatalf("the host was ordered %+v, want the store known as db on the same network", got)
 	}
 }

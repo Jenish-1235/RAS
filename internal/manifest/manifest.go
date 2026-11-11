@@ -39,11 +39,18 @@ type Manifest struct {
 	Image string `yaml:"image,omitempty"` // or the image it is, such as redis:7.4-alpine
 	// Command is what the image is started with, when not its own command.
 	Command []string         `yaml:"command,omitempty"`
-	Checks  map[string]Check `yaml:"checks,omitempty"` // what must pass before it is built, by name: "lint", "test"
-	Listens Listens          `yaml:"listens"`          // where it answers once it runs
-	Jobs    map[string]Job   `yaml:"jobs,omitempty"`   // what is run to its end for a release, by name: "migrate"
+	Checks  map[string]Check `yaml:"checks,omitempty"`  // what must pass before it is built, by name: "lint", "test"
+	Listens Listens          `yaml:"listens,omitempty"` // where it answers once it runs; left out by one that answers on no port, such as a worker
+	Jobs    map[string]Job   `yaml:"jobs,omitempty"`    // what is run to its end for a release, by name: "migrate"
 	// Settings is the environment the service runs with, by name.
 	Settings map[string]Setting `yaml:"settings,omitempty"`
+	// Needs names the services that must be live on a stage before this
+	// one starts there. A service whose address it takes under settings is
+	// needed already and isn't named again.
+	Needs []string `yaml:"needs,omitempty"`
+	// Alias is another name the services of this repository reach it by,
+	// beside its own: the name their code already uses, such as db.
+	Alias string `yaml:"alias,omitempty"`
 	// Release says when a build of the service is released: as soon as it
 	// is handed over, when left out, or only once someone asks for it.
 	Release string `yaml:"release,omitempty"`
@@ -194,8 +201,14 @@ func (m Manifest) validate() error {
 		return fmt.Errorf("command: at most %d words", maxCommand)
 	case m.Data != "" && (!path.IsAbs(m.Data) || path.Clean(m.Data) != m.Data):
 		return errors.New("data: it is a folder inside the container, written in full, such as /data")
-	case m.Listens.Port < 1 || m.Listens.Port > 65535:
-		return errors.New("listens.port: say which port the service answers on inside its container")
+	case m.Listens.Port < 0 || m.Listens.Port > 65535:
+		return errors.New("listens.port: it is the port the service answers on inside its container; leave listens out for one that answers on none")
+	case m.Listens.Port == 0 && m.Listens.Health != "":
+		return errors.New("listens.health: a health path is asked on a port, so say which under listens.port")
+	case m.Alias != "" && !name.MatchString(m.Alias):
+		return fmt.Errorf("alias: %q isn't a name a service can be reached by, such as db", m.Alias)
+	case slices.ContainsFunc(m.Needs, func(needed string) bool { return !name.MatchString(needed) || needed == m.Service }):
+		return errors.New("needs: it lists other services, by name")
 	case m.Listens.Health != "" && !strings.HasPrefix(m.Listens.Health, "/"):
 		return errors.New("listens.health: it is the path the service answers on over HTTP when healthy, such as /healthz")
 	case m.Listens.Expect != "" && m.Listens.Health == "":

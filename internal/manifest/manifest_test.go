@@ -62,7 +62,6 @@ func TestAManifestThatCannotBeFollowedSaysWhichLineOfItIsWrong(t *testing.T) {
 	for content, want := range map[string]string{
 		"service: Cart Service\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 1}\n":             "service:",
 		"service: cart\nlistens: {port: 7070}\n":                                                   "build.dockerfile",
-		"service: cart\nbuild: {dockerfile: Dockerfile}\n":                                         "listens.port",
 		least + "replicas: 3\n":                                                                    "replicas",
 		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, health: healthz}\n": "listens.health",
 		least + "checks: {test: {image: golang}}\n":                                                "checks.test",
@@ -228,6 +227,31 @@ settings:
 		least + "listens: {port: 3000}\nrelease: sometimes\n":                                                          "release:",
 		least + "listens: {port: 3000}\nsettings:\n  X: {value: v, as: \"{address}\"}\n":                               "settings.X.as",
 		least + "listens: {port: 3000}\nsettings:\n  X: {from: redis, as: \"redis://\"}\n":                             "settings.X.as",
+	} {
+		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want it to name %s", content, err, want)
+		}
+	}
+}
+
+func TestAServiceCanAnswerOnNoPortNeedOthersAndBeKnownByAnotherName(t *testing.T) {
+	worker, err := Parse([]byte("service: vote-worker\nbuild: {dockerfile: Dockerfile}\nneeds: [vote-db, vote-redis]\n"))
+	if err != nil || worker.Listens.Port != 0 || len(worker.Needs) != 2 {
+		t.Fatalf("read %+v, %v; want a worker with no port that needs two services", worker, err)
+	}
+	if written, err := worker.Write(); err != nil || strings.Contains(string(written), "listens") {
+		t.Fatalf("written as:\n%s\n%v\nwant nothing about a port it doesn't have", written, err)
+	}
+	store, err := Parse([]byte("service: vote-db\nimage: postgres:15-alpine\nalias: db\nlistens: {port: 5432}\ndata: /var/lib/postgresql/data\n"))
+	if err != nil || store.Alias != "db" {
+		t.Fatalf("read %+v, %v; want the store known as db", store, err)
+	}
+	least := "service: vote-worker\nbuild: {dockerfile: Dockerfile}\n"
+	for content, want := range map[string]string{
+		least + "listens: {health: /healthz}\n": "listens.health",
+		least + "alias: The Store\n":            "alias:",
+		least + "needs: [vote-worker]\n":        "needs:",
+		least + "needs: [Vote DB]\n":            "needs:",
 	} {
 		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want it to name %s", content, err, want)

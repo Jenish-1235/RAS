@@ -316,7 +316,7 @@ func TestAStageWaitsUntilWhatTheServiceDependsOnIsLiveThere(t *testing.T) {
 	if len(staging.applied) != 0 {
 		t.Fatalf("cart was started on %+v before the catalog it calls was there", staging.applied)
 	}
-	if _, says := sentence(t, e, start); says != "Waiting for catalog to be live on staging: cart takes its address." {
+	if _, says := sentence(t, e, start); says != "Waiting for catalog to be live on staging: cart needs it." {
 		t.Fatalf("says %q, want what it waits for", says)
 	}
 
@@ -492,5 +492,75 @@ func TestAServiceCanGoThroughOnlySomeOfThePlatformsStages(t *testing.T) {
 		if _, err := e.Attach(you, []engine.Service{service}, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want a refusal about %q", err, want)
 		}
+	}
+}
+
+func TestAWorkerHasNoPortAndWaitsForTheServicesItNeeds(t *testing.T) {
+	staging := &scripted{}
+	e := shopOn(t, staging)
+	ctx := context.Background()
+	// A worker takes nobody's address: its code already knows its store by name.
+	worker := engine.Version{Service: "cart", Tag: "1.0.0", Ref: "worker-img", Listens: &engine.Listens{}, Needs: []string{"catalog"}}
+	r, err := e.PushVersion(ctx, ci, worker, start)
+	if err != nil {
+		t.Fatalf("a version with no port was refused: %v", err)
+	}
+	e.FastForward(ctx, r.ID, start, &you)
+	if _, says := sentence(t, e, start); len(staging.applied) != 0 || says != "Waiting for catalog to be live on staging: cart needs it." {
+		t.Fatalf("it says %q after %d moves, want it waiting for what it needs", says, len(staging.applied))
+	}
+	store, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.0.0", Ref: "store-img", Listens: &engine.Listens{Port: 5432}, Alias: "db"}, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, _ := e.FastForward(ctx, store.ID, start, &you)
+	told := slices.IndexFunc(staging.applied, func(split driver.Split) bool { return split.Stable == "store-img" })
+	if told < 0 || staging.applied[told].StableSpec.Alias != "db" || staging.applied[told].StableSpec.Owner != "catalog" {
+		t.Fatalf("staging was told %+v, want the store, known as db", staging.applied)
+	}
+	e.FastForward(ctx, r.ID, now, &you)
+	if got := staging.last(); got.Stable != "worker-img" || !got.StableSpec.Told() || got.StableSpec.Port != 0 {
+		t.Fatalf("staging was last told %+v, want the worker, with no port, once its store was live", got)
+	}
+
+	for want, bad := range map[string]engine.Version{
+		"cart can't need itself":         {Needs: []string{"cart"}},
+		"isn't a service RAS has":        {Needs: []string{"queue"}},
+		"its health is a path on that p": {Listens: &engine.Listens{Health: "/healthz"}},
+		"its alias is a short name":      {Alias: "The Store"},
+	} {
+		bad.Service, bad.Tag, bad.Ref = "cart", "2.0.0", "img"
+		if bad.Listens == nil {
+			bad.Listens = &engine.Listens{}
+		}
+		if _, err := e.PushVersion(ctx, ci, bad, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want a refusal about %q", err, want)
+		}
+	}
+	// The catalog needing the cart would close a circle.
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "catalog", Tag: "1.1.0", Ref: "store-img-2", Needs: []string{"cart"}}, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "neither could start first") {
+		t.Fatalf("got %v, want a circle of needs refused", err)
+	}
+}
+
+func TestTwoServicesOfOneProjectCannotBeKnownByTheSameName(t *testing.T) {
+	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
+	ctx := context.Background()
+	shop, other := &engine.Origin{ID: "7", Path: "lab/vote"}, &engine.Origin{ID: "8", Path: "lab/poll"}
+	if _, err := e.Attach(you, []engine.Service{{Name: "vote-db", Origin: shop}, {Name: "vote-cache", Origin: shop}, {Name: "poll-db", Origin: other}}, start); err != nil {
+		t.Fatal(err)
+	}
+	store := func(service string) engine.Version {
+		return engine.Version{Service: service, Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 5432}, Alias: "db"}
+	}
+	if _, err := e.PushVersion(ctx, ci, store("vote-db"), start); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PushVersion(ctx, ci, store("vote-cache"), start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "db is also what vote-db is known as") {
+		t.Fatalf("got %v, want a second db in the same project refused", err)
+	}
+	// Another project has its own network, and its own db.
+	if _, err := e.PushVersion(ctx, ci, store("poll-db"), start); err != nil {
+		t.Fatalf("another project's db was refused: %v", err)
 	}
 }

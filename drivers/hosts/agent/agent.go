@@ -58,6 +58,8 @@ type Containers interface {
 	// Running returns the version a service's container was started from, or
 	// "" when it has no container or the container isn't running.
 	Running(ctx context.Context, service string) (version, revision string, err error)
+	// Up reports whether the container runs and has stayed up since it started.
+	Up(ctx context.Context, service string) (bool, error)
 	// Pull fetches an image pinned by its digest.
 	Pull(ctx context.Context, image string) error
 	// Replace stops the service's container, if it has one, and starts one
@@ -156,7 +158,7 @@ func (a *Agent) Step(ctx context.Context) error {
 	a.mu.Unlock()
 
 	for name, run := range running {
-		result := a.probe(ctx, run)
+		result := a.probe(ctx, name, run)
 		a.mu.Lock()
 		s := a.services[name]
 		s.probes = append(s.probes, result)
@@ -298,7 +300,7 @@ func (a *Agent) switchTo(ctx context.Context, name string, order hosts.Order) (s
 	// After the agent itself restarts it remembers nothing, but the service
 	// is usually still running the ordered release. Restarting it would be an
 	// outage nobody asked for.
-	if target, err := os.Readlink(current); err == nil && target == release && a.probe(ctx, order.Run).ok {
+	if target, err := os.Readlink(current); err == nil && target == release && a.probe(ctx, name, order.Run).ok {
 		return false, nil
 	}
 	staged := current + ".new"
@@ -313,7 +315,7 @@ func (a *Agent) switchTo(ctx context.Context, name string, order hosts.Order) (s
 	if err := a.runner.Restart(ctx, name, order.Run, current); err != nil {
 		return true, fmt.Errorf("restart: %w", err)
 	}
-	return true, a.answers(ctx, order.Run)
+	return true, a.answers(ctx, name, order.Run)
 }
 
 // switchImage pulls an image and replaces the service's container with one
@@ -331,7 +333,7 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	// After the agent itself restarts it remembers nothing, but the container
 	// is usually still running the ordered image. Replacing it would be an
 	// outage nobody asked for.
-	if version, way, err := a.Containers.Running(ctx, name); err == nil && version == order.Version && way == order.Revision && a.probe(ctx, order.Run).ok {
+	if version, way, err := a.Containers.Running(ctx, name); err == nil && version == order.Version && way == order.Revision && a.probe(ctx, name, order.Run).ok {
 		return false, nil
 	}
 	if err := a.Containers.Pull(ctx, order.Version); err != nil {
@@ -340,7 +342,7 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	if err := a.Containers.Replace(ctx, name, order.Version, order.Revision, *order.Container); err != nil {
 		return true, fmt.Errorf("start the container: %w", err)
 	}
-	return true, a.answers(ctx, order.Run)
+	return true, a.answers(ctx, name, order.Run)
 }
 
 // ending returns the last line of what a job printed, which is where a job
@@ -355,10 +357,10 @@ func ending(output string) string {
 }
 
 // answers waits for a service that was just started to pass its health check.
-func (a *Agent) answers(ctx context.Context, run hosts.Run) error {
+func (a *Agent) answers(ctx context.Context, name string, run hosts.Run) error {
 	deadline := time.Now().Add(a.StartTimeout)
 	for {
-		if a.probe(ctx, run).ok {
+		if a.probe(ctx, name, run).ok {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -514,10 +516,17 @@ const maxPage = 256 << 10
 // probe asks a service's health address once. A service that names a text
 // is healthy only when its page also shows it: a page that answers with an
 // error screen, or with another service's page, is not this service.
-func (a *Agent) probe(ctx context.Context, run hosts.Run) probe {
-	target := a.health(run)
+func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	// A container with no address to ask, such as a worker, is healthy
+	// while it stays up: that is all a host can see of it.
+	if run.Container != nil && run.Health == "" && a.Containers != nil {
+		start := time.Now()
+		up, err := a.Containers.Up(ctx, name)
+		return probe{ok: err == nil && up, ms: float64(time.Since(start).Microseconds()) / 1000}
+	}
+	target := a.health(run)
 	if address, plain := strings.CutPrefix(target, "tcp://"); plain {
 		// A service that doesn't speak HTTP is healthy when it takes a
 		// connection: that it listens is all RAS can ask of it.

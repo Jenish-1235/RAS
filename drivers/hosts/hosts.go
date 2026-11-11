@@ -51,9 +51,11 @@ type Secret struct {
 	Generate bool   `json:"generate,omitempty"` // whether the host may make it; otherwise a person put it there
 }
 
-// Network is the Docker network a service that runs from its manifest joins
-// on its host. Services on one host reach each other there by name.
-const Network = "ras"
+// Network is the start of the name of the Docker network a service that
+// runs from its manifest joins on its host: one network for each owner, so
+// the services of one repository reach each other there by the names their
+// code uses, and no other repository's service answers to them.
+const Network = "ras-"
 
 // Machine is the name a container knows its own machine by. Every service
 // of a target runs on each of its machines, so a service reaches another at
@@ -85,6 +87,7 @@ type Container struct {
 	Secrets []Secret          `json:"secrets,omitempty"` // what the host fills in itself; RAS never sees a value
 	Owner   string            `json:"owner,omitempty"`   // whose secrets those are
 	Machine string            `json:"machine,omitempty"` // a name by which the container reaches the machine it runs on
+	Aliases []string          `json:"aliases,omitempty"` // the names it is reached by on its network
 	Command []string          `json:"command,omitempty"` // what the image is started with, when not its own command
 	Data    string            `json:"data,omitempty"`    // a folder inside the container kept in a volume of the service's own, which nothing removes
 }
@@ -196,12 +199,20 @@ func New(runs map[string]Run, publicURL string, now func() time.Time) *Fleet {
 // settings written out. Another service's address is this machine and that
 // service's port.
 func described(spec driver.Spec) Run {
-	health := fmt.Sprintf("tcp://127.0.0.1:%d", spec.HostPort)
-	if spec.Health != "" {
-		health = fmt.Sprintf("http://127.0.0.1:%d%s", spec.HostPort, spec.Health)
+	how := &Container{Network: Network + spec.Owner, Owner: spec.Owner, Machine: Machine, Command: spec.Command, Data: spec.Data}
+	if spec.Alias != "" {
+		how.Aliases = []string{spec.Alias}
 	}
-	how := &Container{Publish: []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, Network: Network, Owner: spec.Owner, Machine: Machine,
-		Command: spec.Command, Data: spec.Data}
+	// A version that answers on no port, such as a worker, publishes none
+	// and has no address to ask: it is healthy while it stays up.
+	health := ""
+	switch {
+	case spec.Port == 0:
+	case spec.Health != "":
+		how.Publish, health = []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, fmt.Sprintf("http://127.0.0.1:%d%s", spec.HostPort, spec.Health)
+	default:
+		how.Publish, health = []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, fmt.Sprintf("tcp://127.0.0.1:%d", spec.HostPort)
+	}
 	for _, s := range spec.Secrets {
 		how.Secrets = append(how.Secrets, Secret{Name: s.Name, Key: s.Key, Generate: s.Generate})
 	}
@@ -417,7 +428,7 @@ func (f *Fleet) Run(_ context.Context, w driver.Workload, job driver.Job) error 
 
 	// A job runs the way its version does, with no port. One whose version
 	// says nothing runs the way the settings describe the service.
-	beside := Container{Network: Network}
+	beside := Container{Network: Network + w.Service}
 	if run, fixed := f.runs[w.Service]; job.Spec.Told() {
 		beside = *described(job.Spec).Container
 	} else if fixed {
@@ -428,7 +439,7 @@ func (f *Fleet) Run(_ context.Context, w driver.Workload, job driver.Job) error 
 	}
 	// It gets no port, and neither the service's command nor its data: a
 	// job is its own program, and it must not write beside a running store.
-	beside.Publish, beside.Command, beside.Data = nil, nil, ""
+	beside.Publish, beside.Command, beside.Data, beside.Aliases = nil, nil, "", nil
 	if !IsImage(job.Image) {
 		return fmt.Errorf("the %s job's image must be pinned by its digest", job.Name)
 	}

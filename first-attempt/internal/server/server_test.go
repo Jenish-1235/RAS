@@ -173,3 +173,23 @@ func TestAPersonAttachesAServiceAndItIsThereAtOnce(t *testing.T) {
 		t.Fatalf("attaching over a service in the settings: %d %s, want 400 with the reason", code, body)
 	}
 }
+
+func TestAMachineJoinsWithTheCodeAPersonMadeAndWithNothingElse(t *testing.T) {
+	srv := newServer(t)
+	srv.Codes = func() (string, string, error) { return "the-code", hash("the-code"), nil }
+	api := srv.Routes()
+
+	if code, body := do(api, http.MethodPost, "/api/hosts", "ci-token", `{"target":"prod"}`); code != http.StatusForbidden {
+		t.Fatalf("a pipeline adding a machine: %d %s, want 403", code, body)
+	}
+	// The simulator isn't made of machines, so there is nothing to join.
+	code, body := do(api, http.MethodPost, "/api/hosts", "person-token", `{"target":"prod"}`)
+	if code != http.StatusBadRequest || !strings.Contains(body, "isn't a target made of machines") {
+		t.Fatalf("adding a machine to a target that has none: %d %s", code, body)
+	}
+	// A machine has no token of RAS's: only a code it can't guess.
+	code, body = do(api, http.MethodPost, "/agent/join", "", `{"code":"a-guess","tokenSha256":"`+hash("its-token")+`"}`)
+	if code != http.StatusBadRequest || !strings.Contains(body, "isn't good") {
+		t.Fatalf("joining with a guessed code: %d %s, want it refused", code, body)
+	}
+}

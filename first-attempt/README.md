@@ -44,14 +44,22 @@ Say more when you want more: `steps`, `checks`, `approval`, `soakSeconds`, an `s
 
 ## Run it for real
 
+On the machine that will be the RAS server, as root, with the `ras` program in `/usr/local/bin`:
+
 ```sh
-make build cli                    # ./ras, and dist/ras-* for pipelines and hosts
-./ras token                       # once per person, agent, pipeline and host
-cp ras.example.json ras.json      # put the hashes in, describe your services
-./ras serve -config ras.json
+ras init -url https://ras.example.com -gitlab https://gitlab.example.com -stages staging,production
 ```
 
-Put it behind TLS. `deploy/aws` is a working example: one small EC2 instance, a certificate from Caddy, no SSH, and the target's credential read from Parameter Store at boot.
+It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token once. Put RAS behind TLS at that address; RAS itself listens on `127.0.0.1:7300`. Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set:
+
+```sh
+ras host add -target staging      # prints one line to run on the machine
+ras attach                        # in a checkout of each repository
+```
+
+The line `ras host add` prints works once, for 15 minutes. Run on a machine, it fetches the `ras` program from RAS, makes the machine's own token there, registers only the token's hash, and starts the agent. RAS never connects to a machine and never holds a machine's token. No settings are edited and RAS isn't restarted.
+
+To run it by hand instead: `make build cli`, copy `ras.example.json` to `ras.json`, put in the hashes `./ras token` prints, and `./ras serve -config ras.json`. `deploy/aws` is a working example on one small EC2 instance, with a certificate from Caddy and no SSH.
 
 ### Cloudflare Workers
 

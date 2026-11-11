@@ -16,6 +16,8 @@ const (
 	evAdopted         = "version.adopted"
 	evRetired         = "service.retired"
 	evAttached        = "service.attached"
+	evHostInvited     = "host.invited"
+	evHostJoined      = "host.joined"
 	evPrepared        = "version.prepared"
 	evReviewed        = "release.reviewed"
 	evReleaseStarted  = "release.started"
@@ -41,6 +43,9 @@ const (
 type payload struct {
 	Version  *Version       `json:"version,omitempty"`
 	Attached *Service       `json:"attached,omitempty"` // a service as it was attached, before its gaps were filled
+	Invite   *Invite        `json:"invite,omitempty"`   // a machine's one-time permission to join
+	Machine  *Machine       `json:"machine,omitempty"`  // a machine that joined, and the hash of the code it used
+	Code     string         `json:"code,omitempty"`     // the SHA-256 of a join code that was used
 	Release  *Release       `json:"release,omitempty"`
 	Grant    *policy.Grant  `json:"grant,omitempty"`
 	GrantID  string         `json:"grantId,omitempty"`
@@ -66,6 +71,8 @@ type payload struct {
 // state is everything the engine knows, rebuilt from the ledger.
 type state struct {
 	attached []Service            // the services attached while RAS ran, as they were given, in the order they first came
+	invites  []Invite             // permissions to join that were not used yet
+	machines []Machine            // the machines that joined while RAS ran
 	versions map[string][]Version // by service, oldest first
 	releases []*Release           // oldest first
 	live     map[driver.Workload]string
@@ -144,6 +151,13 @@ func (s *state) apply(e ledger.Event) error {
 			return nil
 		}
 		s.attached = append(s.attached, *p.Attached)
+		return nil
+	case evHostInvited:
+		s.invites = append(s.invites, *p.Invite)
+		return nil
+	case evHostJoined:
+		s.invites = slices.DeleteFunc(s.invites, func(i Invite) bool { return i.CodeSHA256 == p.Code })
+		s.machines = append(s.machines, *p.Machine)
 		return nil
 	case evRetired:
 		for _, target := range p.Targets {

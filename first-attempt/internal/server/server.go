@@ -46,6 +46,10 @@ type Server struct {
 	// refusal is given to the caller, so it must only describe a token that
 	// was genuine.
 	Pipelines func(ctx context.Context, token string) (actor policy.Actor, refusal string, ok bool)
+
+	// Codes makes a one-time code for a machine to join with, and its
+	// SHA-256. Without it no machine can be added while RAS runs.
+	Codes func() (code, sha256 string, err error)
 }
 
 // New returns a server. actors maps the SHA-256 of each token to its owner;
@@ -100,6 +104,8 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/adoptions", s.handle(s.adopt))
 	mux.HandleFunc("POST /api/retirements", s.handle(s.retire))
 	mux.HandleFunc("POST /api/attachments", s.handle(s.attach))
+	mux.HandleFunc("POST /api/hosts", s.handle(s.invite))
+	mux.HandleFunc("POST /agent/join", s.join)
 	mux.HandleFunc("POST /api/releases", s.handle(s.startRelease))
 	mux.HandleFunc("POST /api/releases/{id}/{action}", s.handle(s.act))
 	mux.HandleFunc("POST /api/rehearsals", s.handle(s.rehearse))
@@ -214,6 +220,49 @@ func (s *Server) attach(r *http.Request, actor policy.Actor) (any, error) {
 	}
 	attached, err := s.engine.Attach(actor, in.Services, s.now())
 	return map[string][]engine.Service{"services": attached}, err
+}
+
+// invite makes the one-time code a machine joins a target with. The code
+// is in the answer and nowhere else: RAS keeps only its SHA-256.
+func (s *Server) invite(r *http.Request, actor policy.Actor) (any, error) {
+	var in struct{ Target, Name string }
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if s.Codes == nil {
+		return nil, &engine.Error{Kind: engine.Invalid, Msg: "This RAS can't make join codes."}
+	}
+	code, sum, err := s.Codes()
+	if err != nil {
+		return nil, err
+	}
+	invite, err := s.engine.Invite(actor, in.Target, in.Name, sum, s.now())
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"code": code, "target": invite.Target, "expires": invite.Expires}, nil
+}
+
+// join takes a machine into its target. The caller proves nothing but that
+// it holds a join code, which a person made for one machine and which
+// works once. It sends the SHA-256 of a token it made and keeps.
+func (s *Server) join(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	var in struct {
+		Code        string `json:"code"`
+		TokenSHA256 string `json:"tokenSha256"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.failWith(w, err)
+		return
+	}
+	sum := sha256.Sum256([]byte(in.Code))
+	machine, err := s.engine.Join(hex.EncodeToString(sum[:]), in.TokenSHA256, s.now())
+	if err != nil {
+		s.failWith(w, err)
+		return
+	}
+	s.Write(w, http.StatusOK, map[string]string{"id": machine.ID, "target": machine.Target})
 }
 
 func (s *Server) drill(r *http.Request, actor policy.Actor) (any, error) {

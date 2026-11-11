@@ -3,7 +3,7 @@
 The `ras` binary. It wires the engine to its drivers and surfaces, and it is also the command line and the host agent's entry point. Layer: wiring.
 
 ## Owns
-- `run`: picks the command. `serve`, `token`, `agent`, `plan`, `attach` and `ledger verify` run here. The rest go to `client`.
+- `run`: picks the command. `serve`, `token`, `agent`, `plan`, `attach`, `init`, `join` and `ledger verify` run here. The rest go to `client`.
 - `serveFile`: builds the drivers, meters, ledger, build store, engine, server and MCP handler from a `config.File`.
 - `serve`: runs the HTTP server, the `Tick` loop (every second) and the `Observe` loop (every two minutes) until the context ends.
 - `client`: the CLI against a running RAS over its HTTP API (`status`, `release`, `drill`, `retire`, `version push`, `adopt`, `rehearse`).
@@ -12,18 +12,20 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - `runAttach`: `ras attach`. In a checkout, it reads the manifests, finds the project on GitLab with the person's own token, names the services to RAS at `POST /api/attachments` and points the project's pipeline at RAS with `gitlab.Projects`.
 - `forge`: turns the settings' `forge` into what checks a pipeline's token and the actors the projects named there act as. A project that isn't named is looked up among the attached services (`engine.BuiltFrom`).
 - `token`: prints a new token and the SHA-256 that goes in the settings file.
+- `runInit`: `ras init`, once on the server machine. It writes `/etc/ras/ras.json` (a group of machines and a stage for each name given, the GitLab, the first person by the hash of a new token), offers its own program under `/var/lib/ras-server/cli`, and starts `ras.service` as a user systemd makes for it. A machine that has the settings file is left alone.
+- `runJoin`: `ras join URL CODE`, on a machine. It makes the machine's token, sends RAS its hash with the code, keeps the token in `/etc/ras/agent.env` (mode 600) and starts `ras-agent.service`. `ras host add` asks RAS for the code and prints the line that runs this.
 
 ## Rules
 - This is the only package that knows which concrete type fills which port. A new target kind is a new case in `serveFile`.
 - `client` decides nothing. It sends what was typed and prints the answer.
 - `ras release` packs with `cloudflare.Pack` or `hosts.Pack`, by the format the API reports for the service. With `-image` it packs nothing and hands RAS the image, which must be pinned by its digest, and each `-part NAME=IMAGE` goes with it as one of the version's parts.
-- Routes added to the server's mux here: `POST /mcp`, `POST /agent/sync`, `GET /artifacts/{sha256}`, `GET /cli/` when `cli` is set, and `GET /forge/gitlab/pipeline.yml` when `forge` is set.
+- Routes added to the server's mux here: `POST /mcp`, `POST /agent/sync`, `GET /artifacts/{sha256}`, `GET /cli/` when `cli` is set, `GET /join.sh` when `cli` and `publicUrl` are, and `GET /forge/gitlab/pipeline.yml` when `forge` is set.
 - A pipeline is believed only when its ID token checks out, its project's ID is in the forge's `projects` or is the origin of an attached service, and its branch is protected (`attached`). The project's path is never matched: another project can take a path, never an ID. Its actor is `gitlab:project-<id>`, of kind `ci`, tied to that project's services. A project without an ID or without services stops `ras serve` at startup.
 - `ras plan -pipeline gitlab` writes jobs only for the services that are due. On a run that may release, a service RAS takes from the project is due when its files changed since the commit RAS last took a build of it from (`ServiceView.Commit` in `/api/state`), and always when RAS never took one. So a service whose last pipeline failed is built again by the next push, whatever that push changed, and a pipeline run again for a commit RAS already has does nothing. Any other service, and every service on a run that may not release, is due when the push or merge request changed it. `changed` asks git for the files between two commits; a commit the clone doesn't hold, a first push, or no git at all means the service is treated as changed.
 - `ras plan` and `ras plan -write` need no token and no running RAS. `ras plan -pipeline gitlab` is refused for a repository with no manifest: RAS guesses nothing in a pipeline. It asks RAS which services it takes from the project only on a run that may release, and writes a release job for no other.
 - `ras attach` tells RAS before it touches GitLab, so a refusal by RAS changes nothing anywhere. `GITLAB_TOKEN` goes to GitLab only. A repository with no manifest is refused with how to draft one. It says only which services there are and which project builds them. RAS answers with the port it gave each one.
 - `ras release -image` reads the service's manifest under `-dir`, as of the commit being built, and sends with the version where it listens and which of its parts are jobs before or after traffic. A manifest that can't be followed stops the release there.
-- An actor of kind `host` is not a `policy.Actor`. Its token only identifies it on `/agent/sync` and `/artifacts/`.
+- A machine is not a `policy.Actor`. Its token only identifies it on `/agent/sync` and `/artifacts/`, through `engine.Machine`, whether the settings name it or it joined.
 - The HTTP server has header, read, write and idle timeouts. Each tick has a 5 minute deadline, because a tick can include uploading a build to a target that has never run the service, and each `Observe` one minute.
 - After a start, `Reassert` runs every ten ticks until it has returned nil once.
 - A token is `ras_` plus 24 bytes from `crypto/rand`, in hex. RAS keeps only its SHA-256.

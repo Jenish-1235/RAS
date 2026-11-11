@@ -38,9 +38,6 @@ const (
 	observeEvery = 2 * time.Minute
 )
 
-// machine is a host known by its token: which host, of which target.
-type machine struct{ id, target string }
-
 // serveFile wires RAS from a settings file and runs it until ctx ends.
 // This is the one place that knows which concrete type fills which port.
 func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
@@ -86,12 +83,12 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		}
 	}
 	var actors []policy.Actor
-	tokens, machines := map[string]policy.Actor{}, map[string]machine{}
+	tokens, machines := map[string]policy.Actor{}, []engine.Machine{}
 	for _, a := range settings.Actors {
 		switch policy.Kind(a.Kind) {
 		case policy.Person, policy.Agent, policy.CI:
 		case "host":
-			machines[a.TokenSHA256] = machine{id: a.ID, target: a.Target}
+			machines = append(machines, engine.Machine{ID: a.ID, Target: a.Target, TokenSHA256: a.TokenSHA256})
 			continue
 		default:
 			return fmt.Errorf("actor %s: unknown kind %q; use person, agent, ci or host", a.ID, a.Kind)
@@ -122,7 +119,7 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		return err
 	}
 	e, err := engine.New(engine.Config{
-		Services: services, Path: path, Provides: provides, Actors: actors, Ledger: log, Builds: builds,
+		Services: services, Path: path, Provides: provides, Machines: machines, Actors: actors, Ledger: log, Builds: builds,
 		Drivers: drivers, Meters: meters, Kinds: kinds, Formats: formats,
 	})
 	if err != nil {
@@ -147,8 +144,8 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 	}
 	mux := srv.Routes()
 	mux.Handle("POST /mcp", mcp.New(e, srv.Actor, time.Now))
-	mux.Handle("POST /agent/sync", hosts.Handler(fleets, identify(machines)))
-	mux.Handle("GET /artifacts/{sha256}", hosts.Builds(builds.Open, identify(machines)))
+	mux.Handle("POST /agent/sync", hosts.Handler(fleets, identify(e)))
+	mux.Handle("GET /artifacts/{sha256}", hosts.Builds(builds.Open, identify(e)))
 	if settings.Forge != nil {
 		// The one pipeline every attached project shares. It holds nothing
 		// secret, and GitLab fetches it without a token.
@@ -157,6 +154,17 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 			w.Header().Set("Content-Type", "application/yaml")
 			// GitLab has gone if this fails; it asks again for the next pipeline.
 			_, _ = w.Write(entry)
+		})
+	}
+	srv.Codes = newToken
+	if settings.CLI != "" && settings.PublicURL != "" {
+		// What a machine runs to join. It holds nothing secret: the code
+		// that lets one machine in is given to it by a person.
+		script := hosts.JoinScript(settings.PublicURL)
+		mux.HandleFunc("GET /join.sh", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/x-shellscript")
+			// The machine has gone if this fails; it asks again.
+			_, _ = w.Write(script)
 		})
 	}
 	if settings.CLI != "" {
@@ -212,13 +220,14 @@ func attached(pipeline gitlab.Pipeline, find func(projectID string) (policy.Acto
 	return actor, "", true
 }
 
-// identify tells which host a request comes from, by the hash of its token.
-func identify(machines map[string]machine) func(*http.Request) (string, string, bool) {
+// identify tells which machine a request comes from, by the hash of its
+// token: one the settings name, or one that joined while RAS ran.
+func identify(e *engine.Engine) func(*http.Request) (string, string, bool) {
 	return func(r *http.Request) (string, string, bool) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		sum := sha256.Sum256([]byte(token))
-		m, ok := machines[hex.EncodeToString(sum[:])]
-		return m.id, m.target, ok
+		m, ok := e.Machine(hex.EncodeToString(sum[:]))
+		return m.ID, m.Target, ok
 	}
 }
 

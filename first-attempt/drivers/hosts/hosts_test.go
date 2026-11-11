@@ -313,3 +313,20 @@ func TestAVersionsSettingsBecomeItsContainersEnvironmentAndItsJobs(t *testing.T)
 		t.Fatalf("the job was ordered %+v, want its version's settings and no port", job)
 	}
 }
+
+func TestTheJoinScriptFetchesFromRASChecksWhatItFetchedAndHandsOver(t *testing.T) {
+	script := string(JoinScript("https://ras.example.com/"))
+	for _, want := range []string{
+		`"https://ras.example.com/cli/ras-linux-$arch"`,
+		`"https://ras.example.com/cli/SHA256SUMS"`,
+		"does not match its checksum",
+		`exec /usr/local/bin/ras join "https://ras.example.com" "$1"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script lacks %s:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, "{ras}") {
+		t.Fatal("the script still has a placeholder")
+	}
+}

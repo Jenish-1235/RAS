@@ -41,6 +41,8 @@ func (c client) run(ctx context.Context, args []string) error {
 		return c.release(ctx, args[1:])
 	case args[0] == "retire":
 		return c.retire(ctx, args[1:])
+	case args[0] == "host" && len(args) > 1 && args[1] == "add":
+		return c.addHost(ctx, args[2:])
 	case args[0] == "drill":
 		return c.drill(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "version" && args[1] == "push":
@@ -286,6 +288,32 @@ func (c client) follow(ctx context.Context, id string) error {
 		case <-time.After(3 * time.Second):
 		}
 	}
+}
+
+// addHost makes the one-time code a machine joins with and prints the line
+// to run on that machine.
+func (c client) addHost(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("host add", flag.ContinueOnError)
+	target := flags.String("target", "", "the stage's group of machines the new one joins")
+	name := flags.String("name", "", "what to call the machine; RAS picks when left out")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *target == "" {
+		return fmt.Errorf("say which group of machines it joins: ras host add -target NAME")
+	}
+	var invite struct {
+		Code    string
+		Expires time.Time
+	}
+	in := map[string]string{"target": *target, "name": *name}
+	if err := c.call(ctx, http.MethodPost, "/api/hosts", in, &invite); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Run this on the machine, within %d minutes. It works once:\n\n", int(time.Until(invite.Expires).Round(time.Minute).Minutes()))
+	fmt.Fprintf(c.out, "  curl -fsSL %s/join.sh | sudo sh -s -- %s\n\n", strings.TrimSuffix(c.URL, "/"), invite.Code)
+	fmt.Fprintf(c.out, "It fetches the ras program from RAS, makes the machine's own token there, and starts its agent as part of %s.\n", *target)
+	return nil
 }
 
 // retire takes a service down everywhere RAS released it.

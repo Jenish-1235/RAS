@@ -7,6 +7,7 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Fleet.Sync`: takes one host's `Report` and returns its `Orders`.
 - `Report`, `Status`, `Orders`, `Order`, `Run`: what a host and RAS say to each other, as JSON.
 - `Network`: the Docker network a service that runs from its manifest joins on its host.
+- `JoinScript(ras)`: what a machine runs to join. It fetches the `ras` program from RAS, checks it against the checksum RAS publishes, and hands over to `ras join` with the one-time code.
 - `Container`: how a service's image runs on a host. `IsImage`: whether a version is an image pinned by its digest.
 - `Handler`: the HTTP endpoint agents sync with. `Builds`: the endpoint they fetch builds from.
 - `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.

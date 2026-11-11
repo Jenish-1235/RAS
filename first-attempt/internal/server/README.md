@@ -7,10 +7,11 @@ The HTTP surface: the JSON API. It holds no rules. Layer: surface.
 - `Server.Actor`: identifies the caller from its bearer token. `cmd/ras` passes it to the MCP handler too.
 - `Server.Write` and `Server.Fail`: a JSON answer, and the API's one error shape, `{"error": {"code", "message"}}`.
 - Reads: `GET /api/state`, `/api/events`, `/api/ledger/verify`, `/api/services/{name}/format`. `?at=` on the first two replays a past moment.
-- Writes: `POST /api/artifacts`, `/api/versions`, `/api/adoptions`, `/api/retirements`, `/api/attachments`, `/api/drills`, `/api/releases`, `/api/releases/{id}/{action}`, `/api/rehearsals`, `/api/grants`, and `DELETE /api/grants/{id}`.
+- Writes: `POST /api/artifacts`, `/api/versions`, `/api/adoptions`, `/api/retirements`, `/api/attachments`, `/api/hosts`, `/api/drills`, `/api/releases`, `/api/releases/{id}/{action}`, `/api/rehearsals`, `/api/grants`, and `DELETE /api/grants/{id}`.
 - The port it declares: `Builds` (`Put`), where an uploaded build goes.
 
 ## Rules
+- `POST /agent/join` is the one write that needs no token: a machine that joins has none yet. It is authorized by a one-time code a person asked for at `POST /api/hosts`. The code is in that answer and nowhere else; RAS keeps its SHA-256. `Codes`, injected by the wiring, makes the code, so this package reads no randomness itself.
 - A handler authenticates the caller, bounds and decodes the input, calls the engine and maps the result. What an actor may do is decided in the engine.
 - Every `/api/` route needs a bearer token whose SHA-256 is a key of the `actors` map. The server never holds a token.
 - A token that is no actor's is handed to `Server.Pipelines`, when it is set: a pipeline proving itself with an ID token from the forge. The reason it returns for a refusal is shown to the caller, so it must only describe a token that was genuine. Every other unknown caller is told nothing but to send a valid token.

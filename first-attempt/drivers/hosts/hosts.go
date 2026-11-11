@@ -446,6 +446,32 @@ func (f *Fleet) online() []string {
 	return ids
 }
 
+// JoinScript is what a machine runs to join: it fetches the ras program
+// from RAS, checks it against the checksum RAS publishes beside it, and
+// hands over to `ras join`, which makes the machine's token on the machine.
+// It takes the one-time join code as its only argument.
+func JoinScript(ras string) []byte {
+	return []byte(strings.ReplaceAll(joinScript, "{ras}", strings.TrimSuffix(ras, "/")))
+}
+
+const joinScript = `#!/bin/sh
+# Served by RAS. Makes this machine one that RAS releases to:
+#   curl -fsSL {ras}/join.sh | sudo sh -s -- CODE
+set -eu
+[ $# -eq 1 ] || { echo "usage: join.sh CODE, with the code that 'ras host add' printed" >&2; exit 2; }
+case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+curl -fsSL --retry 3 -o /usr/local/bin/ras.new "{ras}/cli/ras-linux-$arch"
+want=$(curl -fsSL "{ras}/cli/SHA256SUMS" | awk -v file="ras-linux-$arch" '$2 == file { print $1 }')
+[ -n "$want" ] && [ "$(sha256sum < /usr/local/bin/ras.new | cut -d' ' -f1)" = "$want" ] || {
+  rm -f /usr/local/bin/ras.new
+  echo "the ras program that was fetched does not match its checksum" >&2
+  exit 1
+}
+chmod 755 /usr/local/bin/ras.new
+mv /usr/local/bin/ras.new /usr/local/bin/ras
+exec /usr/local/bin/ras join "{ras}" "$1"
+`
+
 // Builds is the endpoint hosts fetch builds from. It answers only hosts: a
 // build is a company's code.
 func Builds(open func(sha256 string) (io.ReadCloser, error), identify func(*http.Request) (hostID, target string, ok bool)) http.Handler {

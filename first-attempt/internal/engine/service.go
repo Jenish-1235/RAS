@@ -52,6 +52,8 @@ type Ledger interface {
 type Config struct {
 	Services []Service   // the fixed ones; more are attached while it runs
 	Path     []StageSpec // the platform's path: what a service that names none goes through
+	// Machines are the machines the settings name. More join while RAS runs.
+	Machines []Machine
 	// Provides says where each target keeps what services share but RAS
 	// doesn't release, by target and then by name: a database's address.
 	Provides map[string]map[string]string

@@ -21,10 +21,19 @@ import (
 
 const usage = `ras: release any system
 
-Run it
-  ras serve -config ras.json    the real thing
+Set it up
+  ras init -url URL [-gitlab URL] [-stages staging,production]
+                                once, as root, on the machine that will be the RAS server: writes
+                                the settings, makes your token and starts the service
+  ras host add -target STAGE [-name NAME]
+                                prints one line to run on a machine, which makes it one RAS
+                                releases to (needs RAS_URL and RAS_TOKEN)
+
+Run it by hand
+  ras serve -config ras.json    the server
   ras token                     make a token and the hash to put in ras.json
   ras agent -dir /var/lib/ras   on each host of a hosts target (needs RAS_URL and RAS_AGENT_TOKEN)
+  ras join URL CODE             what the line from 'ras host add' runs on the machine
 
 In any repository: what its services are
   ras plan [-dir .]             lists the services it describes, each in a ras.yaml, and shows the
@@ -90,6 +99,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runPlan(ctx, args[1:], out)
 	case "attach":
 		return runAttach(ctx, args[1:], out)
+	case "init":
+		return runInit(ctx, args[1:], out)
+	case "join":
+		return runJoin(ctx, args[1:], out)
 	case "ledger":
 		if len(args) != 3 || args[1] != "verify" {
 			return fmt.Errorf("usage: ras ledger verify FILE")
@@ -100,7 +113,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "Intact: %d events, each one follows the one before it.\nLast event: %s\nKeep that hash somewhere else: it is the only way to tell that events were cut from the end.\n", count, head)
 		return nil
-	case "status", "version", "release", "rehearse", "adopt", "drill", "retire":
+	case "status", "version", "release", "rehearse", "adopt", "drill", "retire", "host":
 		settings, err := config.ClientFromEnv()
 		if err != nil {
 			return err

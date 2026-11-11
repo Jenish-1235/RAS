@@ -7,8 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/Jenish-1235/ras/first-attempt/drivers/hosts"
 	"github.com/Jenish-1235/ras/first-attempt/internal/config"
 	"github.com/Jenish-1235/ras/first-attempt/internal/engine"
+	"github.com/Jenish-1235/ras/first-attempt/internal/manifest"
 )
 
 // client is the command line talking to a running RAS over its API. It
@@ -117,7 +121,7 @@ const (
 func (c client) release(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("release", flag.ContinueOnError)
 	service := flags.String("service", "", "service the build belongs to")
-	dir := flags.String("dir", ".", "the app's folder (a Worker) or the folder to ship (hosts)")
+	dir := flags.String("dir", ".", "the app's folder (a Worker), the folder to ship (hosts), or with -image the repository that holds the service's ras.yaml")
 	image := flags.String("image", "", "for a service that runs as a container: its image, pinned by digest")
 	parts := map[string]string{}
 	flags.Func("part", "another image built with it, as NAME=IMAGE, such as a migration; may be repeated", func(value string) error {
@@ -159,6 +163,9 @@ func (c client) release(ctx context.Context, args []string) error {
 		if len(parts) > 0 {
 			version.Parts = parts
 		}
+		if err := asManifestSays(&version, *dir); err != nil {
+			return err
+		}
 	} else {
 		if len(parts) > 0 {
 			return fmt.Errorf("-part goes with -image: parts are the other images built with a container service")
@@ -177,11 +184,37 @@ func (c client) release(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "%s %s is ready. It releases by hand: `ras release start`.\n", *service, *tag)
 		return nil
 	}
-	fmt.Fprintf(c.out, "Release %s started: %s %s.\n%s/#%s\n", result.Release.ID, *service, *tag, strings.TrimSuffix(c.URL, "/"), result.Release.ID)
+	fmt.Fprintf(c.out, "Release %s started: %s %s.\n", result.Release.ID, *service, *tag)
 	if !*wait {
 		return nil
 	}
 	return c.follow(ctx, result.Release.ID)
+}
+
+// asManifestSays adds to a version what its service's manifest, as of this
+// commit, says about running it: where it listens, and which of its parts
+// every stage runs before or after its traffic. So a changed port is
+// released, and rolled back, with the code that changed it. A service with
+// no manifest under dir is handed over as it is.
+func asManifestSays(v *engine.Version, dir string) error {
+	found, err := manifest.Find(os.DirFS(dir))
+	if err != nil {
+		return err
+	}
+	for _, s := range found {
+		if s.Service != v.Service {
+			continue
+		}
+		v.Listens = &engine.Listens{Port: s.Listens.Port, Health: s.Listens.Health}
+		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
+			if s.Jobs[job].When == manifest.Before {
+				v.Before = append(v.Before, job)
+			} else {
+				v.After = append(v.After, job)
+			}
+		}
+	}
+	return nil
 }
 
 // handOver packs the build in dir the way the service's target takes it,
@@ -240,7 +273,7 @@ func (c client) follow(ctx context.Context, id string) error {
 				return fmt.Errorf("release %s ended %s", id, r.Status)
 			case engine.Paused:
 				// A pipeline can't resume it, so waiting would only hold a runner.
-				return fmt.Errorf("release %s is paused and needs a person: %s/#%s", id, strings.TrimSuffix(c.URL, "/"), id)
+				return fmt.Errorf("release %s is paused and needs a person: `ras status` says why", id)
 			}
 		}
 		select {

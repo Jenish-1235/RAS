@@ -6,12 +6,15 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Fleet`: the hosts of one target. It implements `driver.Driver`, `driver.Meter`, `driver.Preparer` and `driver.Inventory`.
 - `Fleet.Sync`: takes one host's `Report` and returns its `Orders`.
 - `Report`, `Status`, `Orders`, `Order`, `Run`: what a host and RAS say to each other, as JSON.
-- `Fleet.Configure`: tells the fleet how a service runs, as a `Run` in JSON, while RAS runs. It implements `driver.Configurer`.
+- `Network`: the Docker network a service that runs from its manifest joins on its host.
 - `Container`: how a service's image runs on a host. `IsImage`: whether a version is an image pinned by its digest.
 - `Handler`: the HTTP endpoint agents sync with. `Builds`: the endpoint they fetch builds from.
 - `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.
 
 ## Rules
+- A version whose split says how it runs (`driver.Spec`) needs no setting up: it runs as a container on `Network`, its own port published on the port the platform gave the service, with its health asked there, over HTTP when it names a path. During a release each host runs its version the way that version says. A version that says nothing runs as the target's `services` in the settings say.
+- What the newest version said is kept as how the service runs, so a host told to run nothing still knows it has a container to stop.
+- A job of a service the settings don't describe runs on `Network` with no port.
 - `Run.Health` is the address the agent probes: an HTTP URL, healthy when it answers below 400, or `tcp://host:port` for a service that doesn't speak HTTP, healthy when it takes a connection.
 - A split's weight is a share of the online hosts, rounded up, and at least one host when the weight is above zero.
 - Hosts that already have the new version keep it. A step from 25% to 50% adds hosts and never swaps them.

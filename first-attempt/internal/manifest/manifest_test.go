@@ -19,7 +19,6 @@ checks:
         image: redis:7
 listens:
   port: 7070
-  protocol: grpc
 jobs:
   migrate:
     dockerfile: Dockerfile.migrate
@@ -33,7 +32,7 @@ func TestAManifestSaysWhatAServiceIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Service != "cart" || m.Build.Context != "src" || m.Listens.Port != 7070 || m.Listens.Protocol != GRPC {
+	if m.Service != "cart" || m.Build.Context != "src" || m.Listens.Port != 7070 {
 		t.Fatalf("read %+v", m)
 	}
 	if test := m.Checks["test"]; test.Run[0] != "dotnet test" || test.Beside[0].Name != "redis" {
@@ -60,16 +59,15 @@ func TestAManifestThatCannotBeFollowedSaysWhichLineOfItIsWrong(t *testing.T) {
 		t.Fatalf("the least a manifest can say was refused: %v", err)
 	}
 	for content, want := range map[string]string{
-		"service: Cart Service\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 1}\n":              "service:",
-		"service: cart\nlistens: {port: 7070}\n":                                                    "build.dockerfile",
-		"service: cart\nbuild: {dockerfile: Dockerfile}\n":                                          "listens.port",
-		least + "replicas: 3\n":                                                                     "replicas",
-		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, protocol: udp}\n":    "listens.protocol",
-		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, health: /healthz}\n": "listens.health",
-		least + "checks: {test: {image: golang}}\n":                                                 "checks.test",
-		least + "checks: {test: {image: golang, run: [go test], beside: [{name: db}]}}\n":           "checks.test.beside",
-		least + "jobs: {migrate: {dockerfile: Dockerfile.migrate}}\n":                               "jobs.migrate.when",
-		least + "jobs: {migrate: {when: before}}\n":                                                 "jobs.migrate",
+		"service: Cart Service\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 1}\n":             "service:",
+		"service: cart\nlistens: {port: 7070}\n":                                                   "build.dockerfile",
+		"service: cart\nbuild: {dockerfile: Dockerfile}\n":                                         "listens.port",
+		least + "replicas: 3\n":                                                                    "replicas",
+		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, health: healthz}\n": "listens.health",
+		least + "checks: {test: {image: golang}}\n":                                                "checks.test",
+		least + "checks: {test: {image: golang, run: [go test], beside: [{name: db}]}}\n":          "checks.test.beside",
+		least + "jobs: {migrate: {dockerfile: Dockerfile.migrate}}\n":                              "jobs.migrate.when",
+		least + "jobs: {migrate: {when: before}}\n":                                                "jobs.migrate",
 	} {
 		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want it to name %s", content, err, want)

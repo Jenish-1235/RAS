@@ -206,7 +206,7 @@ func (e *Engine) revert(ctx context.Context, r *Release, now time.Time) bool {
 		workload := driver.Workload{Target: st.Target, Service: r.Service}
 		back, summary := driver.Split{}, fmt.Sprintf("%s runs nothing again: %s was the first version there.", capitalize(st.Name), r.Version.Tag)
 		if st.Previous != "" {
-			back, summary = driver.Split{Stable: e.ref(r.Service, st.Previous, st.Target)}, fmt.Sprintf("%s is back on %s.", capitalize(st.Name), st.Previous)
+			back, summary = e.whole(r.Service, st.Previous, st.Target), fmt.Sprintf("%s is back on %s.", capitalize(st.Name), st.Previous)
 		}
 		var kept *driver.Kept
 		stopped := st.Previous == ""
@@ -310,11 +310,29 @@ func (e *Engine) judge(ctx context.Context, r *Release, st *Stage, window time.D
 // split is the traffic a stage should serve at weight. A first deploy has no
 // older version, so the new one is simply what runs.
 func (e *Engine) split(r *Release, st *Stage, weight int) driver.Split {
-	candidate := e.ref(r.Service, r.Version.Tag, st.Target)
 	if st.Previous == "" {
-		return driver.Split{Stable: candidate}
+		return e.whole(r.Service, r.Version.Tag, st.Target)
 	}
-	return driver.Split{Stable: e.ref(r.Service, st.Previous, st.Target), Candidate: candidate, Weight: weight}
+	split := e.whole(r.Service, st.Previous, st.Target)
+	split.Candidate, split.CandidateSpec, split.Weight = e.ref(r.Service, r.Version.Tag, st.Target), e.spec(r.Service, r.Version.Tag), weight
+	return split
+}
+
+// whole is the split that gives one version all of a target's traffic.
+func (e *Engine) whole(service, tag, target string) driver.Split {
+	return driver.Split{Stable: e.ref(service, tag, target), StableSpec: e.spec(service, tag)}
+}
+
+// spec is how a version runs, for a target that has to be told: where its
+// manifest says it listens, on the port the platform gave its service. It
+// says nothing for a version that came without that, or for a service
+// that has no port: such a target was set up by hand.
+func (e *Engine) spec(service, tag string) driver.Spec {
+	v, ok := e.state.version(service, tag)
+	if !ok || v.Listens == nil {
+		return driver.Spec{}
+	}
+	return driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health}
 }
 
 // ref is a target's own name for a version: what RAS got when it uploaded

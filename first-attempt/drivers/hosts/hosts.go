@@ -14,7 +14,6 @@
 package hosts
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -43,6 +42,10 @@ const (
 	Stopped  = "stopped" // ordered to run nothing, and running nothing
 	Done     = "done"    // a job that ran to its end
 )
+
+// Network is the Docker network a service that runs from its manifest joins
+// on its host. Services on one host reach each other there by name.
+const Network = "ras"
 
 // maxTasks bounds how many jobs the fleet remembers the result of.
 const maxTasks = 256
@@ -138,7 +141,7 @@ type Fleet struct {
 	now       func() time.Time
 
 	mu     sync.Mutex
-	runs   map[string]Run // by service
+	runs   map[string]Run // by service: as the settings say, or as its newest version said it runs
 	hosts  map[string]*member
 	splits map[string]driver.Split // by service
 	tasks  map[string]*task        // by job ID
@@ -153,32 +156,33 @@ func New(runs map[string]Run, publicURL string, now func() time.Time) *Fleet {
 	return &Fleet{runs: runs, publicURL: strings.TrimSuffix(publicURL, "/"), now: now, hosts: map[string]*member{}, splits: map[string]driver.Split{}, tasks: map[string]*task{}}
 }
 
-// Configure states how a service runs on the hosts, as a Run in JSON. A
-// service that is running keeps its version and is run the new way from the
-// next time a host switches it.
-func (f *Fleet) Configure(w driver.Workload, how json.RawMessage) error {
-	var run Run
-	decoder := json.NewDecoder(bytes.NewReader(how))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&run); err != nil {
-		return fmt.Errorf("how it runs on a host isn't what RAS reads: %w", err)
+// described is how a version runs when its split says how: a container on
+// the network its host's services share, its own port published on the
+// port the platform gave the service, and its health asked there.
+func described(spec driver.Spec) Run {
+	health := fmt.Sprintf("tcp://127.0.0.1:%d", spec.HostPort)
+	if spec.Health != "" {
+		health = fmt.Sprintf("http://127.0.0.1:%d%s", spec.HostPort, spec.Health)
 	}
-	ways := 0
-	for _, set := range []bool{run.Unit != "", len(run.Command) > 0, run.Container != nil} {
-		if set {
-			ways++
-		}
+	return Run{
+		Container: &Container{Publish: []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, Network: Network},
+		Health:    health,
 	}
+}
+
+// run is how a host runs the version it was assigned: as the split that
+// names the version says, or else as the service is known to run. The
+// caller holds mu.
+func (f *Fleet) run(service, version string) Run {
+	split := f.splits[service]
 	switch {
-	case ways != 1:
-		return errors.New("a service runs on a host one way: as a unit, a command or a container")
-	case run.Health == "":
-		return errors.New("a host needs the service's health address, to tell that a new version answers")
+	case version == "":
+	case version == split.Candidate && split.CandidateSpec.Told():
+		return described(split.CandidateSpec)
+	case version == split.Stable && split.StableSpec.Told():
+		return described(split.StableSpec)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.runs[w.Service] = run
-	return nil
+	return f.runs[service]
 }
 
 // Prepare names a build RAS holds so that a host can fetch it from RAS and
@@ -241,7 +245,7 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 		case host.assigned[service] == "":
 			host.assigned[service] = split.Stable
 		}
-		orders.Services[service] = Order{Version: host.assigned[service], Run: f.runs[service]}
+		orders.Services[service] = Order{Version: host.assigned[service], Run: f.run(service, host.assigned[service])}
 	}
 	return orders
 }
@@ -253,8 +257,16 @@ func (f *Fleet) Apply(_ context.Context, w driver.Workload, s driver.Split) erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	// A version that says how it runs needs no setting up. What the newest
+	// one said is kept as how the service runs, for the day the service is
+	// told to run nothing.
+	for _, spec := range []driver.Spec{s.StableSpec, s.CandidateSpec} {
+		if spec.Told() {
+			f.runs[w.Service] = described(spec)
+		}
+	}
 	if _, ok := f.runs[w.Service]; !ok {
-		return fmt.Errorf("target %s doesn't know how %s runs; attach the service, or add it to the target's services in the settings", w.Target, w.Service)
+		return fmt.Errorf("target %s doesn't know how %s runs: its version came without its manifest, and it isn't in the target's services in the settings", w.Target, w.Service)
 	}
 	online := f.online()
 	if len(online) == 0 {
@@ -309,20 +321,22 @@ func (f *Fleet) Run(_ context.Context, w driver.Workload, job driver.Job) error 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	run, known := f.runs[w.Service]
-	switch {
-	case !known:
-		return fmt.Errorf("target %s doesn't know how %s runs; attach the service, or add it to the target's services in the settings", w.Target, w.Service)
-	case run.Container == nil:
-		return fmt.Errorf("%s doesn't run as a container on %s, and a job is an image run beside one", w.Service, w.Target)
-	case !IsImage(job.Image):
+	// A service the settings don't describe runs from its manifest, and its
+	// first job comes before any version of it has run here.
+	beside := Container{Network: Network}
+	if run, fixed := f.runs[w.Service]; fixed {
+		if run.Container == nil {
+			return fmt.Errorf("%s doesn't run as a container on %s, and a job is an image run beside one", w.Service, w.Target)
+		}
+		beside = *run.Container
+		beside.Publish = nil
+	}
+	if !IsImage(job.Image) {
 		return fmt.Errorf("the %s job's image must be pinned by its digest", job.Name)
 	}
 	t := f.tasks[job.ID]
 	if t == nil {
 		f.forgetFinished()
-		beside := *run.Container
-		beside.Publish = nil
 		t = &task{order: JobOrder{Service: w.Service, Name: job.Name, Image: job.Image, Container: beside}}
 		f.tasks[job.ID] = t
 	}

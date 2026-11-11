@@ -62,21 +62,12 @@ type Beside struct {
 	Env   map[string]string `yaml:"env,omitempty"`
 }
 
-// The protocols a service can say it speaks. They decide how its health is asked.
-const (
-	HTTP = "http"
-	GRPC = "grpc"
-	TCP  = "tcp"
-)
-
 // Listens is where a service answers. Port is the one inside its
 // container: which port of a machine it gets is the platform's business,
 // so two services may both say 8080.
 type Listens struct {
-	Port     int    `yaml:"port"`
-	Protocol string `yaml:"protocol,omitempty"` // http, grpc or tcp; tcp when left out
-	Health   string `yaml:"health,omitempty"`   // http only: the path that answers when the service is healthy
-	Public   bool   `yaml:"public,omitempty"`   // whether it is reached from outside the platform
+	Port   int    `yaml:"port"`
+	Health string `yaml:"health,omitempty"` // the path that answers over HTTP when the service is healthy; without one, taking a connection is enough
 }
 
 // The moments of a stage a job can run at.
@@ -114,10 +105,8 @@ func (m Manifest) validate() error {
 		return errors.New("build.dockerfile: say where the service's Dockerfile is")
 	case m.Listens.Port < 1 || m.Listens.Port > 65535:
 		return errors.New("listens.port: say which port the service answers on inside its container")
-	case !slices.Contains([]string{"", HTTP, GRPC, TCP}, m.Listens.Protocol):
-		return fmt.Errorf("listens.protocol: %q isn't http, grpc or tcp", m.Listens.Protocol)
-	case m.Listens.Health != "" && (m.Listens.Protocol != HTTP || !strings.HasPrefix(m.Listens.Health, "/")):
-		return errors.New("listens.health: it is the path an http service answers on when healthy, such as /healthz")
+	case m.Listens.Health != "" && !strings.HasPrefix(m.Listens.Health, "/"):
+		return errors.New("listens.health: it is the path the service answers on over HTTP when healthy, such as /healthz")
 	}
 	for check, c := range m.Checks {
 		if !name.MatchString(check) || c.Image == "" || len(c.Run) == 0 {

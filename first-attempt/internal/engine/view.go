@@ -206,7 +206,7 @@ func (e *Engine) Reassert(ctx context.Context) error {
 		if !ok {
 			continue // a target that was removed from the settings
 		}
-		split := driver.Split{Stable: e.ref(workload.Service, tag, workload.Target)}
+		split := e.whole(workload.Service, tag, workload.Target)
 		for _, r := range e.state.releases {
 			if i := r.current(); r.Service == workload.Service && (r.Status == Progressing || r.Status == Paused) && i >= 0 {
 				if st := &r.Stages[i]; st.Target == workload.Target && st.Status == StageProgressing && st.weight() > 0 {

@@ -13,16 +13,17 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - `Explanation`: the one sentence about a release that every surface shows.
 - `Error` with a `Kind` (`Invalid`, `Denied`, `NotFound`): a refusal each surface maps to its own answer.
 - Ports it declares: `Ledger` (`Append`, `Events`) and `Builds` (`Has`, `Open`).
-- Ports it calls: `driver.Driver`, `driver.Meter`, and `driver.Preparer`, `driver.Jobs`, `driver.Configurer` and `driver.Inventory` when a driver has them.
+- Ports it calls: `driver.Driver`, `driver.Meter`, and `driver.Preparer`, `driver.Jobs` and `driver.Inventory` when a driver has them.
 
 ## Rules
 - A stage's `Steps` are done in order, and a `Step` is one of two kinds: a job run to its end (`Run`), or a traffic weight the stage moves to and holds at. A job can come before any traffic moves (a migration) or after (a test of the new version).
 - A job step asks the stage's target, through `driver.Jobs`, to run the version's part of that name. It is asked on every tick under one ID, so the job runs once. A job that fails ends the release like a failed check does, and what the job changed stays: going back restores the version, never the database.
-- A service that names no path takes the platform's (`Config.Path`), with the jobs it names in `Before` ahead of each stage's traffic. `Before` with a path of its own is refused.
-- `Attach` records each service as a `service.attached` event, as it was given: its gaps are filled when it is read, so a new platform path reaches every service that takes it at the next start. Attaching again replaces the description. A service in the settings, or one built from another project, can't be attached over.
-- `Attach` checks every service before it attaches any. Only a target's refusal comes later, and the services before that one stay attached.
-- `Service.Run` is how a service runs, in its targets' own words. The engine never reads it: it hands it to each target on the path that is a `driver.Configurer`, when the service is attached and after every start.
-- A version without a part for a job on its service's path is refused when it is handed over, not at the stage.
+- A service that names no path takes the platform's (`Config.Path`).
+- A version brings how it runs with it, from its manifest: where it listens (`Listens`) and which of its parts every stage runs before its traffic (`Before`) and once it has all of it (`After`). A release's stages are its service's path with those jobs around each stage's steps, fixed when the release starts. So a changed port or a new migration is released, and rolled back, with the code.
+- `Attach` records each service as a `service.attached` event, as it was given: its gaps are filled when it is read, so a new platform path reaches every service that takes it at the next start. Attaching again replaces the description. A service in the settings, or one built from another project, can't be attached over. Every service is checked before any is attached.
+- `Attach` gives each service a port of its own on the platform's machines (`Service.Port`, from 20000), recorded with it and kept for good. Whatever port a caller sends is ignored.
+- Every split the engine sends says how its versions run (`driver.Spec`): what the version says about where it listens, on its service's port. It says nothing for a version that came without that or a service with no port, whose target was set up by hand.
+- A version is refused when it is handed over, not at a stage, if a job of its release has no part of that name or would run on a target that can't run jobs.
 - A path whose job steps can't work is refused at startup: a target that can't run jobs, a job that is also a weight, or traffic steps that don't end at 100.
 - A first release on a stage drops every traffic step but the move to 100% and keeps its jobs.
 - State changes only in `(*state).apply`. A command validates, then calls `emit`, which appends one event and applies it. `fold` replays events into a fresh state.

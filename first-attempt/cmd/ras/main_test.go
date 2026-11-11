@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,10 +71,11 @@ func newRAS(t *testing.T) *ras {
 			if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 				t.Error(err)
 			}
-			// Each one takes the platform's path, as the real RAS would say.
-			r.attached = in.Services
+			// Each one takes the platform's path and a port, as the real RAS would say.
+			r.attached = slices.Clone(in.Services)
 			for i := range in.Services {
 				in.Services[i].Path = []engine.StageSpec{{Name: "staging"}, {Name: "production"}}
+				in.Services[i].Port = 20000 + i
 			}
 			if err := json.NewEncoder(w).Encode(in); err != nil {
 				t.Error(err)
@@ -216,6 +218,29 @@ func TestReleaseHandsOverAnImageAndItsPartsUnderATagOfThisJobsOwn(t *testing.T) 
 	}
 }
 
+func TestReleaseSendsWhatTheManifestOfThisCommitSaysAboutRunningTheService(t *testing.T) {
+	server := newRAS(t)
+	dir := reviewed(t)
+	if _, err := say(t, "release", "-service", "api", "-image", pinned, "-part", "migrate="+pinned, "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	v := server.versions[0]
+	if v.Listens == nil || v.Listens.Port != 8080 || !slices.Equal(v.Before, []string{"migrate"}) || len(v.After) != 0 {
+		t.Fatalf("version = %+v, want where the manifest says it listens and its migration before traffic", v)
+	}
+
+	// A manifest that can't be followed stops the release where it is read.
+	if err := os.WriteFile(filepath.Join(dir, "ras.yaml"), []byte("service: api\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := say(t, "release", "-service", "api", "-image", pinned, "-dir", dir); err == nil || !strings.Contains(err.Error(), "ras.yaml: build.dockerfile") {
+		t.Fatalf("got %v, want the release refused with the manifest's fault named", err)
+	}
+	if len(server.versions) != 1 {
+		t.Fatalf("RAS was handed %d versions, want the second never sent", len(server.versions))
+	}
+}
+
 func TestReleaseRefusesWhatCouldChangeAfterItWasTested(t *testing.T) {
 	server := newRAS(t)
 	cases := map[string][]string{
@@ -311,22 +336,13 @@ func TestOnlyTheServicesAPushChangedGetJobs(t *testing.T) {
 
 	t.Setenv("CI_COMMIT_BEFORE_SHA", before)
 	if got := jobs(); got["cart release"] == nil || got["checkout build"] != nil {
-		t.Fatalf("jobs = %v, want the cart released and checkout left alone", keys(got))
+		t.Fatalf("jobs = %v, want the cart released and checkout left alone", slices.Sorted(maps.Keys(got)))
 	}
 	// A first push has no commit before it, so RAS can't tell what changed.
 	t.Setenv("CI_COMMIT_BEFORE_SHA", strings.Repeat("0", 40))
 	if got := jobs(); got["cart release"] == nil || got["checkout release"] == nil {
-		t.Fatalf("jobs = %v, want every service released when what changed can't be told", keys(got))
+		t.Fatalf("jobs = %v, want every service released when what changed can't be told", slices.Sorted(maps.Keys(got)))
 	}
-}
-
-func keys[V any](m map[string]V) []string {
-	var names []string
-	for name := range m {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // lab is a pretend GitLab that holds one project, lab/shop, as number 5.
@@ -379,62 +395,45 @@ func checkout(t *testing.T, f *lab, files map[string]string) string {
 	return dir
 }
 
-// manifestOf is the least a service's manifest can say, and more when given.
-func manifestOf(service string, port int, more string) string {
-	return fmt.Sprintf("service: %s\nbuild: {dockerfile: Dockerfile}\nlistens: {port: %d%s\n", service, port, more)
+// manifestOf is the least a service's manifest can say.
+func manifestOf(service string, port int) string {
+	return fmt.Sprintf("service: %s\nbuild: {dockerfile: Dockerfile}\nlistens: {port: %d}\n", service, port)
 }
 
 func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
-	files := map[string]string{
-		"src/cart/ras.yaml":     manifestOf("cart", 7070, "}"),
-		"src/checkout/ras.yaml": manifestOf("checkout", 5050, "}\njobs: {migrate: {dockerfile: Dockerfile, when: before}}"),
-		"src/frontend/ras.yaml": manifestOf("frontend", 8080, ", protocol: http, health: /healthz}"),
-		"src/ads/ras.yaml":      manifestOf("ads", 9555, "}"),
-		"src/mail/ras.yaml":     manifestOf("mail", 9555, "}"),
-		"src/search/ras.yaml":   manifestOf("search", 9200, "}\njobs: {smoke: {dockerfile: Dockerfile, when: after}}"),
+	dir := checkout(t, hub, map[string]string{
+		// Two services that listen on the same port are no trouble: each
+		// gets a port of its own on a machine.
+		"src/cart/ras.yaml":   manifestOf("cart", 8080),
+		"src/cart/Dockerfile": "FROM scratch\n",
+		"src/mail/ras.yaml":   manifestOf("mail", 8080),
+		"src/mail/Dockerfile": "FROM scratch\n",
 		// A folder that says nothing about itself is not a service.
 		"src/loadgenerator/Dockerfile": "FROM scratch\n",
-	}
-	for _, service := range []string{"cart", "checkout", "frontend", "ads", "mail", "search"} {
-		files["src/"+service+"/Dockerfile"] = "FROM scratch\n"
-	}
-	dir := checkout(t, hub, files)
+	})
 
 	said, err := say(t, "attach", "-dir", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byName := map[string]engine.Service{}
+	var names []string
 	for _, s := range server.attached {
-		byName[s.Name] = s
-		if s.Origin == nil || *s.Origin != (engine.Origin{ID: "5", Path: "lab/shop"}) {
-			t.Errorf("%s is built from %+v, want project 5, lab/shop", s.Name, s.Origin)
+		names = append(names, s.Name)
+		if s.Origin == nil || *s.Origin != (engine.Origin{ID: "5", Path: "lab/shop"}) || s.Port != 0 || len(s.Path) != 0 {
+			t.Errorf("RAS was told %+v, want only the service's name and the project it is built from", s)
 		}
 	}
-	if len(byName) != 3 {
-		t.Fatalf("RAS was told of %v, want cart, checkout and frontend", keys(byName))
+	if !slices.Equal(names, []string{"cart", "mail"}) {
+		t.Fatalf("RAS was told of %v, want cart and mail", names)
 	}
-	if got := string(byName["cart"].Run); !strings.Contains(got, `"7070:7070"`) || !strings.Contains(got, `"tcp://127.0.0.1:7070"`) {
-		t.Errorf("cart runs as %s, want its port published and probed", got)
-	}
-	if got := byName["checkout"].Before; !slices.Equal(got, []string{"migrate"}) {
-		t.Errorf("checkout runs %v before its traffic, want its migration", got)
-	}
-	if got := string(byName["frontend"].Run); !strings.Contains(got, `"http://127.0.0.1:8080/healthz"`) {
-		t.Errorf("frontend runs as %s, want the health path its manifest names", got)
-	}
-
 	if hub.settings["ci_config_path"] != server.URL+"/forge/gitlab/pipeline.yml" {
 		t.Errorf("the project was set to %v, want RAS's pipeline", hub.settings)
 	}
-	for _, want := range []string{"Attached lab/shop to RAS: 3 services, released along staging, production.", "listens on 7070", "runs migrate before each stage's traffic", "ads, mail all listen on 9555", "its smoke job runs after", "pipeline is now RAS's"} {
+	for _, want := range []string{"Attached lab/shop to RAS: 2 services, released along staging, production.", "reached on port 20000 of each machine", "reached on port 20001", "pipeline is now RAS's"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("it said:\n%s\nwant it to say %q", said, want)
 		}
-	}
-	if strings.Contains(said, "loadgenerator") {
-		t.Errorf("it said:\n%s\nwant nothing about a folder with no manifest", said)
 	}
 	for _, sent := range server.tokens {
 		if strings.Contains(sent, "forge-token") {

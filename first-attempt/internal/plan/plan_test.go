@@ -38,7 +38,7 @@ func TestAPlainPythonServiceIsCheckedWithPythonsOwnTools(t *testing.T) {
 	if test := step(t, p, "test"); test.Image != "python:3.13-slim" || test.Commands[len(test.Commands)-1] != "python -m unittest" {
 		t.Fatalf("test = %+v, want unittest on Python 3.13", test)
 	}
-	if p.Build == nil || p.Build.Kind != "image" || len(p.Unknown) != 0 {
+	if p.Build == nil || len(p.Unknown) != 0 {
 		t.Fatalf("build = %+v, unknown = %v; want an image build and nothing unknown", p.Build, p.Unknown)
 	}
 }
@@ -148,34 +148,19 @@ func Open(t *testing.T) *sql.DB {
 }
 `
 
-func TestTestsThatSkipWithoutASettingAreNotTrustedUntilTheRepositoryAnswers(t *testing.T) {
+func TestSettingsTheProjectsOwnTestsSkipWithoutAreFound(t *testing.T) {
 	files := map[string]string{"go.mod": "module x\ngo 1.26\n", "Dockerfile": "", "internal/pgtest/pgtest.go": skipping,
 		"internal/home.go":       "package x\nvar home = os.Getenv(\"HOME\")\n",
 		"vendor/lib/lib_test.go": "package lib\nfunc T(t *testing.T) { if os.Getenv(\"VENDORED\") == \"\" { t.Skip() } }\n",
 	}
-	blocked := step(t, Read(repo(files)), "test")
-	if !strings.Contains(blocked.Blocked, "TEST_DATABASE_URL") || !strings.Contains(blocked.Blocked, ".ras.json") {
-		t.Fatalf("blocked = %q, want the setting named and where to answer", blocked.Blocked)
+	test := step(t, Read(repo(files)), "test")
+	if len(test.Skips) != 1 || test.Skips[0] != "TEST_DATABASE_URL" {
+		t.Fatalf("the tests skip without %v, want only the setting the project's own tests skip without", test.Skips)
 	}
-	if strings.Contains(blocked.Blocked, "HOME") || strings.Contains(blocked.Blocked, "VENDORED") {
-		t.Fatalf("blocked = %q, want only a setting the project's own tests skip without", blocked.Blocked)
-	}
-
-	files[".ras.json"] = `{"test": {"env": {"TEST_DATABASE_URL": "postgres://app:app@postgres:5432/app"},
-		"beside": [{"name": "postgres", "image": "postgres:17-alpine", "env": {"POSTGRES_USER": "app"}}]}}`
-	answered := step(t, Read(repo(files)), "test")
-	if answered.Blocked != "" || answered.Env["TEST_DATABASE_URL"] == "" || len(answered.Beside) != 1 || answered.Beside[0].Image != "postgres:17-alpine" {
-		t.Fatalf("test = %+v, want it trusted, with the setting and the database beside it", answered)
-	}
-	if lint := step(t, Read(repo(files)), "lint"); len(lint.Beside) != 0 || len(lint.Env) != 0 {
-		t.Fatalf("lint = %+v, want what tests need given to tests only", lint)
-	}
-}
-
-func TestAnAnswerFileThatIsNotJSONIsSaidAndIgnored(t *testing.T) {
-	p := Read(repo(map[string]string{"go.mod": "module x\ngo 1.26\n", "Dockerfile": "", ".ras.json": "{test:"}))
-	if len(p.Unknown) != 1 || !strings.Contains(p.Unknown[0], ".ras.json isn't valid JSON") {
-		t.Fatalf("unknown = %v, want the broken file said", p.Unknown)
+	// The draft asks for it: a test that skips passes.
+	asks := strings.Join(Drafts(repo(files), "x")[0].Asks, "\n")
+	if !strings.Contains(asks, "checks.test: its tests read TEST_DATABASE_URL and skip without it") {
+		t.Fatalf("the draft asks:\n%s\nwant the setting asked for under the test's env", asks)
 	}
 }
 

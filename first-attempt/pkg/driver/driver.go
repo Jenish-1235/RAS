@@ -7,7 +7,6 @@ package driver
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"time"
 )
@@ -72,11 +71,30 @@ type Workload struct {
 // An empty split, with no Stable either, means the workload should not run:
 // it is what a first version that failed leaves behind.
 // Versions are the target's own identifiers (for Workers, a version ID).
+//
+// StableSpec and CandidateSpec say how each of the two versions runs, for a
+// target that has to be told. They travel with the split, so a version and
+// the way it runs can never be stated apart.
 type Split struct {
-	Stable    string
-	Candidate string
-	Weight    int
+	Stable        string
+	Candidate     string
+	Weight        int
+	StableSpec    Spec
+	CandidateSpec Spec
 }
+
+// Spec is how one version of a service runs, for a target made of machines.
+// It is what the service's manifest says, with the port the platform gave
+// the service. A zero Spec says nothing: the target runs the version the
+// way it was set up to.
+type Spec struct {
+	Port     int    // the port the version answers on inside its container
+	HostPort int    // the port of each machine the platform gave the service
+	Health   string // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
+}
+
+// Told reports whether the spec says how the version runs.
+func (s Spec) Told() bool { return s.Port != 0 && s.HostPort != 0 }
 
 // Job is something a target runs to its end for a release: a migration
 // before the new version starts, a test after it has.
@@ -95,17 +113,6 @@ type Job struct {
 // machine of it: what a job changes is usually shared.
 type Jobs interface {
 	Run(ctx context.Context, w Workload, job Job) error
-}
-
-// Configurer is implemented by targets that must be told how a service runs
-// there before they can run it: a group of hosts needs its ports and its
-// settings file, where a platform that only shifts traffic needs nothing.
-//
-// Configure states how the workload runs, in the target's own words, so
-// calling it again replaces what was said before. It refuses a description
-// it can't follow and says what is wrong with it, and then nothing changes.
-type Configurer interface {
-	Configure(w Workload, how json.RawMessage) error
 }
 
 // Driver sets a workload's traffic split.

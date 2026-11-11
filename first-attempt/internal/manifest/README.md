@@ -27,4 +27,4 @@ Reads the file in which a service says what it is: `ras.yaml`, in the service's 
 ## Gotchas
 - Hidden folders, `node_modules`, `vendor`, `third_party` and `testdata` are not searched, and nothing deeper than six folders is.
 - A manifest larger than 64 KB is refused.
-- `Health` is for `http` only. A `grpc` or `tcp` service is healthy when it takes a connection.
+- A service with no `Health` path is healthy when it takes a connection, which is all that can be asked of one that doesn't speak HTTP.

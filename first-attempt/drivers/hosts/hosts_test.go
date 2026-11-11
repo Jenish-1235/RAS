@@ -224,42 +224,64 @@ func TestAJobNeedsAContainerServiceAnImagePinnedByDigestAndAHost(t *testing.T) {
 	}
 }
 
-func TestAFleetCanBeToldHowAServiceRunsWhileItRuns(t *testing.T) {
+func TestAVersionThatSaysHowItRunsNeedsNoSettingUp(t *testing.T) {
 	f := newFleet()
 	cart := driver.Workload{Target: "vms", Service: "cart"}
 	f.Sync("a", Report{})
 	if err := f.Apply(context.Background(), cart, driver.Split{Stable: "v1"}); err == nil || !strings.Contains(err.Error(), "doesn't know how cart runs") {
-		t.Fatalf("a service nobody described was applied: %v", err)
+		t.Fatalf("a version that says nothing, of a service nobody set up, was applied: %v", err)
 	}
 
-	how := `{"container": {"publish": ["7070:7070"], "network": "shop"}, "health": "tcp://127.0.0.1:7070"}`
-	if err := f.Configure(cart, []byte(how)); err != nil {
-		t.Fatal(err)
-	}
+	said := driver.Spec{Port: 8080, HostPort: 20000}
 	var pending *driver.Pending
-	if err := f.Apply(context.Background(), cart, driver.Split{Stable: "v1"}); !errors.As(err, &pending) {
-		t.Fatalf("a described service wasn't taken: %v", err)
+	if err := f.Apply(context.Background(), cart, driver.Split{Stable: "v1", StableSpec: said}); !errors.As(err, &pending) {
+		t.Fatalf("a version that says how it runs wasn't taken: %v", err)
 	}
 	order := f.Sync("a", Report{}).Services["cart"]
-	if order.Version != "v1" || order.Container == nil || order.Container.Network != "shop" || order.Health != "tcp://127.0.0.1:7070" {
-		t.Fatalf("the host was ordered %+v", order)
+	if order.Version != "v1" || order.Container == nil || order.Container.Publish[0] != "20000:8080" || order.Container.Network != Network || order.Health != "tcp://127.0.0.1:20000" {
+		t.Fatalf("the host was ordered %+v, want its own port published on the platform's and probed there", order)
+	}
+
+	// Told to run nothing, the host is still told it was a container.
+	if err := f.Apply(context.Background(), cart, driver.Split{}); !errors.As(err, &pending) {
+		t.Fatal(err)
+	}
+	if order := f.Sync("a", Report{}).Services["cart"]; order.Version != "" || order.Container == nil {
+		t.Fatalf("the host was ordered %+v, want nothing to run and a container to stop", order)
 	}
 }
 
-func TestAFleetRefusesADescriptionItCannotFollow(t *testing.T) {
+func TestEachHostRunsItsVersionTheWayThatVersionSays(t *testing.T) {
 	f := newFleet()
-	api := driver.Workload{Target: "vms", Service: "api"}
-	for how, why := range map[string]string{
-		`{"unit": "api.service", "container": {}, "health": "http://127.0.0.1/"}`: "one way",
-		`{"health": "http://127.0.0.1/"}`:                                         "one way",
-		`{"unit": "api.service"}`:                                                 "health address",
-		`{"unit": "api.service", "health": "http://127.0.0.1/", "replicas": 3}`:   "replicas",
-		`not json`: "isn't what RAS reads",
-	} {
-		if err := f.Configure(api, []byte(how)); err == nil || !strings.Contains(err.Error(), why) {
-			t.Errorf("%s: got %v, want a refusal about %q", how, err, why)
-		}
+	cart := driver.Workload{Target: "vms", Service: "cart"}
+	old, changed := driver.Spec{Port: 8080, HostPort: 20000}, driver.Spec{Port: 9090, HostPort: 20000, Health: "/healthz"}
+	f.Sync("a", Report{})
+	f.Sync("b", Report{})
+	_ = f.Apply(context.Background(), cart, driver.Split{Stable: "v1", StableSpec: old})
+	_ = f.Apply(context.Background(), cart, driver.Split{Stable: "v1", StableSpec: old, Candidate: "v2", CandidateSpec: changed, Weight: 50})
+
+	orders := map[string]Order{}
+	for _, host := range []string{"a", "b"} {
+		order := f.Sync(host, Report{}).Services["cart"]
+		orders[order.Version] = order
 	}
-	// A refusal changes nothing: the service still runs as it did.
-	f.settle(t, driver.Split{Stable: "v1"}, "a")
+	if got := orders["v1"]; got.Container.Publish[0] != "20000:8080" || got.Health != "tcp://127.0.0.1:20000" {
+		t.Fatalf("the host on the old version was ordered %+v, want the old version's way", got)
+	}
+	if got := orders["v2"]; got.Container.Publish[0] != "20000:9090" || got.Health != "http://127.0.0.1:20000/healthz" {
+		t.Fatalf("the host on the new version was ordered %+v, want the new version's way", got)
+	}
+}
+
+func TestAJobOfAServiceNobodySetUpRunsOnTheSharedNetwork(t *testing.T) {
+	f := newFleet()
+	f.Sync("a", Report{})
+	var pending *driver.Pending
+	if err := f.Run(context.Background(), driver.Workload{Target: "vms", Service: "cart"}, driver.Job{ID: "1", Name: "migrate", Image: migration}); !errors.As(err, &pending) {
+		t.Fatalf("a first job, before any version ran: %v", err)
+	}
+	job := f.Sync("a", Report{}).Jobs["1"]
+	if job.Container.Network != Network || len(job.Container.Publish) != 0 {
+		t.Fatalf("the job was ordered %+v, want the shared network and no port", job)
+	}
 }

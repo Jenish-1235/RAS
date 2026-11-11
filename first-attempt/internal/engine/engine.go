@@ -7,7 +7,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -34,21 +33,10 @@ func (s Step) hold() time.Duration { return time.Duration(s.HoldSeconds) * time.
 // isJob reports whether the step runs a job. Otherwise it moves traffic.
 func (s Step) isJob() bool { return s.Run != "" }
 
-// missingPart returns the first job on the path that v has no part for, and
-// the stage that runs it. A release must never find that out at a stage.
-func (s Service) missingPart(v Version) (job, stage string) {
-	for _, st := range s.Path {
-		for _, step := range st.Steps {
-			if step.isJob() && v.Parts[step.Run] == "" {
-				return step.Run, st.Name
-			}
-		}
-	}
-	return "", ""
-}
-
-// jobName is what a job may be called. It is also the name of a version's part.
-var jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+// shortName is what a job or an attached service may be called. A job's
+// name is also the name of a version's part, and a service's becomes part
+// of an image's and a container's name.
+var shortName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
 // StageSpec is one stop on a service's path: a target, how traffic moves
 // there, what must stay healthy, and what has to happen before it starts.
@@ -71,14 +59,13 @@ type Service struct {
 	Owner     string      `json:"owner,omitempty"`
 	ReleaseOn string      `json:"releaseOn,omitempty"` // "push" (the default) or "manual"
 	Path      []StageSpec `json:"path,omitempty"`      // the platform's path when left out
-	// Before names the jobs every stage runs before it moves traffic, such
-	// as "migrate". It is for a service that takes the platform's path: one
-	// with a path of its own puts its jobs in its steps.
-	Before []string        `json:"before,omitempty"`
-	Run    json.RawMessage `json:"run,omitempty"`    // how it runs, in its targets' own words; the engine only passes it on
-	Origin *Origin         `json:"origin,omitempty"` // the project it is built from, when a forge builds it
-	SLO    *Objective      `json:"slo,omitempty"`    // what the service promises; measured on the last stage
-	Drill  *DrillSpec      `json:"drill,omitempty"`  // how to make a build misbehave on purpose
+	Origin    *Origin     `json:"origin,omitempty"`    // the project it is built from, when a forge builds it
+	// Port is the port of every machine the platform gave the service when
+	// it was attached. Two services never share one, so both may listen on
+	// 8080 inside their containers.
+	Port  int        `json:"port,omitempty"`
+	SLO   *Objective `json:"slo,omitempty"`   // what the service promises; measured on the last stage
+	Drill *DrillSpec `json:"drill,omitempty"` // how to make a build misbehave on purpose
 }
 
 // Origin is the forge project a service is built from. That project's
@@ -106,10 +93,19 @@ type Version struct {
 	Ref      string            `json:"ref,omitempty"`      // the same name on every target; defaults to Tag
 	Refs     map[string]string `json:"refs,omitempty"`     // by target: the name RAS got when it uploaded the build there
 	Parts    map[string]string `json:"parts,omitempty"`    // what else was built with it, by name: a migration's image
+	Listens  *Listens          `json:"listens,omitempty"`  // where it answers, as its manifest says; nil when its target was set up by hand
+	Before   []string          `json:"before,omitempty"`   // its parts that every stage runs before it moves traffic: a migration
+	After    []string          `json:"after,omitempty"`    // its parts that every stage runs once it has all the traffic: a test
 	Env      map[string]string `json:"env,omitempty"`      // settings overridden in this build; a drill's faults
 	Drill    bool              `json:"drill,omitempty"`    // deliberately broken, to prove the path catches it
 	PushedAt time.Time         `json:"pushedAt"`
 	PushedBy string            `json:"pushedBy"`
+}
+
+// Listens is where a version answers, inside its container.
+type Listens struct {
+	Port   int    `json:"port"`
+	Health string `json:"health,omitempty"` // the path that answers over HTTP when it is healthy
 }
 
 // Status is where a release stands.
@@ -205,18 +201,14 @@ type Proof struct {
 }
 
 // withDefaults fills in what a service left out, so the least a service has
-// to say is its name. One without a path takes the platform's, with its
-// Before jobs ahead of each stage's traffic. Applying it twice changes nothing.
+// to say is its name. One without a path takes the platform's. Applying it
+// twice changes nothing.
 func (s Service) withDefaults(platform []StageSpec, hasMeter func(target string) bool) Service {
 	if s.ReleaseOn == "" {
 		s.ReleaseOn = "push"
 	}
-	var before []Step
 	if len(s.Path) == 0 {
 		s.Path = platform
-		for _, job := range s.Before {
-			before = append(before, Step{Run: job})
-		}
 	}
 	s.Path = slices.Clone(s.Path)
 	for i := range s.Path {
@@ -224,7 +216,6 @@ func (s Service) withDefaults(platform []StageSpec, hasMeter func(target string)
 		if len(st.Steps) == 0 {
 			st.Steps = []Step{{Weight: 10, HoldSeconds: 300}, {Weight: 50, HoldSeconds: 300}, {Weight: 100, HoldSeconds: 300}}
 		}
-		st.Steps = append(slices.Clone(before), st.Steps...)
 		switch {
 		case st.Checks != nil:
 		case hasMeter(st.Target):
@@ -260,7 +251,7 @@ func (s Service) validate(hasDriver, hasMeter, runsJobs func(target string) bool
 		for _, step := range st.Steps {
 			if step.isJob() {
 				switch {
-				case !jobName.MatchString(step.Run) || step.Weight != 0 || step.HoldSeconds != 0:
+				case !shortName.MatchString(step.Run) || step.Weight != 0 || step.HoldSeconds != 0:
 					return fmt.Errorf("%s: a step that runs a job has only its name, such as {\"run\": \"migrate\"}", where)
 				case !runsJobs(st.Target):
 					return fmt.Errorf("%s: target %s can't run jobs, so the %s job can't run there", where, st.Target, step.Run)
@@ -293,11 +284,13 @@ func (s Service) validate(hasDriver, hasMeter, runsJobs func(target string) bool
 	return nil
 }
 
-// plan turns a service's path into the stages of a new release. A drill runs
-// only where the path says drills run, or on the first stage.
-func (s Service) plan(drill bool) []Stage {
+// plan turns a service's path into the stages of a release of v. A drill
+// runs only where the path says drills run, or on the first stage. Every
+// stage runs the version's own jobs: those it names before, ahead of the
+// stage's steps, and those it names after, behind them.
+func (s Service) plan(v Version) []Stage {
 	specs := s.Path
-	if drill {
+	if v.Drill {
 		specs = nil
 		for _, st := range s.Path {
 			if st.Drill {
@@ -310,10 +303,20 @@ func (s Service) plan(drill bool) []Stage {
 	}
 	stages := make([]Stage, len(specs))
 	for i, spec := range specs {
-		if drill {
+		if v.Drill {
 			spec.Approval, spec.SoakSeconds = false, 0
 		}
+		spec.Steps = slices.Concat(jobs(v.Before), spec.Steps, jobs(v.After))
 		stages[i] = Stage{StageSpec: spec, Status: StagePending}
 	}
 	return stages
+}
+
+// jobs are the steps that run the named jobs, in order.
+func jobs(names []string) []Step {
+	steps := make([]Step, len(names))
+	for i, name := range names {
+		steps[i] = Step{Run: name}
+	}
+	return steps
 }

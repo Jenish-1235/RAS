@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -124,8 +125,8 @@ func describe(out io.Writer, found []manifest.Located) {
 	}
 	fmt.Fprintf(out, "This repository describes %s.\n\n", count(len(found), "service"))
 	for _, s := range found {
-		does := append(sortedNames(s.Checks), "build")
-		for _, job := range sortedNames(s.Jobs) {
+		does := append(slices.Sorted(maps.Keys(s.Checks)), "build")
+		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
 			does = append(does, fmt.Sprintf("%s (%s traffic)", job, s.Jobs[job].When))
 		}
 		fmt.Fprintf(out, "  %-22s %-34s %s; listens on %d\n", s.Service, filepath.Join(s.Dir, manifest.File), strings.Join(does, ", "), s.Listens.Port)
@@ -197,14 +198,4 @@ func notes(out io.Writer, title string, lines []string) {
 // said about it.
 func indent(text string) string {
 	return "    " + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n    ") + "\n"
-}
-
-// sortedNames returns a map's names in order.
-func sortedNames[V any](named map[string]V) []string {
-	names := make([]string, 0, len(named))
-	for name := range named {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }

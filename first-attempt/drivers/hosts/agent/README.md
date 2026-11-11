@@ -15,6 +15,8 @@ The program on each host of a hosts target. It syncs with RAS once a second and 
 - A download whose SHA-256 differs from the one in the version is refused and never unpacked.
 - A container switch is: `Containers.Pull` the image by its digest, `Containers.Replace` the container named `ras-<service>`, then the same wait for the health URL. The old image stays on the host, so going back needs no download.
 - `Docker` checks the service name, port mappings, folder mappings, network and settings file before it runs anything, so no value can be read as an option. It starts containers with `--restart unless-stopped` and labels them `ras.version`.
+- A container on a network is given its service's name there (`--network-alias`), so the other services on the host reach it by name. A job's container is not: a job must never be sent a service's traffic. A network the host doesn't have yet is made.
+- A service that names no settings file gets `/etc/ras/<service>.env` when the host keeps one. A person puts it there, and it never passes through RAS.
 - A job in `Orders.Jobs` is run once: its image is pulled and `Containers.Finish` runs it to its end in a container named `ras-<service>-<job>`, which is removed afterwards. How it ended is reported on every sync, with the last line it printed when it failed, until RAS stops ordering it. A job never touches the service's own container.
 - `extract` refuses a name that would land outside the release and anything that is not a plain file or folder. It stops at 8 GB unpacked.
 - A release lives at `<dir>/<service>/releases/<first 16 hex of its SHA-256>`. One already on disk is reused, so going back needs no download.

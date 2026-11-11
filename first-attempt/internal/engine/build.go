@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Jenish-1235/ras/first-attempt/internal/policy"
@@ -45,7 +46,7 @@ func (e *Engine) drillBuild(service string) (Version, error) {
 	if svc.Drill == nil || len(svc.Drill.Env) == 0 {
 		return Version{}, invalid("%s doesn't say how to break a build. Give the service a drill with the settings to override, or push a broken build with -drill.", service)
 	}
-	stage := svc.plan(true)[0]
+	stage := svc.plan(Version{Drill: true})[0]
 	tag := e.state.live[driver.Workload{Target: stage.Target, Service: service}]
 	running, _ := e.state.version(service, tag)
 	if running.Artifact == "" {
@@ -60,6 +61,7 @@ func (e *Engine) drillBuild(service string) (Version, error) {
 	return Version{
 		Service: service, Tag: fmt.Sprintf("%s-drill.%d", tag, drills), Commit: running.Commit,
 		Artifact: running.Artifact, Parts: running.Parts, Env: svc.Drill.Env, Drill: true,
+		Listens: running.Listens, Before: running.Before, After: running.After,
 	}, nil
 }
 
@@ -123,11 +125,25 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	if _, exists := e.state.version(v.Service, v.Tag); exists {
 		return nil, invalid("%s %s was already pushed. Versions never change; push a new tag.", v.Service, v.Tag)
 	}
-	if job, stage := svc.missingPart(v); job != "" {
-		return nil, invalid("%s runs the %s job, and this version came without a part named %s. Hand it over with the build: -part %s=IMAGE.", capitalize(stage), job, job, job)
-	}
-	if len(v.Parts) > maxParts {
+	if len(v.Parts) > maxParts || len(v.Before)+len(v.After) > maxParts {
 		return nil, invalid("A version has at most %d parts.", maxParts)
+	}
+	if l := v.Listens; l != nil && (l.Port < 1 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && !strings.HasPrefix(l.Health, "/"))) {
+		return nil, invalid("A version that says where it listens needs a port, and its health is a path such as /healthz.")
+	}
+	// A release must never find out at a stage that it can't run one of its jobs.
+	for _, st := range svc.plan(v) {
+		for _, step := range st.Steps {
+			switch {
+			case !step.isJob():
+			case !shortName.MatchString(step.Run):
+				return nil, invalid("%q can't be a job's name.", step.Run)
+			case v.Parts[step.Run] == "":
+				return nil, invalid("%s runs the %s job, and this version came without a part named %s. Hand it over with the build: -part %s=IMAGE.", capitalize(st.Name), step.Run, step.Run, step.Run)
+			case !e.runsJobs(st.Target):
+				return nil, invalid("%s can't run jobs, so the %s job can't run there.", capitalize(st.Name), step.Run)
+			}
+		}
 	}
 	for name, ref := range v.Parts {
 		if name == "" || len(name) > maxTag || ref == "" || len(ref) > maxRef {
@@ -149,7 +165,7 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	}
 
 	var targets []string
-	for _, st := range svc.plan(v.Drill) {
+	for _, st := range svc.plan(v) {
 		running := e.state.live[driver.Workload{Target: st.Target, Service: svc.Name}] != ""
 		if v.Drill && !running {
 			return nil, invalid("A drill needs a version already running on %s to fall back to.", st.Name)

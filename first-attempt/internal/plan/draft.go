@@ -49,16 +49,14 @@ func draft(s Service) Draft {
 	d := Draft{Dir: s.Dir, Manifest: manifest.Manifest{Service: s.Name}, Asks: s.Plan.Unknown}
 	for _, step := range s.Plan.Steps {
 		name := strings.ReplaceAll(step.Name, " ", "-")
-		check := manifest.Check{Image: step.Image, Run: step.Commands, Env: step.Env}
-		for _, b := range step.Beside {
-			check.Beside = append(check.Beside, manifest.Beside{Name: b.Name, Image: b.Image, Env: b.Env})
-		}
+		check := manifest.Check{Image: step.Image, Run: step.Commands}
 		if d.Manifest.Checks == nil {
 			d.Manifest.Checks = map[string]manifest.Check{}
 		}
 		d.Manifest.Checks[name] = check
 		d.Guessed = append(d.Guessed, fmt.Sprintf("checks.%s: %s", name, step.Why))
-		if step.Blocked != "" {
+		// A test that skips passes, and nobody should call that tested.
+		if len(step.Skips) > 0 {
 			d.Asks = append(d.Asks, fmt.Sprintf("checks.%s: its tests read %s and skip without it, and a test that skips passes. Give it under env, and what the tests need next to them under beside.", name, strings.Join(step.Skips, " and ")))
 		}
 	}

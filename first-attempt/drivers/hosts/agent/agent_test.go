@@ -585,3 +585,23 @@ func TestAServiceThatDoesNotSpeakHTTPIsHealthyWhenItTakesAConnection(t *testing.
 		t.Fatal("a port nothing listens on was reported as healthy")
 	}
 }
+
+func TestAServiceGetsTheSettingsFileItsHostKeepsForIt(t *testing.T) {
+	dir := t.TempDir()
+	kept := filepath.Join(dir, "cart.env")
+	if err := os.WriteFile(kept, []byte("REDIS_ADDR=redis:6379\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docker := Docker{Settings: dir}
+	for service, want := range map[string]string{"cart": "--env-file " + kept, "mail": ""} {
+		args, err := docker.surroundings(context.Background(), service, hosts.Container{})
+		if got := strings.Join(args, " "); err != nil || got != want {
+			t.Errorf("%s is started with %q, %v; want %q", service, got, err, want)
+		}
+	}
+	// A service set up by hand names its own file, and that one is used.
+	args, err := docker.surroundings(context.Background(), "cart", hosts.Container{EnvFile: "/etc/shop/cart.env"})
+	if got := strings.Join(args, " "); err != nil || got != "--env-file /etc/shop/cart.env" {
+		t.Errorf("cart is started with %q, %v; want the file it names", got, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -74,7 +75,9 @@ func (u unit) title(what string) string { return u.service.Service + " " + what 
 // once they pass, then the hand-over once it is built.
 func (u unit) addTo(pipeline job) {
 	checks := []string{}
-	for _, name := range sorted(u.service.Checks) {
+	// In the order of their names, so the same manifest always makes the
+	// same pipeline.
+	for _, name := range slices.Sorted(maps.Keys(u.service.Checks)) {
 		pipeline[u.title(name)] = u.check(u.service.Checks[name])
 		checks = append(checks, u.title(name))
 	}
@@ -129,7 +132,7 @@ type image struct {
 func (u unit) images() []image {
 	s := u.service
 	all := []image{{under: s.Service, dockerfile: s.Dockerfile(), context: s.Context()}}
-	for _, name := range sorted(s.Jobs) {
+	for _, name := range slices.Sorted(maps.Keys(s.Jobs)) {
 		all = append(all, image{under: path.Join(s.Service, name), job: name, dockerfile: s.JobDockerfile(name), context: s.Context()})
 	}
 	return all
@@ -193,17 +196,6 @@ func (u unit) handOver() job {
 			release + " -wait",
 		},
 	}
-}
-
-// sorted returns a map's names in order, so the same manifest always makes
-// the same pipeline.
-func sorted[V any](named map[string]V) []string {
-	names := make([]string, 0, len(named))
-	for name := range named {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // Entry is the one pipeline every attached project shares. A project whose

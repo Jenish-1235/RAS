@@ -114,8 +114,9 @@ checks:
     run: [dotnet test]
 listens:
   port: 7070                      # inside the container
+  health: /healthz                # leave out for a service that doesn't speak HTTP
 jobs:
-  migrate: { dockerfile: Dockerfile.migrate, when: before }
+  migrate: { dockerfile: Dockerfile.migrate, when: before }   # or after, for a test of the new version
 ```
 
 `ras plan -write` drafts it from the code for every service that has none, and lists what it guessed and what it couldn't tell. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
@@ -141,9 +142,9 @@ export GITLAB_TOKEN=…                                # yours: api scope, Maint
 ras attach
 ```
 
-Every service the repository describes takes the path above. The project's pipeline becomes RAS's, so the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
+Every service the repository describes takes the path above, and RAS gives each a port of its own on the machines, from 20000, which it keeps for good. So ten services can all listen on 8080 inside their containers. The project's pipeline becomes RAS's, and the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
 
-Today each service's port is published on the machine under the same number, so `ras attach` leaves out services of one repository that listen on the same port, and says so.
+Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name. Its settings and secrets are the file `/etc/ras/<service>.env` on the host, when there is one: they never pass through RAS.
 
 Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
 

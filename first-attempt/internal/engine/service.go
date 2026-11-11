@@ -22,6 +22,7 @@ const (
 	maxRef    = 1024
 	maxReason = 500
 	maxParts  = 8
+	maxHealth = 200
 	// maxApplyFailures is how many times in a row a target may refuse a
 	// forward step before the release pauses for a person.
 	maxApplyFailures = 5
@@ -203,7 +204,7 @@ func (e *Engine) start(actor policy.Actor, svc Service, v Version, reason string
 	delete(e.trend, id)
 	r := &Release{
 		ID: id, Service: svc.Name, Version: v, StartedBy: actor.ID, Reason: reason,
-		Drill: v.Drill, Status: Progressing, StartedAt: now, Stages: svc.plan(v.Drill),
+		Drill: v.Drill, Status: Progressing, StartedAt: now, Stages: svc.plan(v),
 	}
 	// A service that has broken its promise to users has no room for a bad
 	// release, so every stage waits for a person. Decided once, here, and

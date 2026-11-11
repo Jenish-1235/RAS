@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Jenish-1235/ras/first-attempt/internal/policy"
@@ -15,22 +14,21 @@ const (
 	// maxAttached is how many services one request may attach: a repository
 	// of many services is attached in one go.
 	maxAttached = 64
-	maxRun      = 4096
+	// The ports of a machine the platform gives out, one to each attached
+	// service. They sit below the range a machine picks its own from.
+	firstPort, lastPort = 20000, 29999
 )
 
-// An attached service's name becomes part of an image's and a container's
-// name, so it is held to what both allow.
-var (
-	attachedName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
-	originID     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-)
+// originID is what a forge may call a project.
+var originID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // Attach puts services under RAS while it runs: what a settings file and a
-// restart did before. Attaching a service again replaces how it is
-// described. Releases under way keep the path they started with.
+// restart did before. Each one is given a port of its own on the platform's
+// machines, which it keeps for good. Attaching a service again replaces how
+// it is described. Releases under way keep the path they started with.
 //
-// It returns the services with their gaps filled, in the order given. When
-// a target refuses one, the services before it stay attached.
+// It returns the services with their gaps filled, in the order given.
+// Every one is checked before any is attached.
 func (e *Engine) Attach(actor policy.Actor, services []Service, now time.Time) ([]Service, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -51,20 +49,22 @@ func (e *Engine) Attach(actor policy.Actor, services []Service, now time.Time) (
 	}
 	attached := make([]Service, len(services))
 	for i, s := range services {
-		if err := e.take(s); err != nil {
-			if i == 0 {
-				return nil, invalid("%s.", capitalize(err.Error()))
-			}
-			return nil, invalid("%s. Attached before it: %s.", capitalize(err.Error()), strings.Join(names(services[:i]), ", "))
-		}
-		attached[i] = e.services[s.Name]
-		summary := fmt.Sprintf("%s attached %s. Its path: %s.", actor.Name, s.Name, strings.Join(attached[i].stages(), ", "))
-		if s.Origin != nil {
-			summary = fmt.Sprintf("%s attached %s, built from %s. Its path: %s.", actor.Name, s.Name, s.Origin.Path, strings.Join(attached[i].stages(), ", "))
-		}
-		if err := e.emit(now, evAttached, actor.ID, s.Name, "", summary, payload{Attached: &services[i]}); err != nil {
+		port, err := e.port(s.Name)
+		if err != nil {
 			return nil, err
 		}
+		s.Port = port
+		summary := fmt.Sprintf("%s attached %s, on port %d of each machine.", actor.Name, s.Name, port)
+		if s.Origin != nil {
+			summary = fmt.Sprintf("%s attached %s, built from %s, on port %d of each machine.", actor.Name, s.Name, s.Origin.Path, port)
+		}
+		if err := e.emit(now, evAttached, actor.ID, s.Name, "", summary, payload{Attached: &s}); err != nil {
+			return nil, err
+		}
+		if err := e.take(s); err != nil {
+			return nil, err
+		}
+		attached[i] = e.services[s.Name]
 	}
 	return attached, nil
 }
@@ -73,10 +73,8 @@ func (e *Engine) Attach(actor policy.Actor, services []Service, now time.Time) (
 // a name or an origin that isn't one, or a name that is already taken.
 func (e *Engine) attachable(s Service, earlier []Service) error {
 	switch {
-	case !attachedName.MatchString(s.Name):
-		return invalid("%q can't be a service's name. Use lower-case letters, digits, dots and dashes, starting with a letter or a digit.", s.Name)
-	case len(s.Run) > maxRun:
-		return invalid("How %s runs is described in more than %d bytes.", s.Name, maxRun)
+	case !shortName.MatchString(s.Name):
+		return invalid("%q can't be a service's name. Use lower-case letters, digits and dashes, starting with a letter or a digit.", s.Name)
 	case s.Origin != nil && (!originID.MatchString(s.Origin.ID) || s.Origin.Path == "" || len(s.Origin.Path) > 255):
 		return invalid("%s is built from a project that needs the forge's ID for it and what it is called.", s.Name)
 	case slices.ContainsFunc(earlier, func(other Service) bool { return other.Name == s.Name }):
@@ -90,37 +88,44 @@ func (e *Engine) attachable(s Service, earlier []Service) error {
 	return nil
 }
 
+// port returns the port of each machine a service is reached on: the one
+// it has, or the lowest that no service holds. The caller holds mu.
+func (e *Engine) port(service string) (int, error) {
+	if now := e.services[service]; now.Port != 0 {
+		return now.Port, nil
+	}
+	taken := map[int]bool{}
+	for _, s := range e.services {
+		taken[s.Port] = true
+	}
+	for port := firstPort; port <= lastPort; port++ {
+		if !taken[port] {
+			return port, nil
+		}
+	}
+	return 0, invalid("Every port RAS gives out, %d to %d, is held by a service.", firstPort, lastPort)
+}
+
 // resolve fills in what a service left out and checks that its path can
 // work on the targets RAS has.
 func (e *Engine) resolve(s Service) (Service, error) {
-	switch {
-	case len(s.Before) > 0 && len(s.Path) > 0:
-		return Service{}, fmt.Errorf("service %s: before is for a service that takes the platform's path; one with its own path puts the job in a stage's steps", s.Name)
-	case len(s.Before) > maxParts:
-		return Service{}, fmt.Errorf("service %s: at most %d jobs can run before a stage's traffic", s.Name, maxParts)
-	}
 	hasDriver := func(t string) bool { return e.cfg.Drivers[t] != nil }
 	hasMeter := func(t string) bool { return e.cfg.Meters[t] != nil }
-	runsJobs := func(t string) bool { _, ok := e.cfg.Drivers[t].(driver.Jobs); return ok }
 	s = s.withDefaults(e.cfg.Path, hasMeter)
-	return s, s.validate(hasDriver, hasMeter, runsJobs)
+	return s, s.validate(hasDriver, hasMeter, e.runsJobs)
 }
 
-// take makes a service one the engine releases: resolved, and each target
-// on its path told how it runs there. The caller holds mu, or is New.
+// runsJobs reports whether a target can run a job beside a workload.
+func (e *Engine) runsJobs(target string) bool {
+	_, ok := e.cfg.Drivers[target].(driver.Jobs)
+	return ok
+}
+
+// take makes a service one the engine releases. The caller holds mu, or is New.
 func (e *Engine) take(s Service) error {
 	s, err := e.resolve(s)
 	if err != nil {
 		return err
-	}
-	for _, st := range s.Path {
-		target, told := e.cfg.Drivers[st.Target].(driver.Configurer)
-		if !told || len(s.Run) == 0 {
-			continue
-		}
-		if err := target.Configure(driver.Workload{Target: st.Target, Service: s.Name}, s.Run); err != nil {
-			return fmt.Errorf("service %s can't run on %s as described: %w", s.Name, st.Target, err)
-		}
 	}
 	if _, known := e.services[s.Name]; !known {
 		e.order = append(e.order, s.Name)
@@ -150,22 +155,4 @@ func (e *Engine) BuiltFrom(projectID string) (path string, services []string) {
 		}
 	}
 	return path, services
-}
-
-// names lists what the services are called, in order.
-func names(services []Service) []string {
-	out := make([]string, len(services))
-	for i, s := range services {
-		out[i] = s.Name
-	}
-	return out
-}
-
-// stages names the stages of the service's path, in order.
-func (s Service) stages() []string {
-	names := make([]string, len(s.Path))
-	for i, st := range s.Path {
-		names[i] = st.Name
-	}
-	return names
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,10 @@ import (
 
 // jobLimit is how long a job may run before it is stopped and counts as failed.
 const jobLimit = 15 * time.Minute
+
+// settingsDir is where a host keeps each service's settings and secrets, as
+// <service>.env. A person puts them there. They never pass through RAS.
+const settingsDir = "/etc/ras"
 
 // versionLabel is the label a container carries so that a restarted agent
 // can tell which version it was started from.
@@ -31,7 +36,9 @@ var (
 // Docker runs containers with the docker command on this host. A service's
 // container is named ras-<service>, and it comes back by itself after a
 // reboot.
-type Docker struct{}
+type Docker struct {
+	Settings string // where each service's settings file is kept; settingsDir when left out
+}
 
 // Running returns the version the service's container was started from.
 func (Docker) Running(ctx context.Context, service string) (string, error) {
@@ -64,7 +71,7 @@ func (Docker) Pull(ctx context.Context, image string) error {
 
 // Replace stops and removes the service's container, then starts one from
 // image. The old image stays on the host, so going back needs no download.
-func (Docker) Replace(ctx context.Context, service, image string, how hosts.Container) error {
+func (d Docker) Replace(ctx context.Context, service, image string, how hosts.Container) error {
 	name, err := containerName(service)
 	if err != nil {
 		return err
@@ -79,9 +86,13 @@ func (Docker) Replace(ctx context.Context, service, image string, how hosts.Cont
 		}
 		args = append(args, "--publish", p)
 	}
-	settings, err := surroundings(service, how)
+	settings, err := d.surroundings(ctx, service, how)
 	if err != nil {
 		return err
+	}
+	if how.Network != "" {
+		// The other services on the network reach it by its name.
+		args = append(args, "--network-alias", service)
 	}
 	args = append(append(args, settings...), image)
 
@@ -100,7 +111,7 @@ func (Docker) Replace(ctx context.Context, service, image string, how hosts.Cont
 // Finish runs the service's job from image to its end, in a container that
 // is removed afterwards. It gets the service's settings file, folders and
 // network, and no ports.
-func (Docker) Finish(ctx context.Context, service, job, image string, how hosts.Container) error {
+func (d Docker) Finish(ctx context.Context, service, job, image string, how hosts.Container) error {
 	name, err := containerName(service + "-" + job)
 	if err != nil {
 		return err
@@ -108,7 +119,7 @@ func (Docker) Finish(ctx context.Context, service, job, image string, how hosts.
 	if !hosts.IsImage(image) {
 		return fmt.Errorf("%q is not an image pinned by its digest", image)
 	}
-	settings, err := surroundings(service, how)
+	settings, err := d.surroundings(ctx, service, how)
 	if err != nil {
 		return err
 	}
@@ -136,13 +147,23 @@ func (Docker) Remove(ctx context.Context, service string) error {
 }
 
 // surroundings returns the docker options that give a container the
-// service's settings file, folders and network.
-func surroundings(service string, how hosts.Container) ([]string, error) {
+// service's settings file, folders and network. A network that isn't there
+// yet is made. A service that names no settings file gets the one the host
+// keeps for it, when there is one.
+func (d Docker) surroundings(ctx context.Context, service string, how hosts.Container) ([]string, error) {
 	var args []string
-	if how.EnvFile != "" {
-		if !filepath.IsAbs(how.EnvFile) {
-			return nil, fmt.Errorf("%s reads its settings from %q, which must be a full path on the host", service, how.EnvFile)
+	switch {
+	case how.EnvFile == "":
+		dir := d.Settings
+		if dir == "" {
+			dir = settingsDir
 		}
+		if file := filepath.Join(dir, service+".env"); exists(file) {
+			args = append(args, "--env-file", file)
+		}
+	case !filepath.IsAbs(how.EnvFile):
+		return nil, fmt.Errorf("%s reads its settings from %q, which must be a full path on the host", service, how.EnvFile)
+	default:
 		args = append(args, "--env-file", how.EnvFile)
 	}
 	for _, v := range how.Volumes {
@@ -155,9 +176,31 @@ func surroundings(service string, how hosts.Container) ([]string, error) {
 		if !network.MatchString(how.Network) {
 			return nil, fmt.Errorf("%s joins the network %q, which is not a Docker network's name", service, how.Network)
 		}
+		if err := join(ctx, how.Network); err != nil {
+			return nil, err
+		}
 		args = append(args, "--network", how.Network)
 	}
 	return args, nil
+}
+
+// join makes the Docker network when the host doesn't have it yet.
+func join(ctx context.Context, name string) error {
+	if _, err := docker(ctx, 30*time.Second, "network", "inspect", "--format", "{{.Name}}", name); err == nil {
+		return nil
+	}
+	// Two containers starting at once may both find it missing: the one
+	// that loses is told it exists, which is all it wanted.
+	if _, err := docker(ctx, 30*time.Second, "network", "create", name); err != nil && !strings.Contains(err.Error(), "already exists") {
+		return err
+	}
+	return nil
+}
+
+// exists reports whether a file is there to be read.
+func exists(file string) bool {
+	info, err := os.Stat(file)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func containerName(service string) (string, error) {

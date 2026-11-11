@@ -1,0 +1,590 @@
+// Package agent is the program that runs on each host of a hosts target.
+//
+// It calls RAS once a second, says what this host runs and how healthy it
+// is, and is told what it should run. When that changes it fetches the
+// release, checks it against its SHA-256, switches a symlink and restarts
+// the service. A service that ships as an image is pulled by its digest and
+// run as a container instead. It only ever calls out: RAS never connects to
+// a host.
+package agent
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Jenish-1235/ras/drivers/hosts"
+)
+
+const (
+	every        = time.Second
+	keepProbes   = 60
+	maxArtifact  = 2 << 30
+	maxExtracted = 8 << 30
+	// maxDetail bounds what a failed job contributes to a release's sentence.
+	maxDetail = 400
+)
+
+// Runner makes a service run the release that `current` now points to.
+// ctx lives as long as the agent, so a runner that starts a process may tie
+// the process to it.
+type Runner interface {
+	Restart(ctx context.Context, service string, run hosts.Run, current string) error
+	// Stop makes the service run nothing. Stopping what isn't running is fine.
+	Stop(ctx context.Context, service string, run hosts.Run) error
+}
+
+// Containers runs the services that ship as images. Docker is the real one.
+type Containers interface {
+	// Running returns the version a service's container was started from, or
+	// "" when it has no container or the container isn't running.
+	Running(ctx context.Context, service string) (string, error)
+	// Pull fetches an image pinned by its digest.
+	Pull(ctx context.Context, image string) error
+	// Replace stops the service's container, if it has one, and starts one
+	// from image.
+	Replace(ctx context.Context, service, image string, how hosts.Container) error
+	// Finish runs the service's job of that name from image to its end, with
+	// the service's settings, and fails when the job does.
+	Finish(ctx context.Context, service, job, image string, how hosts.Container) error
+	// Remove stops and removes the service's container. Having none is fine.
+	Remove(ctx context.Context, service string) error
+}
+
+type probe struct {
+	ok bool
+	ms float64
+}
+
+type service struct {
+	version  string // what runs and answers its health check
+	rejected string // what was tried last and didn't work
+	detail   string
+	moving   bool
+	stopped  bool // ordered to run nothing, and made to
+	run      hosts.Run
+	probes   []probe
+}
+
+// Agent keeps one host in step with RAS. It is safe for concurrent use.
+type Agent struct {
+	url, token, dir string
+	port            int
+	runner          Runner
+	log             *slog.Logger
+	client          *http.Client
+	// StartTimeout is how long a restarted service has to answer its health check.
+	StartTimeout time.Duration
+	// Containers runs services that ship as images. Without it the agent
+	// refuses them.
+	Containers Containers
+
+	healthOverride string // tests point each pretend host at its own health server
+
+	mu       sync.Mutex
+	services map[string]*service
+	jobs     map[string]hosts.JobStatus // by job ID: the jobs this host was ordered to run
+	moves    sync.WaitGroup
+}
+
+// New returns an agent that syncs with the RAS at url as the host token
+// identifies, and keeps releases under dir.
+func New(url, token, dir string, port int, runner Runner, log *slog.Logger) *Agent {
+	return &Agent{
+		url: strings.TrimSuffix(url, "/"), token: token, dir: dir, port: port, runner: runner, log: log,
+		client: &http.Client{Timeout: 10 * time.Minute}, StartTimeout: 30 * time.Second,
+		services: map[string]*service{}, jobs: map[string]hosts.JobStatus{},
+	}
+}
+
+// Run syncs once a second until ctx ends, then waits for any switch under way.
+func (a *Agent) Run(ctx context.Context) error {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	defer a.moves.Wait()
+	for {
+		if err := a.Step(ctx); err != nil && ctx.Err() == nil {
+			a.log.Warn("sync with RAS failed; trying again", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// Step does one round: report, take orders, start any switch they call for,
+// and probe what runs.
+func (a *Agent) Step(ctx context.Context) error {
+	orders, err := a.sync(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	for name, order := range orders.Services {
+		a.follow(ctx, name, order)
+	}
+	a.takeJobs(ctx, orders.Jobs)
+	running := map[string]string{}
+	for name, s := range a.services {
+		if s.version != "" && !s.moving {
+			running[name] = a.health(s.run)
+		}
+	}
+	a.mu.Unlock()
+
+	for name, target := range running {
+		result := a.probe(ctx, target)
+		a.mu.Lock()
+		s := a.services[name]
+		s.probes = append(s.probes, result)
+		if len(s.probes) > keepProbes {
+			s.probes = s.probes[len(s.probes)-keepProbes:]
+		}
+		a.mu.Unlock()
+	}
+	return nil
+}
+
+// follow starts whatever one service's order calls for: a switch to another
+// version, a stop, or nothing. The caller holds mu.
+func (a *Agent) follow(ctx context.Context, name string, order hosts.Order) {
+	s := a.services[name]
+	if s == nil {
+		s = &service{}
+		a.services[name] = s
+	}
+	s.run = order.Run
+	switch {
+	case s.moving:
+	case order.Version == "":
+		// Nothing should run: a first version that failed. A leftover from
+		// it, or from before this agent started, is stopped once.
+		if !s.stopped {
+			s.moving = true
+			a.moves.Go(func() { a.halt(ctx, name, order) })
+		}
+	case order.Version == s.version || order.Version == s.rejected:
+	default:
+		s.moving, s.stopped = true, false
+		a.moves.Go(func() { a.move(ctx, name, order) })
+	}
+}
+
+// takeJobs starts every job that is new to this host, and forgets the ones
+// RAS no longer orders: those are the ones whose result it has heard. The
+// caller holds mu.
+func (a *Agent) takeJobs(ctx context.Context, ordered map[string]hosts.JobOrder) {
+	for id, order := range ordered {
+		if _, known := a.jobs[id]; !known {
+			a.jobs[id] = hosts.JobStatus{State: hosts.Running}
+			a.moves.Go(func() { a.finish(ctx, id, order) })
+		}
+	}
+	for id, status := range a.jobs {
+		if _, still := ordered[id]; !still && status.State != hosts.Running {
+			delete(a.jobs, id)
+		}
+	}
+}
+
+// move switches one service to the ordered version and records how it went.
+func (a *Agent) move(ctx context.Context, name string, order hosts.Order) {
+	switched, err := a.switchTo(ctx, name, order)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.services[name]
+	s.moving = false
+	if err == nil {
+		s.version, s.rejected, s.detail, s.probes = order.Version, "", "", nil
+		a.log.Info("switched", "service", name, "version", order.Version)
+		return
+	}
+	s.rejected, s.detail = order.Version, err.Error()
+	if switched {
+		s.version, s.probes = "", nil // the old version was stopped and the new one doesn't answer
+	}
+	a.log.Error("switch failed", "service", name, "version", order.Version, "err", err)
+}
+
+// finish runs one job to its end and keeps how it ended, to report it.
+func (a *Agent) finish(ctx context.Context, id string, order hosts.JobOrder) {
+	status := hosts.JobStatus{State: hosts.Done}
+	if err := a.runJob(ctx, order); err != nil {
+		status = hosts.JobStatus{State: hosts.Failed, Detail: ending(err.Error())}
+		a.log.Error("job failed", "service", order.Service, "job", order.Name, "err", err)
+	} else {
+		a.log.Info("job finished", "service", order.Service, "job", order.Name)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.jobs[id] = status
+}
+
+// runJob pulls a job's image and runs it to its end.
+func (a *Agent) runJob(ctx context.Context, order hosts.JobOrder) error {
+	switch {
+	case a.Containers == nil:
+		return errors.New("this agent has no way to run containers")
+	case !hosts.IsImage(order.Image):
+		return fmt.Errorf("the %s job's image must be pinned by digest", order.Name)
+	}
+	if err := a.Containers.Pull(ctx, order.Image); err != nil {
+		return fmt.Errorf("pull the %s job's image: %w", order.Name, err)
+	}
+	return a.Containers.Finish(ctx, order.Service, order.Name, order.Image, order.Container)
+}
+
+// halt makes one service run nothing. It is tried again on the next round
+// if it fails.
+func (a *Agent) halt(ctx context.Context, name string, order hosts.Order) {
+	var err error
+	switch {
+	case order.Container != nil && a.Containers == nil:
+		err = errors.New("this agent has no way to run containers")
+	case order.Container != nil:
+		err = a.Containers.Remove(ctx, name)
+	default:
+		err = a.runner.Stop(ctx, name, order.Run)
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.services[name]
+	s.moving = false
+	if err != nil {
+		a.log.Error("stop failed", "service", name, "err", err)
+		return
+	}
+	s.version, s.probes, s.stopped = "", nil, true
+	a.log.Info("stopped", "service", name)
+}
+
+// switchTo fetches, switches and restarts. switched reports whether the
+// service was already pointed at the new release when it failed.
+func (a *Agent) switchTo(ctx context.Context, name string, order hosts.Order) (switched bool, err error) {
+	if order.Container != nil || hosts.IsImage(order.Version) {
+		return a.switchImage(ctx, name, order)
+	}
+	release, err := a.fetch(ctx, name, order.Version)
+	if err != nil {
+		return false, err
+	}
+	current := filepath.Join(a.dir, name, "current")
+	// After the agent itself restarts it remembers nothing, but the service
+	// is usually still running the ordered release. Restarting it would be an
+	// outage nobody asked for.
+	if target, err := os.Readlink(current); err == nil && target == release && a.probe(ctx, a.health(order.Run)).ok {
+		return false, nil
+	}
+	staged := current + ".new"
+	// A leftover from a switch that died halfway; Symlink needs the name free.
+	_ = os.Remove(staged)
+	if err := os.Symlink(release, staged); err != nil {
+		return false, fmt.Errorf("stage the release: %w", err)
+	}
+	if err := os.Rename(staged, current); err != nil {
+		return false, fmt.Errorf("switch to the release: %w", err)
+	}
+	if err := a.runner.Restart(ctx, name, order.Run, current); err != nil {
+		return true, fmt.Errorf("restart: %w", err)
+	}
+	return true, a.answers(ctx, order.Run)
+}
+
+// switchImage pulls an image and replaces the service's container with one
+// started from it. switched reports whether the old container was already
+// stopped when it failed.
+func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order) (switched bool, err error) {
+	switch {
+	case order.Container == nil:
+		return false, fmt.Errorf("the version is an image, and RAS's settings don't say how %s runs as a container", name)
+	case !hosts.IsImage(order.Version):
+		return false, fmt.Errorf("%s runs as a container, so its version must be an image pinned by digest, like registry.example.com/%s@sha256:<hex>", name, name)
+	case a.Containers == nil:
+		return false, errors.New("this agent has no way to run containers")
+	}
+	// After the agent itself restarts it remembers nothing, but the container
+	// is usually still running the ordered image. Replacing it would be an
+	// outage nobody asked for.
+	if running, err := a.Containers.Running(ctx, name); err == nil && running == order.Version && a.probe(ctx, a.health(order.Run)).ok {
+		return false, nil
+	}
+	if err := a.Containers.Pull(ctx, order.Version); err != nil {
+		return false, fmt.Errorf("pull the image: %w", err)
+	}
+	if err := a.Containers.Replace(ctx, name, order.Version, *order.Container); err != nil {
+		return true, fmt.Errorf("start the container: %w", err)
+	}
+	return true, a.answers(ctx, order.Run)
+}
+
+// ending returns the last line of what a job printed, which is where a job
+// says why it failed. The lines before it are its progress.
+func ending(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	last := lines[len(lines)-1]
+	if len(last) > maxDetail {
+		last = last[:maxDetail] + "…"
+	}
+	return last
+}
+
+// answers waits for a service that was just started to pass its health check.
+func (a *Agent) answers(ctx context.Context, run hosts.Run) error {
+	deadline := time.Now().Add(a.StartTimeout)
+	for {
+		if a.probe(ctx, a.health(run)).ok {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("it didn't answer its health check within %s", a.StartTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// fetch downloads a release, checks its digest and unpacks it. A release
+// already on disk is reused, which makes going back instant.
+func (a *Agent) fetch(ctx context.Context, name, version string) (string, error) {
+	source, digest, err := parse(version)
+	if err != nil {
+		return "", err
+	}
+	releases := filepath.Join(a.dir, name, "releases")
+	release := filepath.Join(releases, digest[:16])
+	if _, err := os.Stat(release); err == nil {
+		return release, nil
+	}
+	if err := os.MkdirAll(releases, 0o755); err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return "", err
+	}
+	// RAS only gives builds to its hosts. The token goes to RAS and nowhere else.
+	if strings.HasPrefix(source, a.url+"/") {
+		req.Header.Set("Authorization", "Bearer "+a.token)
+	}
+	res, err := a.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("download the release: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download the release: the server answered %s", res.Status)
+	}
+	// To a file, not to memory: a build can be larger than the host's memory.
+	archive, err := os.CreateTemp(releases, "download-")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(archive.Name())
+	defer archive.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(archive, hash), io.LimitReader(res.Body, maxArtifact)); err != nil {
+		return "", fmt.Errorf("download the release: %w", err)
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); got != digest {
+		return "", fmt.Errorf("the download's SHA-256 is %s, not the %s RAS was told; refusing to run it", got[:12], digest[:12])
+	}
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+
+	unpacking, err := os.MkdirTemp(releases, "unpacking-")
+	if err != nil {
+		return "", err
+	}
+	if err := extract(archive, unpacking); err != nil {
+		// Best effort: a leftover folder is harmless and has a name that says so.
+		_ = os.RemoveAll(unpacking)
+		return "", fmt.Errorf("unpack the release: %w", err)
+	}
+	return release, os.Rename(unpacking, release)
+}
+
+// parse splits a version into where to fetch it and what it must hash to.
+func parse(version string) (source, digest string, err error) {
+	u, err := url.Parse(version)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", "", fmt.Errorf("a host version must be an http(s) URL ending in #sha256=<hex>, got %q", version)
+	}
+	digest, ok := strings.CutPrefix(u.Fragment, "sha256=")
+	if raw, err := hex.DecodeString(digest); !ok || err != nil || len(raw) != sha256.Size {
+		return "", "", errors.New("a host version must end in #sha256=<64 hex characters>, so the download can be checked")
+	}
+	u.Fragment = ""
+	return u.String(), strings.ToLower(digest), nil
+}
+
+// extract unpacks a .tar.gz of plain files and folders into dir. Anything
+// that could land outside dir, and anything that isn't a file or folder, is
+// refused.
+func extract(archive io.Reader, dir string) error {
+	unzipped, err := gzip.NewReader(archive)
+	if err != nil {
+		return err
+	}
+	files := tar.NewReader(unzipped)
+	var written int64
+	for {
+		header, err := files.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !filepath.IsLocal(header.Name) {
+			return fmt.Errorf("%q would land outside the release", header.Name)
+		}
+		path := filepath.Join(dir, header.Name)
+		switch header.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, header.FileInfo().Mode().Perm()&0o755)
+			if err != nil {
+				return err
+			}
+			n, err := io.Copy(file, io.LimitReader(files, maxExtracted-written+1))
+			written += n
+			if closeErr := file.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				return err
+			}
+			if written > maxExtracted {
+				return errors.New("the release unpacks to more than 8 GB")
+			}
+		default:
+			return fmt.Errorf("%q is not a plain file or folder", header.Name)
+		}
+	}
+}
+
+func (a *Agent) health(run hosts.Run) string {
+	if a.healthOverride != "" {
+		return a.healthOverride
+	}
+	return strings.ReplaceAll(run.Health, "{port}", strconv.Itoa(a.port))
+}
+
+// probe asks a service's health URL once.
+func (a *Agent) probe(ctx context.Context, target string) probe {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if address, plain := strings.CutPrefix(target, "tcp://"); plain {
+		// A service that doesn't speak HTTP is healthy when it takes a
+		// connection: that it listens is all RAS can ask of it.
+		start := time.Now()
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return probe{}
+		}
+		_ = conn.Close() // nothing was sent, so nothing can be lost
+		return probe{ok: true, ms: float64(time.Since(start).Microseconds()) / 1000}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return probe{}
+	}
+	start := time.Now()
+	res, err := a.client.Do(req)
+	if err != nil {
+		return probe{}
+	}
+	// Only the status matters; the body is dropped.
+	_ = res.Body.Close()
+	return probe{ok: res.StatusCode < 400, ms: float64(time.Since(start).Microseconds()) / 1000}
+}
+
+// sync reports what runs and returns what should.
+func (a *Agent) sync(ctx context.Context) (hosts.Orders, error) {
+	a.mu.Lock()
+	report := hosts.Report{Services: map[string]hosts.Status{}, Jobs: maps.Clone(a.jobs)}
+	for name, s := range a.services {
+		status := hosts.Status{Version: s.version, State: hosts.Running, Rejected: s.rejected, Detail: s.detail, Probes: int64(len(s.probes))}
+		switch {
+		case s.moving:
+			status.State = hosts.Updating
+		case s.stopped:
+			status.State = hosts.Stopped
+		case s.version == "":
+			status.State = hosts.Failed
+		}
+		var latencies []float64
+		for _, p := range s.probes {
+			if !p.ok {
+				status.Failures++
+				continue
+			}
+			latencies = append(latencies, p.ms)
+		}
+		if len(latencies) > 0 {
+			slices.Sort(latencies)
+			status.P95 = latencies[len(latencies)*95/100]
+		}
+		report.Services[name] = status
+	}
+	a.mu.Unlock()
+
+	body, err := json.Marshal(report)
+	if err != nil {
+		return hosts.Orders{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.url+"/agent/sync", bytes.NewReader(body))
+	if err != nil {
+		return hosts.Orders{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	res, err := a.client.Do(req)
+	if err != nil {
+		return hosts.Orders{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return hosts.Orders{}, fmt.Errorf("RAS answered %s", res.Status)
+	}
+	var orders hosts.Orders
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&orders); err != nil {
+		return hosts.Orders{}, fmt.Errorf("RAS sent orders this agent can't read: %w", err)
+	}
+	return orders, nil
+}

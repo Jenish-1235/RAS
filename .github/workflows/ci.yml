@@ -13,15 +13,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
       - run: make build
       - run: make lint
       - run: make test

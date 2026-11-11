@@ -28,7 +28,7 @@ The HTTP surface: the JSON API. It holds no rules. Layer: surface.
 ## Gotchas
 - `upload` is not wrapped by `handle`. It authenticates and asks `engine.AllowUpload` itself, and it must keep doing both.
 - A stored build is not a ledger event. The version push that names it is.
-- `GET /` and `GET /healthz` need no token. `GET /` answers one line of text that says RAS is running; nothing else is served there.
+- `GET /healthz` needs no token. Nothing but the API is served here: the screen people watch RAS on is `internal/ui`, mounted by `cmd/ras`.
 - The read routes and `POST /api/rehearsals` check the token only, so any actor with a token can read everything.
 - `decode` skips a request with no body and leaves the input at its zero value.
 - `act` is the only place that knows the action names in `/api/releases/{id}/{action}`: `approve`, `pause`, `resume`, `rollback`, `skip-wait`, `review`.

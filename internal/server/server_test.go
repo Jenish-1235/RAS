@@ -113,12 +113,12 @@ func TestStateShowsEachViewerOnlyTheirOwnButtons(t *testing.T) {
 	}
 }
 
-func TestTheAddressItselfSaysWhatAnswersThereAndNothingElseIsServed(t *testing.T) {
-	if code, body := do(newAPI(t), http.MethodGet, "/", "", ""); code != http.StatusOK || !strings.Contains(body, "RAS is running") {
-		t.Fatalf("GET /: %d %q, want a line that says what this is", code, body)
-	}
-	if code, _ := do(newAPI(t), http.MethodGet, "/app.js", "", ""); code != http.StatusNotFound {
-		t.Fatalf("GET /app.js: %d, want nothing served but the API", code)
+func TestNothingIsServedButTheAPI(t *testing.T) {
+	// The page people watch RAS on is its own package, mounted by the wiring.
+	for _, path := range []string{"/", "/app.js"} {
+		if code, _ := do(newAPI(t), http.MethodGet, path, "", ""); code != http.StatusNotFound {
+			t.Fatalf("GET %s: %d, want nothing served but the API", path, code)
+		}
 	}
 }
 

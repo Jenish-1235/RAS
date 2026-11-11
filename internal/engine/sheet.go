@@ -57,6 +57,11 @@ func stepState(r *Release, st *Stage, j int) StepState {
 	case StageHalted:
 		return StepSkipped
 	}
+	// A stage that was finished and then taken back did all its steps: the
+	// release ended somewhere later.
+	if st.Status == StageRolledBack && !st.CompletedAt.IsZero() {
+		return StepDone
+	}
 	switch {
 	case j < st.Step:
 		return StepDone

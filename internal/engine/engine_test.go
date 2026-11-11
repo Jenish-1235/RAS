@@ -429,3 +429,28 @@ func isKind(err error, kind engine.Kind) bool {
 	var e *engine.Error
 	return errors.As(err, &e) && e.Kind == kind
 }
+
+func TestAStageTakenBackAfterItFinishedStillDidItsSteps(t *testing.T) {
+	w := newWorld(t)
+	w.run(w.push("1.0.0", healthy, false).ID)
+	r := w.push("1.1.0", healthy, false)
+	ctx := context.Background()
+	w.now, _ = w.engine.FastForward(ctx, r.ID, w.now, nil) // staging finishes; production waits for approval
+	if err := w.engine.Rollback(you, r.ID, "not today", w.now); err != nil {
+		t.Fatal(err)
+	}
+	w.engine.Tick(ctx, w.now.Add(time.Second))
+	got := w.release(r.ID)
+	if got.Status != engine.RolledBack || got.Stages[0].Status != engine.StageRolledBack {
+		t.Fatalf("the release is %s with staging %s, want both rolled back", got.Status, got.Stages[0].Status)
+	}
+	// Staging was not where it ended: its step was done, then taken back.
+	if step := got.Steps[0][0]; step.State != engine.StepDone {
+		t.Fatalf("staging's step reads %q, want done: the release ended later, not there", step.State)
+	}
+	for _, step := range got.Steps[1] {
+		if step.State != engine.StepSkipped {
+			t.Fatalf("production's steps read %+v, want none of them reached", got.Steps[1])
+		}
+	}
+}

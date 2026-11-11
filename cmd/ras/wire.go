@@ -28,6 +28,7 @@ import (
 	"github.com/Jenish-1235/ras/internal/mcp"
 	"github.com/Jenish-1235/ras/internal/policy"
 	"github.com/Jenish-1235/ras/internal/server"
+	"github.com/Jenish-1235/ras/internal/ui"
 	"github.com/Jenish-1235/ras/pkg/driver"
 )
 
@@ -144,6 +145,8 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		}
 	}
 	mux := srv.Routes()
+	mux.Handle("GET /{$}", ui.Handler())
+	mux.Handle("GET /ui/", ui.Handler())
 	mux.Handle("POST /mcp", mcp.New(e, srv.Actor, time.Now))
 	mux.Handle("POST /agent/sync", hosts.Handler(fleets, identify(e)))
 	mux.Handle("GET /artifacts/{sha256}", hosts.Builds(builds.Open, identify(e)))

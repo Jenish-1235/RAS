@@ -239,6 +239,12 @@ RAS tells one channel what happens to releases: one that starts, stands ready an
 
 The address is a secret, because whoever has it can post to the channel: it is never in the settings file, in a log or in an error. With `publicUrl` set, each message links back to RAS. RAS only posts. It takes no commands from the chat: people and agents act through the API and MCP, where every action is checked and recorded.
 
+### The screen
+
+Open RAS's address in a browser and paste your token. Six pages, each opening with the answer to one question in a sentence: what is moving or waiting for you now, what runs where, every release step by step, the machines, what agents may do, and the ledger with proof that nothing in it was changed. A release is drawn as a line through its stages, and colour is only ever its state. What you may do there (approve, pause, roll back, release a waiting build, grant an agent, add a machine) is what the API allows you and nothing else.
+
+The page is part of the binary: no build step, nothing fetched from outside, so it works on a network with no way out.
+
 ### Agents
 
 Point an MCP client at `https://your-ras/mcp` with the agent's token. `skills/release-reviewer/SKILL.md` is the playbook for reviewing a release.

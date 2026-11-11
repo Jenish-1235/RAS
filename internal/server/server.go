@@ -113,12 +113,6 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/grants/{id}", s.handle(s.revoke))
 
 	// Someone who opens RAS's address in a browser is told what answers there.
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		// The reader has gone if this fails.
-		_, _ = io.WriteString(w, "RAS is running. Use the ras command line, or point an MCP client at /mcp.\n")
-	})
 	return mux
 }
 

@@ -46,7 +46,7 @@ Imports point one way: surfaces → core ← adapters. `cmd/ras` wires them toge
 | Layer | Packages | May import | Must never import |
 | --- | --- | --- | --- |
 | Core | `internal/engine`, `internal/gates`, `internal/policy`, `internal/ledger`, `internal/manifest`, `internal/plan` | the standard library, `pkg/driver`, each other without cycles; `internal/manifest` and `internal/plan` also the YAML parser | `net/http`, SQL drivers, cloud or Kubernetes SDKs, surfaces, adapters, `internal/config` |
-| Surfaces | `internal/server` (HTTP API), `internal/mcp`, CLI commands in `cmd/ras` | core | adapters, `internal/config` |
+| Surfaces | `internal/server` (HTTP API), `internal/mcp`, `internal/ui` (the screen), CLI commands in `cmd/ras` | core | adapters, `internal/config` |
 | Adapters | `drivers/*` (targets), `forges/*` (where code lives and pipelines run), `chats/*` (where people are told), storage and metric-provider adapters | `pkg/driver`, core types, their own SDK | surfaces, each other, `internal/config` |
 | Public contract | `pkg/driver` | the standard library only | anything under `internal/` |
 | Wiring | `cmd/ras`, `internal/config` | anything (`internal/config` imports nothing internal) | |

@@ -1,0 +1,143 @@
+// Package driver is the contract between RAS and a deployment target.
+//
+// A driver knows how to move traffic on one kind of target and nothing else:
+// no stages, gates or other targets. Both ports are one method, so a new
+// target is one small adapter.
+package driver
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+// Artifact is a build RAS holds, named by the SHA-256 of its bytes. Open
+// returns those bytes from the start, and may be called more than once.
+type Artifact struct {
+	SHA256 string
+	Open   func() (io.ReadCloser, error)
+}
+
+// Options adjust how an artifact becomes a version.
+type Options struct {
+	Tag string            // the version's name, for the target's own records
+	Env map[string]string // settings to override; a drill uses them to make a build misbehave
+}
+
+// Preparer is implemented by drivers that can take a build and make it a
+// version the target could serve, without serving it to anyone. It is what
+// lets a pipeline hand RAS a build and hold no credentials for the target.
+//
+// Prepare returns the target's own identifier for the version. Preparing the
+// same artifact twice may make two versions; the unused one is harmless.
+//
+// One exception to "without serving it": a workload that doesn't exist yet
+// has nobody to serve, so Prepare may create it already running the version.
+// RAS only prepares such a workload once its stage has started.
+type Preparer interface {
+	Prepare(ctx context.Context, w Workload, a Artifact, o Options) (version string, err error)
+}
+
+// Pending is the error Apply returns when it has accepted a split and the
+// target is still getting there, as a group of hosts does while each one
+// installs and restarts. RAS asks again and starts the hold once Apply
+// returns nil. Detail reads as a clause: "3 of 8 hosts have switched".
+type Pending struct{ Detail string }
+
+func (p *Pending) Error() string { return p.Detail }
+
+// Rejected is the error Apply returns when the target tried the new version
+// and it doesn't work there: it won't start, or it fails its health check.
+// Waiting won't help, so RAS rolls the release back.
+type Rejected struct{ Detail string }
+
+func (r *Rejected) Error() string { return r.Detail }
+
+// Kept is the error Apply returns for an empty split on a target that can't
+// stop a workload once it runs: the last version stays. Detail reads as a
+// clause: "a Worker can't be taken down by a release".
+type Kept struct{ Detail string }
+
+func (k *Kept) Error() string { return k.Detail }
+
+// Workload is one service running on one target.
+type Workload struct {
+	Target  string
+	Service string
+}
+
+// Split is the traffic a workload should serve: Weight percent to Candidate,
+// the rest to Stable. An empty Candidate means everything goes to Stable.
+// An empty split, with no Stable either, means the workload should not run:
+// it is what a first version that failed leaves behind.
+// Versions are the target's own identifiers (for Workers, a version ID).
+type Split struct {
+	Stable    string
+	Candidate string
+	Weight    int
+}
+
+// Job is something a target runs to its end for a release: a migration
+// before the new version starts, a test after it has.
+type Job struct {
+	ID    string // names this run of the job; asking again with the same ID never runs it twice
+	Name  string // what the service calls it, such as "migrate"
+	Image string // what to run: the version's part of that name
+}
+
+// Jobs is implemented by targets that can run a job beside a workload.
+//
+// Run states that the job should have run, so calling it again with the same
+// ID is the same as calling it once. It returns nil once the job has
+// finished, *Pending while it is running and *Rejected when it failed, with
+// what the job said. A job runs once for the target, not once for each
+// machine of it: what a job changes is usually shared.
+type Jobs interface {
+	Run(ctx context.Context, w Workload, job Job) error
+}
+
+// Driver sets a workload's traffic split.
+//
+// Apply states the split that should exist, so calling it twice with the same
+// split is the same as calling it once. RAS relies on that to retry after a
+// timeout or a crash, when it can't know whether the first call landed.
+//
+// Apply returns nil once the target serves the split, *Pending while it is
+// still moving to it, *Rejected when the new version doesn't work there, and
+// any other error when the outcome is unknown and worth retrying.
+type Driver interface {
+	Apply(ctx context.Context, w Workload, s Split) error
+}
+
+// Sample is what one version served over a window of time.
+type Sample struct {
+	Requests  int64   `json:"requests"`
+	ErrorRate float64 `json:"errorRate"` // percent of requests that failed
+	P95       float64 `json:"p95"`       // milliseconds
+}
+
+// Host is one machine of a target that is made of machines.
+type Host struct {
+	ID       string                 `json:"id"`
+	Online   bool                   `json:"online"`
+	Services map[string]HostService `json:"services"`
+}
+
+// HostService is what one host runs of one service.
+type HostService struct {
+	Version string `json:"version"`          // the target's own identifier; empty when nothing runs
+	State   string `json:"state"`            // "running", "updating" or "failed"
+	Detail  string `json:"detail,omitempty"` // why it failed
+}
+
+// Inventory is implemented by drivers whose target is a group of hosts, so
+// surfaces can show each one.
+type Inventory interface {
+	Hosts() []Host
+}
+
+// Meter reads how one version of a workload behaved over the last window.
+// An empty version means the whole workload, whatever versions served it.
+type Meter interface {
+	Sample(ctx context.Context, w Workload, version string, window time.Duration) (Sample, error)
+}

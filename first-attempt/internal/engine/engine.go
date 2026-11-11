@@ -1,0 +1,296 @@
+// Package engine owns releases: what a service's path looks like, what state
+// each release is in, and the rules for moving it forward or back.
+//
+// The engine never stores state directly. Every change is an event in the
+// ledger, and state is what you get by replaying the events. A restart, a
+// rehearsal and a look at last Tuesday all run the same replay.
+package engine
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/Jenish-1235/ras/first-attempt/internal/gates"
+	"github.com/Jenish-1235/ras/first-attempt/pkg/driver"
+)
+
+// System is the actor recorded for what RAS decides by itself.
+const System = "ras"
+
+// Step is one thing a stage does before going on. It is one of two kinds: a
+// job that is run to its end, such as a migration or a test, or a traffic
+// weight that the stage moves to and holds at.
+type Step struct {
+	Run         string `json:"run,omitempty"` // a job's name: the version's part of that name is run to its end
+	Weight      int    `json:"weight"`        // or the share of traffic the new version gets
+	HoldSeconds int    `json:"holdSeconds"`   // and how long it is watched there
+}
+
+func (s Step) hold() time.Duration { return time.Duration(s.HoldSeconds) * time.Second }
+
+// isJob reports whether the step runs a job. Otherwise it moves traffic.
+func (s Step) isJob() bool { return s.Run != "" }
+
+// missingPart returns the first job on the path that v has no part for, and
+// the stage that runs it. A release must never find that out at a stage.
+func (s Service) missingPart(v Version) (job, stage string) {
+	for _, st := range s.Path {
+		for _, step := range st.Steps {
+			if step.isJob() && v.Parts[step.Run] == "" {
+				return step.Run, st.Name
+			}
+		}
+	}
+	return "", ""
+}
+
+// jobName is what a job may be called. It is also the name of a version's part.
+var jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+
+// StageSpec is one stop on a service's path: a target, how traffic moves
+// there, what must stay healthy, and what has to happen before it starts.
+type StageSpec struct {
+	Name        string        `json:"name"`
+	Target      string        `json:"target"`
+	Steps       []Step        `json:"steps,omitempty"`       // 10%, 50%, 100% for five minutes each when left out
+	Checks      []gates.Check `json:"checks,omitempty"`      // "not noticeably worse than what it replaces" when left out
+	MinRequests int64         `json:"minRequests,omitempty"` // traffic needed before checks are trusted
+	SoakSeconds int           `json:"soakSeconds,omitempty"` // wait after the stage before
+	Approval    bool          `json:"approval,omitempty"`    // a person must approve
+	Drill       bool          `json:"drill,omitempty"`       // drills run here
+}
+
+// Service is one independently released piece of software and its path. A
+// name and a path of stages, each with a name and a target, is enough: the
+// rest has defaults.
+type Service struct {
+	Name      string      `json:"name"`
+	Owner     string      `json:"owner,omitempty"`
+	ReleaseOn string      `json:"releaseOn,omitempty"` // "push" (the default) or "manual"
+	Path      []StageSpec `json:"path"`
+	SLO       *Objective  `json:"slo,omitempty"`   // what the service promises; measured on the last stage
+	Drill     *DrillSpec  `json:"drill,omitempty"` // how to make a build misbehave on purpose
+}
+
+// DrillSpec is how RAS makes a deliberately broken copy of the running
+// build: the same build with these settings overridden.
+type DrillSpec struct {
+	Env map[string]string `json:"env"`
+}
+
+// Version is one immutable build. It arrives one of two ways: as an Artifact
+// that RAS holds and uploads to each target itself, or as a Ref, the
+// target's own name for a build something else uploaded.
+type Version struct {
+	Service  string            `json:"service"`
+	Tag      string            `json:"tag"`
+	Digest   string            `json:"digest,omitempty"`
+	Commit   string            `json:"commit,omitempty"`
+	Artifact string            `json:"artifact,omitempty"` // SHA-256 of the build RAS holds
+	Ref      string            `json:"ref,omitempty"`      // the same name on every target; defaults to Tag
+	Refs     map[string]string `json:"refs,omitempty"`     // by target: the name RAS got when it uploaded the build there
+	Parts    map[string]string `json:"parts,omitempty"`    // what else was built with it, by name: a migration's image
+	Env      map[string]string `json:"env,omitempty"`      // settings overridden in this build; a drill's faults
+	Drill    bool              `json:"drill,omitempty"`    // deliberately broken, to prove the path catches it
+	PushedAt time.Time         `json:"pushedAt"`
+	PushedBy string            `json:"pushedBy"`
+}
+
+// Status is where a release stands.
+type Status string
+
+const (
+	Progressing Status = "progressing"
+	Paused      Status = "paused"
+	RollingBack Status = "rolling-back"
+	RolledBack  Status = "rolled-back"
+	Completed   Status = "completed"
+	Superseded  Status = "superseded"
+)
+
+// StageStatus is where one stage of a release stands.
+type StageStatus string
+
+const (
+	StagePending     StageStatus = "pending"
+	StageProgressing StageStatus = "progressing"
+	StageCompleted   StageStatus = "completed"
+	StageRolledBack  StageStatus = "rolled-back"
+	StageHalted      StageStatus = "halted"
+)
+
+// Stage is one stage of a release: its spec, frozen when the release
+// started, and how far it has got.
+type Stage struct {
+	StageSpec
+	Status      StageStatus    `json:"status"`
+	Previous    string         `json:"previous,omitempty"` // tag it replaces; empty on a first deploy
+	ApprovedBy  string         `json:"approvedBy,omitempty"`
+	SoakSkipped bool           `json:"soakSkipped,omitempty"`
+	HoldSkipped bool           `json:"holdSkipped,omitempty"`
+	Step        int            `json:"step"`
+	Applied     bool           `json:"applied"` // the current step's split is on the target
+	Since       time.Time      `json:"since,omitzero"`
+	StartedAt   time.Time      `json:"startedAt,omitzero"`
+	Passed      []time.Time    `json:"passed,omitempty"`   // when each step so far was passed, in order
+	Results     []gates.Result `json:"results,omitempty"`  // the last verdict on this stage
+	Baseline    *driver.Sample `json:"baseline,omitempty"` // the old version's last numbers
+	CompletedAt time.Time      `json:"completedAt,omitzero"`
+}
+
+// Release is one version of one service moving along its path.
+type Release struct {
+	ID           string    `json:"id"`
+	Service      string    `json:"service"`
+	Version      Version   `json:"version"`
+	StartedBy    string    `json:"startedBy"`
+	Reason       string    `json:"reason,omitempty"`
+	Drill        bool      `json:"drill,omitempty"`
+	Status       Status    `json:"status"`
+	Cause        string    `json:"cause,omitempty"`   // why it paused or rolled back, in one short sentence
+	Said         string    `json:"said,omitempty"`    // what the target or a job said when it failed, as it said it
+	ByCheck      bool      `json:"byCheck,omitempty"` // a failed check rolled it back
+	Missed       bool      `json:"missed,omitempty"`  // a drill whose broken build passed every check
+	SupersededBy string    `json:"supersededBy,omitempty"`
+	Guard        string    `json:"guard,omitempty"` // why every stage was planned with an approval
+	Reviews      []Review  `json:"reviews,omitempty"`
+	StartedAt    time.Time `json:"startedAt"`
+	FinishedAt   time.Time `json:"finishedAt,omitzero"`
+	Stages       []Stage   `json:"stages"`
+}
+
+// Review is what someone who looked at a release said about it.
+type Review struct {
+	By   string    `json:"by"`
+	Go   bool      `json:"go"` // false is an objection
+	Note string    `json:"note"`
+	At   time.Time `json:"at"`
+}
+
+// current is the stage the release is on, or -1 when none is left.
+func (r *Release) current() int {
+	for i := range r.Stages {
+		if s := r.Stages[i].Status; s == StagePending || s == StageProgressing {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r *Release) isActive() bool {
+	return r.Status == Progressing || r.Status == Paused || r.Status == RollingBack
+}
+
+// Proof records the last drill of a service's path.
+type Proof struct {
+	At      time.Time `json:"at"`
+	Release string    `json:"release"`
+	Caught  bool      `json:"caught"`
+}
+
+// withDefaults fills in what a service left out, so the least a service has
+// to say is its name and where it runs. Applying it twice changes nothing.
+func (s Service) withDefaults(hasMeter func(target string) bool) Service {
+	if s.ReleaseOn == "" {
+		s.ReleaseOn = "push"
+	}
+	s.Path = slices.Clone(s.Path)
+	for i := range s.Path {
+		st := &s.Path[i]
+		if len(st.Steps) == 0 {
+			st.Steps = []Step{{Weight: 10, HoldSeconds: 300}, {Weight: 50, HoldSeconds: 300}, {Weight: 100, HoldSeconds: 300}}
+		}
+		switch {
+		case st.Checks != nil:
+		case hasMeter(st.Target):
+			// Worse than what it replaces, by enough to matter. The floors keep
+			// a jump between two tiny numbers from ending a healthy release.
+			st.Checks = []gates.Check{
+				{Metric: gates.ErrorRate, MaxIncreasePercent: 50, IgnoreBelow: 1},
+				{Metric: gates.P95Latency, MaxIncreasePercent: 100, IgnoreBelow: 100},
+			}
+		default:
+			st.Checks = []gates.Check{}
+		}
+	}
+	return s
+}
+
+func (s Service) validate(hasDriver, hasMeter, runsJobs func(target string) bool) error {
+	if s.Name == "" {
+		return fmt.Errorf("a service needs a name")
+	}
+	if s.ReleaseOn != "push" && s.ReleaseOn != "manual" {
+		return fmt.Errorf("service %s: releaseOn must be push or manual", s.Name)
+	}
+	if len(s.Path) == 0 {
+		return fmt.Errorf("service %s: the path needs at least one stage", s.Name)
+	}
+	for _, st := range s.Path {
+		where := fmt.Sprintf("service %s, stage %s", s.Name, st.Name)
+		if st.Name == "" || !hasDriver(st.Target) {
+			return fmt.Errorf("%s: needs a name and a target that exists (got %q)", where, st.Target)
+		}
+		last := 0
+		for _, step := range st.Steps {
+			if step.isJob() {
+				switch {
+				case !jobName.MatchString(step.Run) || step.Weight != 0 || step.HoldSeconds != 0:
+					return fmt.Errorf("%s: a step that runs a job has only its name, such as {\"run\": \"migrate\"}", where)
+				case !runsJobs(st.Target):
+					return fmt.Errorf("%s: target %s can't run jobs, so the %s job can't run there", where, st.Target, step.Run)
+				}
+				continue
+			}
+			if step.Weight <= last || step.HoldSeconds < 0 {
+				return fmt.Errorf("%s: step weights must rise and holds can't be negative", where)
+			}
+			if step.HoldSeconds == 0 && len(st.Checks) > 0 {
+				return fmt.Errorf("%s: a step with checks needs a hold, so there is something to measure; give the %d%% step holdSeconds, or set checks to []", where, step.Weight)
+			}
+			last = step.Weight
+		}
+		if last != 100 {
+			return fmt.Errorf("%s: the traffic steps must end at 100", where)
+		}
+		for _, c := range st.Checks {
+			if err := c.Validate(); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
+		}
+		if s.SLO != nil && (s.SLO.Availability <= 0 || s.SLO.Availability >= 100 || s.SLO.WindowDays < 0 || s.SLO.WindowDays > 90) {
+			return fmt.Errorf("service %s: an SLO needs an availability between 0 and 100, such as 99.9, over at most 90 days", s.Name)
+		}
+		if len(st.Checks) > 0 && !hasMeter(st.Target) {
+			return fmt.Errorf("%s: target %s can't read metrics yet, so it can't run checks; remove them or add an approval", where, st.Target)
+		}
+	}
+	return nil
+}
+
+// plan turns a service's path into the stages of a new release. A drill runs
+// only where the path says drills run, or on the first stage.
+func (s Service) plan(drill bool) []Stage {
+	specs := s.Path
+	if drill {
+		specs = nil
+		for _, st := range s.Path {
+			if st.Drill {
+				specs = append(specs, st)
+			}
+		}
+		if specs == nil {
+			specs = s.Path[:1]
+		}
+	}
+	stages := make([]Stage, len(specs))
+	for i, spec := range specs {
+		if drill {
+			spec.Approval, spec.SoakSeconds = false, 0
+		}
+		stages[i] = Stage{StageSpec: spec, Status: StagePending}
+	}
+	return stages
+}

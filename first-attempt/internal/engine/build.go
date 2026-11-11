@@ -1,0 +1,238 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+
+	"github.com/Jenish-1235/ras/first-attempt/internal/policy"
+	"github.com/Jenish-1235/ras/first-attempt/pkg/driver"
+)
+
+// PushVersion records a build. A service that releases on push starts a
+// release right away.
+//
+// A version that carries an artifact is uploaded, here, to every target that
+// already runs the service: uploading serves it to nobody, and a build a
+// target won't take should fail the pipeline, not a release an hour later.
+// A target with nothing live gets the build when its stage starts.
+func (e *Engine) PushVersion(ctx context.Context, actor policy.Actor, v Version, now time.Time) (*Release, error) {
+	v.Refs, v.Env = nil, nil // RAS's own to set, never a caller's
+	return e.admit(ctx, actor, policy.VersionPush, v, "", now)
+}
+
+// Drill releases a deliberately broken copy of the build that is running, to
+// prove the path's checks catch it. The copy is the same build with the
+// service's drill settings overridden, so no pipeline is involved.
+func (e *Engine) Drill(ctx context.Context, actor policy.Actor, service, reason string, now time.Time) (*Release, error) {
+	e.mu.Lock()
+	v, err := e.drillBuild(service)
+	e.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return e.admit(ctx, actor, policy.Drill, v, reason, now)
+}
+
+// drillBuild describes the broken copy a drill of service would release.
+func (e *Engine) drillBuild(service string) (Version, error) {
+	svc, ok := e.services[service]
+	if !ok {
+		return Version{}, notFound("There's no service %q.", service)
+	}
+	if svc.Drill == nil || len(svc.Drill.Env) == 0 {
+		return Version{}, invalid("%s doesn't say how to break a build. Give the service a drill with the settings to override, or push a broken build with -drill.", service)
+	}
+	stage := svc.plan(true)[0]
+	tag := e.state.live[driver.Workload{Target: stage.Target, Service: service}]
+	running, _ := e.state.version(service, tag)
+	if running.Artifact == "" {
+		return Version{}, invalid("A drill reuses the build that is running on %s, and RAS doesn't hold it. Release through `ras release` once, then drill.", stage.Name)
+	}
+	drills := 1
+	for _, v := range e.state.versions[service] {
+		if v.Drill {
+			drills++
+		}
+	}
+	return Version{
+		Service: service, Tag: fmt.Sprintf("%s-drill.%d", tag, drills), Commit: running.Commit,
+		Artifact: running.Artifact, Parts: running.Parts, Env: svc.Drill.Env, Drill: true,
+	}, nil
+}
+
+// admit checks a build, uploads it where that is harmless, records it and
+// starts its release when the service releases on push or the build is a drill.
+func (e *Engine) admit(ctx context.Context, actor policy.Actor, action policy.Action, v Version, reason string, now time.Time) (*Release, error) {
+	e.mu.Lock()
+	targets, err := e.admissible(actor, action, v, reason, now)
+	e.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+
+	// Uploads can take seconds, so they run without the lock. Nothing is
+	// recorded until they have all worked.
+	refs := map[string]string{}
+	for _, target := range targets {
+		ref, err := e.prepare(ctx, v, target)
+		if err != nil {
+			return nil, invalid("%s wouldn't take the build: %v.", target, err)
+		}
+		refs[target] = ref
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, exists := e.state.version(v.Service, v.Tag); exists {
+		return nil, invalid("%s %s was already pushed. Versions never change; push a new tag.", v.Service, v.Tag)
+	}
+	if len(refs) > 0 {
+		v.Refs = refs
+	}
+	v.PushedAt, v.PushedBy = now, actor.ID
+	summary := fmt.Sprintf("%s pushed %s %s.", actor.Name, v.Service, v.Tag)
+	if v.Artifact != "" {
+		summary = fmt.Sprintf("%s handed RAS %s %s.", actor.Name, v.Service, v.Tag)
+	}
+	if err := e.emit(now, evVersionPushed, actor.ID, v.Service, "", summary, payload{Version: &v}); err != nil {
+		return nil, err
+	}
+	svc := e.services[v.Service]
+	if svc.ReleaseOn != "push" && !v.Drill {
+		return nil, nil
+	}
+	return e.start(actor, svc, v, reason, now)
+}
+
+// admissible reports whether a build may be recorded and, if so, the targets
+// it should be uploaded to before it is. The caller holds the lock.
+func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version, reason string, now time.Time) ([]string, error) {
+	svc, ok := e.services[v.Service]
+	if !ok {
+		return nil, notFound("There's no service %q.", v.Service)
+	}
+	if err := e.allow(actor, action, v.Service, reason, now); err != nil {
+		return nil, err
+	}
+	if v.Tag == "" || len(v.Tag) > maxTag || len(v.Ref) > maxRef || len(v.Digest) > 128 || len(v.Commit) > 64 || len(v.Artifact) > 64 || len(reason) > maxReason {
+		return nil, invalid("A version needs a tag of at most %d characters.", maxTag)
+	}
+	if _, exists := e.state.version(v.Service, v.Tag); exists {
+		return nil, invalid("%s %s was already pushed. Versions never change; push a new tag.", v.Service, v.Tag)
+	}
+	if job, stage := svc.missingPart(v); job != "" {
+		return nil, invalid("%s runs the %s job, and this version came without a part named %s. Hand it over with the build: -part %s=IMAGE.", capitalize(stage), job, job, job)
+	}
+	if len(v.Parts) > maxParts {
+		return nil, invalid("A version has at most %d parts.", maxParts)
+	}
+	for name, ref := range v.Parts {
+		if name == "" || len(name) > maxTag || ref == "" || len(ref) > maxRef {
+			return nil, invalid("Each part of a version needs a name of at most %d characters and what it is.", maxTag)
+		}
+	}
+	if v.Artifact != "" && (e.cfg.Builds == nil || !e.cfg.Builds.Has(v.Artifact)) {
+		return nil, invalid("RAS doesn't hold that build. Upload it first; `ras release` does both.")
+	}
+
+	if v.Drill {
+		// A drill takes over a stage for a minute or two. Doing that under a
+		// real release would replace it, and the real release must win.
+		for _, r := range e.state.releases {
+			if r.Service == svc.Name && r.isActive() {
+				return nil, invalid("%s %s is being released. Drill when it has finished.", svc.Name, r.Version.Tag)
+			}
+		}
+	}
+
+	var targets []string
+	for _, st := range svc.plan(v.Drill) {
+		running := e.state.live[driver.Workload{Target: st.Target, Service: svc.Name}] != ""
+		if v.Drill && !running {
+			return nil, invalid("A drill needs a version already running on %s to fall back to.", st.Name)
+		}
+		_, uploads := e.cfg.Drivers[st.Target].(driver.Preparer)
+		if v.Artifact != "" && running && uploads && !slices.Contains(targets, st.Target) {
+			targets = append(targets, st.Target)
+		}
+	}
+	return targets, nil
+}
+
+// prepare uploads a version's build to one target and returns the target's
+// name for it. It touches no engine state, so it runs without the lock.
+func (e *Engine) prepare(ctx context.Context, v Version, target string) (string, error) {
+	build := driver.Artifact{SHA256: v.Artifact, Open: func() (io.ReadCloser, error) { return e.cfg.Builds.Open(v.Artifact) }}
+	workload := driver.Workload{Target: target, Service: v.Service}
+	return e.cfg.Drivers[target].(driver.Preparer).Prepare(ctx, workload, build, driver.Options{Tag: v.Tag, Env: v.Env})
+}
+
+// Format is the kind of build a service's targets take, so the command line
+// knows how to pack one. Targets that take any build don't count.
+func (e *Engine) Format(service string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	svc, ok := e.services[service]
+	if !ok {
+		return "", notFound("There's no service %q.", service)
+	}
+	format := ""
+	for _, st := range svc.Path {
+		switch f := e.cfg.Formats[st.Target]; {
+		case f == "" || f == format:
+		case format == "":
+			format = f
+		default:
+			return "", invalid("%s runs on targets that take different kinds of build (%s and %s). Give each its own service.", service, format, f)
+		}
+	}
+	if format == "" {
+		format = "archive"
+	}
+	return format, nil
+}
+
+// AllowUpload reports whether actor may hand RAS a build for a service.
+func (e *Engine) AllowUpload(actor policy.Actor, service string, now time.Time) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.services[service]; !ok {
+		return notFound("There's no service %q.", service)
+	}
+	return e.allow(actor, policy.VersionPush, service, "", now)
+}
+
+// Review records what someone who looked at a release thinks of it. An
+// objection pauses the release for a person: a reviewer can make a release
+// safer, never faster.
+func (e *Engine) Review(actor policy.Actor, id string, ok bool, note string, now time.Time) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	r, _, _, err := e.waiting(actor, policy.Review, id, note, now)
+	if err != nil {
+		return err
+	}
+	if note == "" {
+		return invalid("Say what you found. It's shown to whoever approves.")
+	}
+	if r.Status != Progressing && r.Status != Paused {
+		return invalid("Only a release under way can be reviewed. %s is %s.", id, r.Status)
+	}
+	summary := fmt.Sprintf("%s reviewed %s %s and has no objection: %s", actor.Name, r.Service, r.Version.Tag, note)
+	if !ok {
+		summary = fmt.Sprintf("%s objected to %s %s: %s", actor.Name, r.Service, r.Version.Tag, note)
+	}
+	if err := e.emit(now, evReviewed, actor.ID, r.Service, id, summary, payload{Go: ok, Note: note}); err != nil {
+		return err
+	}
+	if ok || r.Status != Progressing {
+		return nil
+	}
+	cause := sentence(fmt.Sprintf("Paused: %s objected", actor.Name), note) + " A person decides: resume or roll back."
+	return e.emit(now, evPaused, actor.ID, r.Service, id, cause, payload{Cause: cause})
+}

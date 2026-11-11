@@ -1,0 +1,49 @@
+# internal/engine
+
+Owns releases: a service's path, the state of each release, and the rules for moving it forward or back. Layer: core.
+
+## Owns
+- `Service`, `StageSpec`, `Step`: a service's path, from settings. `withDefaults` fills in what was left out.
+- `Version`: one immutable build, held by RAS (`Artifact`) or named by the target (`Ref`, `Refs`). `Parts` is what else was built with it, by name, such as a migration's image.
+- `Release`, `Stage`: one version moving along a path. The stage specs are copied into the release when it starts.
+- Commands: `PushVersion`, `Adopt`, `StartRelease`, `Drill`, `Approve`, `Pause`, `Resume`, `Rollback`, `SkipWait`, `Review`, `Retire`, `Grant`, `Revoke`.
+- `Tick` moves releases. `Observe` measures services against their `Objective`. `Reassert` tells targets their split again after a start.
+- Reads: `Snapshot` (a `View`, now or at a past moment), `Events`, `VerifyLedger`, `Format`, `Rehearse`.
+- `Explanation`: the one sentence about a release that every surface shows.
+- `Error` with a `Kind` (`Invalid`, `Denied`, `NotFound`): a refusal each surface maps to its own answer.
+- Ports it declares: `Ledger` (`Append`, `Events`) and `Builds` (`Has`, `Open`).
+- Ports it calls: `driver.Driver`, `driver.Meter`, and `driver.Preparer` and `driver.Inventory` when a driver has them.
+
+## Rules
+- A stage's `Steps` are done in order, and a `Step` is one of two kinds: a job run to its end (`Run`), or a traffic weight the stage moves to and holds at. A job can come before any traffic moves (a migration) or after (a test of the new version).
+- A job step asks the stage's target, through `driver.Jobs`, to run the version's part of that name. It is asked on every tick under one ID, so the job runs once. A job that fails ends the release like a failed check does, and what the job changed stays: going back restores the version, never the database.
+- A version without a part for a job on its service's path is refused when it is handed over, not at the stage.
+- A path whose job steps can't work is refused at startup: a target that can't run jobs, a job that is also a weight, or traffic steps that don't end at 100.
+- A first release on a stage drops every traffic step but the move to 100% and keeps its jobs.
+- State changes only in `(*state).apply`. A command validates, then calls `emit`, which appends one event and applies it. `fold` replays events into a fresh state.
+- Every command asks `policy.Decide` through `allow`. A refusal is recorded as `action.denied`.
+- The engine never reads the clock. Every method takes `now`.
+- A tag is pushed once per service. Versions never change.
+- Starting a release supersedes any release of the same service that is progressing or paused. A new stage waits while the service has a rollback under way.
+- A stage with nothing live goes straight to 100%: `apply` cuts its steps to the last one.
+- A step is first judged after a quarter of its hold. A failed check rolls back only when the new version served `MinRequests` (50 when unset). Too little traffic or an unreadable meter keeps the step holding.
+- `SkipWait` ends a soak or hold early. A failing check still rolls back, but a skipped hold passes with too little traffic to judge.
+- `Apply` answers decide the move: `*driver.Pending` waits up to `applyTimeout` and then pauses, `*driver.Rejected` rolls back, any other error pauses after `maxApplyFailures` in a row. A rollback retries on every tick and never pauses.
+- A drill is refused while a release of the service is under way. One that passes every check is rolled back and recorded as `Proof{Caught: false}`; one a person stops, or that a push replaces, records no proof.
+- A release that is not a drill and starts while the service's error budget is `Spent` gets an approval on every stage. The reason is recorded in `Release.Guard`.
+- `Rehearse` runs a second engine on a copy of the events with pretend targets. It records nothing and touches no target.
+- A past `Snapshot` replays the events up to that moment and leaves out actions, readings, health and targets.
+
+## Connections
+- Imports: `internal/policy` (who may act, actors, grants), `internal/gates` (checks and verdicts), `internal/ledger` (`Event`, `Memory` for rehearsals, `Verify`), `pkg/driver` (the ports).
+- Used by: `internal/server` and `internal/mcp`, which call it, and `cmd/ras`, which builds it and runs `Tick`, `Observe` and `Reassert`.
+
+## Gotchas
+- `Retire` tells every target on a service's path to run nothing and records each as stopped once it has been told, not once it has stopped. Retiring again tells them again. A target that answers `*driver.Kept` stays live.
+- A job that is running when its release is rolled back or paused keeps running on its host to its end. Nothing waits for it.
+- Rolling back a first version sends its target an empty split, so the target stops being told to run it. A target that answers `*driver.Kept` keeps the version, and the ledger says so.
+- `Tick` holds the lock across `Apply`, `Sample` and the upload at a stage's start. A slow target delays every command and read for up to its timeout.
+- `latest`, `trouble`, `failures`, `applying`, `judged`, `trend` and `health` live in memory and are not replayed. After a restart `health` is empty until the first `Observe`.
+- `Tick` has nobody to return an error to. When `emit` can't write the ledger, the release's sentence says so, and nothing moves until it can.
+- `StartRelease`, `PushVersion` and `Drill` return a copy of the release as it started. Read `Snapshot` for where it is now.
+- A step with checks needs a hold: `New` refuses `holdSeconds: 0` there, because there would be nothing to measure.

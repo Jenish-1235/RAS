@@ -29,15 +29,19 @@ var originID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 //
 // It returns the services with their gaps filled, in the order given.
 // Every one is checked before any is attached.
-func (e *Engine) Attach(actor policy.Actor, services []Service, now time.Time) ([]Service, error) {
+func (e *Engine) Attach(actor policy.Actor, services []Service, reason string, now time.Time) ([]Service, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if err := e.allow(actor, policy.Attach, "", "", now); err != nil {
-		return nil, err
-	}
 	if len(services) == 0 || len(services) > maxAttached {
 		return nil, invalid("Attach between 1 and %d services at a time.", maxAttached)
+	}
+	// Each service is asked for by name, so an agent attaches only the
+	// ones a grant names, and none of them when one is refused.
+	for _, s := range services {
+		if err := e.allow(actor, policy.Attach, s.Name, reason, now); err != nil {
+			return nil, err
+		}
 	}
 	for i, s := range services {
 		if err := e.attachable(s, services[:i]); err != nil {

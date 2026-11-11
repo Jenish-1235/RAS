@@ -2,8 +2,9 @@
 //
 // People may do everything. A CI pipeline may only push versions. An agent
 // may do only what a live grant names, must always say why, and can never
-// approve, skip a wait, attach a service, add a machine or touch grants,
-// whatever its grants say. An actor tied to named services may act on no other.
+// approve, skip a wait, add a machine or touch grants, whatever its grants
+// say. It may attach a service only when a grant names that very service.
+// An actor tied to named services may act on no other.
 package policy
 
 import (
@@ -93,7 +94,7 @@ func (a Action) Phrase() string {
 // grantable reports whether a grant may give an agent this action.
 func grantable(a Action) bool {
 	switch a {
-	case ReleaseStart, Pause, Resume, Rollback, Drill, Review:
+	case ReleaseStart, Pause, Resume, Rollback, Drill, Review, Attach:
 		return true
 	}
 	return false
@@ -170,8 +171,6 @@ func decideAgent(req Request, grants []Grant, now time.Time) error {
 		return errors.New("only a person can end a wait early")
 	case GrantCreate, GrantRevoke:
 		return errors.New("only a person can change what agents may do")
-	case Attach:
-		return errors.New("only a person can attach a service")
 	case HostInvite:
 		return errors.New("only a person can add a machine")
 	}
@@ -182,8 +181,10 @@ func decideAgent(req Request, grants []Grant, now time.Time) error {
 		if g.Agent != req.Actor.ID || !g.Expires.After(now) {
 			continue
 		}
-		covers := slices.Contains(g.Services, "*") || slices.Contains(g.Services, req.Service)
-		if covers && slices.Contains(g.Actions, req.Action) {
+		// Every service doesn't reach as far as ones that don't exist yet:
+		// a service is attached under a grant that names it.
+		every := slices.Contains(g.Services, "*") && req.Action != Attach
+		if (every || slices.Contains(g.Services, req.Service)) && slices.Contains(g.Actions, req.Action) {
 			return nil
 		}
 	}

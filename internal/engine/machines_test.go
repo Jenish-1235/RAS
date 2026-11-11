@@ -108,7 +108,7 @@ func TestABuildTiedToOneMachineIsRefusedAtOnceWhereAStageHasSeveral(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Attach(you, []engine.Service{{Name: "store"}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "store"}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	keeps := engine.Version{Service: "store", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 6379}, Data: "/data"}

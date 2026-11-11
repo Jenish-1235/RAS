@@ -35,6 +35,7 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
 	dir := flags.String("dir", ".", "a checkout of the repository")
 	only := flags.String("stages", "", "the stages of the platform's path these services go through, separated by commas, when not all of them")
+	reason := flags.String("reason", "", "why, when an agent attaches under a grant")
 	draft := flags.Bool("draft", false, "open a merge request with a manifest for each service that has none, in a repository that already describes some")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -92,7 +93,7 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 		services[i] = engine.Service{Name: s.Service, Origin: origin, Stages: stagesOf}
 	}
 	var reply struct{ Services []engine.Service }
-	in := map[string][]engine.Service{"services": services}
+	in := map[string]any{"services": services, "reason": *reason}
 	if err := (client{settings, out}).call(ctx, http.MethodPost, "/api/attachments", in, &reply); err != nil {
 		return err
 	}

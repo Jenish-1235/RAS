@@ -205,7 +205,7 @@ A secret never enters the repository or RAS. The machine keeps it in `/etc/ras/s
 
 A repository whose services belong on some stages only says which: `ras attach -stages staging,canary`.
 
-Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
+Attaching is recorded in the ledger like every other change. A person can do it, and so can an agent a person has let attach those services by name, for a while: `ras attach -reason "the team asked for it"` with the agent's token. Services in the settings file still work and can't be attached over.
 
 ### Pipelines without a stored secret
 
@@ -241,6 +241,8 @@ The address is a secret, because whoever has it can post to the channel: it is n
 ### Agents
 
 Point an MCP client at `https://your-ras/mcp` with the agent's token. `skills/release-reviewer/SKILL.md` is the playbook for reviewing a release.
+
+An agent does only what a person's grant names, on the services it names, until it expires, and always says why: start a release, pause, resume, roll back, run a drill, review, or attach a repository's services. It can never approve, end a wait early, add a machine or change a grant. Every request, allowed or refused, is in the ledger.
 
 ## How it's built
 

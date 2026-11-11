@@ -350,8 +350,10 @@ func (e *Engine) Grant(actor policy.Actor, g policy.Grant, now time.Time) (polic
 	if kind := e.kind(g.Agent); kind != policy.Agent {
 		return policy.Grant{}, invalid("%q isn't an agent RAS knows.", g.Agent)
 	}
+	// A grant to attach names services that don't exist yet.
+	attaches := slices.Contains(g.Actions, policy.Attach)
 	for _, s := range g.Services {
-		if _, ok := e.services[s]; !ok && s != "*" {
+		if _, ok := e.services[s]; !ok && s != "*" && (!attaches || !shortName.MatchString(s)) {
 			return policy.Grant{}, invalid("There's no service %q.", s)
 		}
 	}

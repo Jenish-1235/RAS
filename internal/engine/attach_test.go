@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jenish-1235/ras/drivers/simulator"
 	"github.com/Jenish-1235/ras/internal/engine"
@@ -40,7 +41,7 @@ func TestAnAttachedServiceIsReleasedAtOnceAndIsStillThereAfterARestart(t *testin
 	e := platform(t, log, &scripted{}, production)
 	ctx, now := context.Background(), start
 
-	attached, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}}, now)
+	attached, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}}, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,14 +100,14 @@ func TestEachServiceGetsAPortOfItsOwnAndKeepsIt(t *testing.T) {
 		return got
 	}
 	// Whatever port a caller asks for, the platform gives out its own.
-	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Port: 80}, {Name: "mail", Port: 80}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Port: 80}, {Name: "mail", Port: 80}}, "", start); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Owner: "storefront"}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Owner: "storefront"}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	e = platform(t, log, &scripted{}, &scripted{})
-	if _, err := e.Attach(you, []engine.Service{{Name: "ads"}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "ads"}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	if got := ports(e); len(got) != 3 || got["cart"] != 20000 || got["mail"] != 20001 || got["ads"] != 20002 {
@@ -118,7 +119,7 @@ func TestAVersionsOwnJobsRunBeforeAndAfterEveryStagesTraffic(t *testing.T) {
 	staging := &scripted{}
 	e := platform(t, ledger.Memory(), staging, &scripted{})
 	ctx, now := context.Background(), start
-	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, now); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", now); err != nil {
 		t.Fatal(err)
 	}
 	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Jobs: []engine.Job{{Name: "migrate"}, {Name: "smoke", After: true}},
@@ -144,7 +145,7 @@ func TestAVersionsOwnJobsRunBeforeAndAfterEveryStagesTraffic(t *testing.T) {
 
 func TestAVersionWithJobsIsRefusedWhereATargetCannotRunThem(t *testing.T) {
 	e := platform(t, ledger.Memory(), &scripted{}, simulator.New(100))
-	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Jobs: []engine.Job{{Name: "migrate"}}, Parts: map[string]string{"migrate": "img-migrate"}}
@@ -157,7 +158,7 @@ func TestOnlyAPersonAttachesAndARefusalIsRecorded(t *testing.T) {
 	log := ledger.Memory()
 	e := platform(t, log, &scripted{}, &scripted{})
 	for _, actor := range []policy.Actor{ci, agent} {
-		if _, err := e.Attach(actor, []engine.Service{{Name: "cart"}}, start); !isKind(err, engine.Denied) {
+		if _, err := e.Attach(actor, []engine.Service{{Name: "cart"}}, "", start); !isKind(err, engine.Denied) {
 			t.Fatalf("%s attached a service: %v", actor.Name, err)
 		}
 	}
@@ -172,7 +173,7 @@ func TestOnlyAPersonAttachesAndARefusalIsRecorded(t *testing.T) {
 
 func TestAttachRefusesWhatCannotWorkAndThenAttachesNothing(t *testing.T) {
 	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
-	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	other := &engine.Origin{ID: "9", Path: "lab/other"}
@@ -184,7 +185,7 @@ func TestAttachRefusesWhatCannotWorkAndThenAttachesNothing(t *testing.T) {
 		"a target that exists":      {{Name: "ads"}, {Name: "mail", Path: []engine.StageSpec{{Name: "edge", Target: "nowhere"}}}},
 		"Attach between 1 and 64":   {},
 	} {
-		if _, err := e.Attach(you, services, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+		if _, err := e.Attach(you, services, "", start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want a refusal about %q", err, want)
 		}
 	}
@@ -200,7 +201,7 @@ func TestAServiceWithoutAPathNeedsThePlatformToHaveOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Attach(you, []engine.Service{{Name: "cart"}}, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "the platform has none") {
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart"}}, "", start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "the platform has none") {
 		t.Fatalf("got %v, want to be told the platform has no path", err)
 	}
 }
@@ -208,7 +209,7 @@ func TestAServiceWithoutAPathNeedsThePlatformToHaveOne(t *testing.T) {
 func TestAServiceInTheSettingsCannotBeAttachedOverOrBeBoth(t *testing.T) {
 	log := ledger.Memory()
 	e := platform(t, log, &scripted{}, &scripted{})
-	if _, err := e.Attach(you, []engine.Service{{Name: "cart"}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart"}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	fixed := engine.Config{
@@ -224,7 +225,7 @@ func TestAServiceInTheSettingsCannotBeAttachedOverOrBeBoth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Attach(you, []engine.Service{{Name: "cart"}}, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "settings file") {
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart"}}, "", start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "settings file") {
 		t.Fatalf("a service in the settings was attached over: %v", err)
 	}
 }
@@ -240,7 +241,7 @@ func shopOn(t *testing.T, staging driver.Driver) *engine.Engine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Attach(you, []engine.Service{{Name: "catalog"}, {Name: "cart"}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "catalog"}, {Name: "cart"}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -445,7 +446,7 @@ func TestAJobRunsOnlyOnTheStagesItNamesAndAServiceCanAskForItsOwnAddress(t *test
 	staging, production := &scripted{}, &scripted{}
 	e := platform(t, ledger.Memory(), staging, production)
 	ctx := context.Background()
-	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	build := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080},
@@ -486,7 +487,7 @@ func TestAJobRunsOnlyOnTheStagesItNamesAndAServiceCanAskForItsOwnAddress(t *test
 
 func TestAServiceCanGoThroughOnlySomeOfThePlatformsStages(t *testing.T) {
 	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
-	attached, err := e.Attach(you, []engine.Service{{Name: "store", Stages: []string{"staging"}}}, start)
+	attached, err := e.Attach(you, []engine.Service{{Name: "store", Stages: []string{"staging"}}}, "", start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +499,7 @@ func TestAServiceCanGoThroughOnlySomeOfThePlatformsStages(t *testing.T) {
 		"edge isn't a stage of the platform's path": {Name: "mail", Stages: []string{"staging", "edge"}},
 		"not both": {Name: "mail", Stages: []string{"staging"}, Path: own},
 	} {
-		if _, err := e.Attach(you, []engine.Service{service}, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+		if _, err := e.Attach(you, []engine.Service{service}, "", start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want a refusal about %q", err, want)
 		}
 	}
@@ -556,7 +557,7 @@ func TestTwoServicesOfOneProjectCannotBeKnownByTheSameName(t *testing.T) {
 	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
 	ctx := context.Background()
 	shop, other := &engine.Origin{ID: "7", Path: "lab/vote"}, &engine.Origin{ID: "8", Path: "lab/poll"}
-	if _, err := e.Attach(you, []engine.Service{{Name: "vote-db", Origin: shop}, {Name: "vote-cache", Origin: shop}, {Name: "poll-db", Origin: other}}, start); err != nil {
+	if _, err := e.Attach(you, []engine.Service{{Name: "vote-db", Origin: shop}, {Name: "vote-cache", Origin: shop}, {Name: "poll-db", Origin: other}}, "", start); err != nil {
 		t.Fatal(err)
 	}
 	store := func(service string) engine.Version {
@@ -571,5 +572,41 @@ func TestTwoServicesOfOneProjectCannotBeKnownByTheSameName(t *testing.T) {
 	// Another project has its own network, and its own db.
 	if _, err := e.PushVersion(ctx, ci, store("poll-db"), start); err != nil {
 		t.Fatalf("another project's db was refused: %v", err)
+	}
+}
+
+func TestAnAgentAttachesOnlyTheServicesAGrantNamesAndSaysWhy(t *testing.T) {
+	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
+	now := start
+	shop := []engine.Service{{Name: "cart", Origin: storefront}, {Name: "catalog", Origin: storefront}}
+
+	if _, err := e.Attach(agent, shop, "the team asked for it in the channel", now); !isKind(err, engine.Denied) {
+		t.Fatalf("got %v, want an agent with no grant refused", err)
+	}
+	// Every service doesn't reach ones that don't exist yet.
+	every := policy.Grant{Agent: agent.ID, Services: []string{"*"}, Actions: []policy.Action{policy.Attach}, Expires: now.Add(time.Hour)}
+	if _, err := e.Grant(you, every, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Attach(agent, shop, "the team asked for it in the channel", now); !isKind(err, engine.Denied) {
+		t.Fatalf("got %v, want a grant for every service not to reach attaching new ones", err)
+	}
+	// A grant that names one of the two attaches neither.
+	one := policy.Grant{Agent: agent.ID, Services: []string{"cart"}, Actions: []policy.Action{policy.Attach}, Expires: now.Add(time.Hour)}
+	if _, err := e.Grant(you, one, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Attach(agent, shop, "the team asked for it in the channel", now); !isKind(err, engine.Denied) || !strings.Contains(err.Error(), "catalog") {
+		t.Fatalf("got %v, want it refused for catalog, which no grant names", err)
+	}
+	if view, _ := e.Snapshot(you, now, nil); len(view.Services) != 0 {
+		t.Fatalf("%d services were attached by a request that was refused", len(view.Services))
+	}
+	if _, err := e.Attach(agent, shop[:1], "", now); !isKind(err, engine.Denied) || !strings.Contains(err.Error(), "say why") {
+		t.Fatalf("got %v, want an agent that gives no reason refused", err)
+	}
+	attached, err := e.Attach(agent, shop[:1], "the team asked for it in the channel", now)
+	if err != nil || len(attached) != 1 || attached[0].Name != "cart" {
+		t.Fatalf("attached %+v, %v; want cart, which the grant names", attached, err)
 	}
 }

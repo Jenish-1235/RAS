@@ -214,11 +214,14 @@ func (s *Server) retire(r *http.Request, actor policy.Actor) (any, error) {
 
 // attach puts services under RAS: a repository's, in one request.
 func (s *Server) attach(r *http.Request, actor policy.Actor) (any, error) {
-	var in struct{ Services []engine.Service }
+	var in struct {
+		Services []engine.Service
+		Reason   string
+	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	attached, err := s.engine.Attach(actor, in.Services, s.now())
+	attached, err := s.engine.Attach(actor, in.Services, in.Reason, s.now())
 	return map[string][]engine.Service{"services": attached}, err
 }
 

@@ -32,7 +32,7 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - A version that keeps data, or has a secret each machine makes for itself, is tied to one machine. It is refused when it is handed over if some stage of its path has more than one machine online (`driver.Inventory`), so nothing is switched and then switched back. The target refuses it too, for a machine that joins later.
 - A path whose job steps can't work is refused at startup: a target that can't run jobs, a job that is also a weight, or traffic steps that don't end at 100.
 - State changes only in `(*state).apply`. A command validates, then calls `emit`, which appends one event and applies it. `fold` replays events into a fresh state.
-- Every command asks `policy.Decide` through `allow`. A refusal is recorded as `action.denied`.
+- Every command asks `policy.Decide` through `allow`. A refusal is recorded as `action.denied`. `Attach` asks once for each service, so an agent attaches the services a grant names or none; a grant to attach may name services that don't exist yet.
 - The engine never reads the clock: every method takes `now`. A tag is pushed once per service, and versions never change.
 - Starting a release supersedes any release of the same service that is progressing or paused. A new stage waits while the service has a rollback under way.
 - A stage with nothing live goes straight to 100%: `apply` drops every traffic step but the last and keeps its jobs.

@@ -72,3 +72,33 @@ func TestAnActorTiedToServicesMayActOnNoOther(t *testing.T) {
 		t.Fatalf("reading is open to every actor: %v", err)
 	}
 }
+
+func TestAnAgentAttachesOnlyAServiceAGrantNames(t *testing.T) {
+	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	bot := Actor{ID: "bot", Name: "release-agent", Kind: Agent}
+	ask := Request{Actor: bot, Action: Attach, Service: "cart", Reason: "the team asked for it"}
+	named := Grant{Agent: "bot", Services: []string{"cart"}, Actions: []Action{Attach}, Expires: now.Add(time.Hour)}
+	every := Grant{Agent: "bot", Services: []string{"*"}, Actions: []Action{Attach, Pause}, Expires: now.Add(time.Hour)}
+
+	if err := named.Validate(now); err != nil {
+		t.Fatalf("a grant to attach was refused: %v", err)
+	}
+	if err := Decide(ask, nil, now); err == nil {
+		t.Fatal("an agent attached a service with no grant")
+	}
+	if err := Decide(ask, []Grant{every}, now); err == nil {
+		t.Fatal("a grant for every service reached a service that doesn't exist yet")
+	}
+	if err := Decide(ask, []Grant{named}, now); err != nil {
+		t.Fatalf("an agent was refused the service its grant names: %v", err)
+	}
+	silent := ask
+	silent.Reason = ""
+	if err := Decide(silent, []Grant{named}, now); err == nil {
+		t.Fatal("an agent attached a service without saying why")
+	}
+	// Every service still means every service for what it always did.
+	if err := Decide(Request{Actor: bot, Action: Pause, Service: "cart", Reason: "errors rose"}, []Grant{every}, now); err != nil {
+		t.Fatalf("a grant for every service no longer lets the agent pause: %v", err)
+	}
+}

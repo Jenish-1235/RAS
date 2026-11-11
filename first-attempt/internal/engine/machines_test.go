@@ -87,8 +87,12 @@ func TestAJoinCodeRunsOutAndAnInviteIsRefusedWhereItCannotWork(t *testing.T) {
 			t.Errorf("got %v, want a refusal about %q", err, want)
 		}
 	}
+	// A name is promised only for as long as its invite can be used.
+	if _, err := e.Invite(you, "vms", "edge-1", other, start.Add(15*time.Minute)); err != nil {
+		t.Errorf("a name stayed taken by an invite that had run out: %v", err)
+	}
 	for _, actor := range []policy.Actor{ci, agent} {
-		if _, err := e.Invite(actor, "vms", "", other, start); !isKind(err, engine.Denied) {
+		if _, err := e.Invite(actor, "vms", "", strings.Repeat("e", 64), start); !isKind(err, engine.Denied) {
 			t.Errorf("%s added a machine: %v", actor.Name, err)
 		}
 	}

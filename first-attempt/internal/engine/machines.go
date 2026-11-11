@@ -52,7 +52,7 @@ func (e *Engine) Invite(actor policy.Actor, target, name, codeSHA256 string, now
 		return Invite{}, invalid("A join code is kept as its SHA-256.")
 	case name != "" && !shortName.MatchString(name):
 		return Invite{}, invalid("%q can't be a machine's name. Use lower-case letters, digits and dashes.", name)
-	case name != "" && e.named(name):
+	case name != "" && e.named(name, now):
 		return Invite{}, invalid("A machine called %s already belongs to RAS, or is about to.", name)
 	}
 	invite := Invite{CodeSHA256: codeSHA256, Target: target, Name: name, Expires: now.Add(inviteFor), By: actor.ID}
@@ -80,7 +80,7 @@ func (e *Engine) Join(codeSHA256, tokenSHA256 string, now time.Time) (Machine, e
 	invite := e.state.invites[i]
 	machine := Machine{ID: invite.Name, Target: invite.Target, TokenSHA256: tokenSHA256}
 	for n := 1; machine.ID == ""; n++ {
-		if id := fmt.Sprintf("%s-%d", invite.Target, n); !e.named(id) {
+		if id := fmt.Sprintf("%s-%d", invite.Target, n); !e.named(id, now) {
 			machine.ID = id
 		}
 	}
@@ -105,9 +105,9 @@ func (e *Engine) machine(tokenSHA256 string) (Machine, bool) {
 	return Machine{}, false
 }
 
-// named reports whether a machine has this name or was promised it. The
-// caller holds mu.
-func (e *Engine) named(id string) bool {
+// named reports whether a machine has this name, or an invite that can
+// still be used promises it. The caller holds mu.
+func (e *Engine) named(id string, now time.Time) bool {
 	return slices.ContainsFunc(slices.Concat(e.cfg.Machines, e.state.machines), func(m Machine) bool { return m.ID == id }) ||
-		slices.ContainsFunc(e.state.invites, func(i Invite) bool { return i.Name == id })
+		slices.ContainsFunc(e.state.invites, func(i Invite) bool { return i.Name == id && now.Before(i.Expires) })
 }

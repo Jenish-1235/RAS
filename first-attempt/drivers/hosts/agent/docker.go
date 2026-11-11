@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ var (
 	publish     = regexp.MustCompile(`^([0-9]{1,3}(\.[0-9]{1,3}){3}:)?[0-9]{1,5}:[0-9]{1,5}(/(tcp|udp))?$`)
 	volume      = regexp.MustCompile(`^/[^:\s]*:/[^:\s]*(:ro)?$`)
 	network     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	envName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // Docker runs containers with the docker command on this host. A service's
@@ -154,19 +157,35 @@ func (Docker) Remove(ctx context.Context, service string) error {
 // keeps for it, when there is one.
 func (d Docker) surroundings(ctx context.Context, service string, how hosts.Container) ([]string, error) {
 	var args []string
-	switch {
-	case how.EnvFile == "":
-		dir := d.Settings
-		if dir == "" {
-			dir = settingsDir
+	dir := d.Settings
+	if dir == "" {
+		dir = settingsDir
+	}
+	kept := how.EnvFile
+	if kept == "" {
+		kept = filepath.Join(dir, service+".env")
+	} else if !filepath.IsAbs(kept) {
+		return nil, fmt.Errorf("%s reads its settings from %q, which must be a full path on the host", service, kept)
+	}
+	if absent := missing(kept, how.Secrets); len(absent) > 0 {
+		return nil, fmt.Errorf("%s needs %s, and this host's settings file for it, %s, doesn't set it", service, strings.Join(absent, " and "), kept)
+	}
+	// A service set up by hand must have the file it names. One that runs
+	// from its manifest has one only when a person put it there.
+	if how.EnvFile != "" || exists(kept) {
+		args = append(args, "--env-file", kept)
+	}
+	for _, name := range slices.Sorted(maps.Keys(how.Env)) {
+		if !envName.MatchString(name) {
+			return nil, fmt.Errorf("%s has a setting named %q, which can't be an environment variable", service, name)
 		}
-		if file := filepath.Join(dir, service+".env"); exists(file) {
-			args = append(args, "--env-file", file)
+		args = append(args, "--env", name+"="+how.Env[name])
+	}
+	if how.Machine != "" {
+		if !network.MatchString(how.Machine) {
+			return nil, fmt.Errorf("%s reaches its machine as %q, which can't be a host's name", service, how.Machine)
 		}
-	case !filepath.IsAbs(how.EnvFile):
-		return nil, fmt.Errorf("%s reads its settings from %q, which must be a full path on the host", service, how.EnvFile)
-	default:
-		args = append(args, "--env-file", how.EnvFile)
+		args = append(args, "--add-host", how.Machine+":host-gateway")
 	}
 	for _, v := range how.Volumes {
 		if !volume.MatchString(v) {
@@ -197,6 +216,26 @@ func join(ctx context.Context, name string) error {
 		return err
 	}
 	return nil
+}
+
+// missing returns the names a settings file doesn't set. A file that isn't
+// there sets none.
+func missing(file string, names []string) []string {
+	set := map[string]bool{}
+	if raw, err := os.ReadFile(file); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if name, _, ok := strings.Cut(strings.TrimSpace(line), "="); ok && !strings.HasPrefix(name, "#") {
+				set[strings.TrimSpace(name)] = true
+			}
+		}
+	}
+	var absent []string
+	for _, name := range names {
+		if !set[name] {
+			absent = append(absent, name)
+		}
+	}
+	return absent
 }
 
 // exists reports whether a file is there to be read.

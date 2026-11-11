@@ -46,9 +46,9 @@ type machine struct{ id, target string }
 func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 	drivers, meters := map[string]driver.Driver{}, map[string]driver.Meter{}
 	kinds, formats := map[string]string{}, map[string]string{}
-	fleets := map[string]*hosts.Fleet{}
+	fleets, provides := map[string]*hosts.Fleet{}, map[string]map[string]string{}
 	for _, t := range settings.Targets {
-		kinds[t.Name] = t.Kind
+		kinds[t.Name], provides[t.Name] = t.Kind, t.Provides
 		switch t.Kind {
 		case "simulator":
 			sim := simulator.New(t.RequestsPerSecond)
@@ -122,7 +122,7 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		return err
 	}
 	e, err := engine.New(engine.Config{
-		Services: services, Path: path, Actors: actors, Ledger: log, Builds: builds,
+		Services: services, Path: path, Provides: provides, Actors: actors, Ledger: log, Builds: builds,
 		Drivers: drivers, Meters: meters, Kinds: kinds, Formats: formats,
 	})
 	if err != nil {

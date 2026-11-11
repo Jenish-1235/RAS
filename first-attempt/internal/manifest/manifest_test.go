@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -132,6 +133,37 @@ func TestOneManifestThatCannotBeFollowedFailsTheRepositoryAndIsNamed(t *testing.
 	} {
 		if _, err := Find(repo); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want %q", err, want)
+		}
+	}
+}
+
+func TestSettingsAreValuesAddressesOrSecrets(t *testing.T) {
+	least := "service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\n"
+	m, err := Parse([]byte(least + "settings:\n  PORT: 7070\n  LOG_LEVEL: info\n  REDIS_ADDR: {from: redis}\n  API_KEY: {secret: true}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Setting{"PORT": {Value: "7070"}, "LOG_LEVEL": {Value: "info"}, "REDIS_ADDR": {From: "redis"}, "API_KEY": {Secret: true}}
+	if !reflect.DeepEqual(m.Settings, want) {
+		t.Fatalf("settings = %+v, want %+v", m.Settings, want)
+	}
+	written, err := m.Write()
+	if err != nil || !strings.Contains(string(written), "LOG_LEVEL: info") {
+		t.Fatalf("written as:\n%s\n%v\nwant a plain value written as itself", written, err)
+	}
+	if again, err := Parse(written); err != nil || !reflect.DeepEqual(again.Settings, want) {
+		t.Fatalf("written and read back: %+v, %v", again.Settings, err)
+	}
+
+	for settings, fault := range map[string]string{
+		"  REDIS_ADDR: {form: redis}\n":               "has no \"form\"",
+		"  REDIS_ADDR: {from: redis, secret: true}\n": "settings.REDIS_ADDR: it is one thing",
+		"  REDIS_ADDR: {from: Redis Cart}\n":          "settings.REDIS_ADDR.from",
+		"  redis addr: x\n":                           "settings.redis addr",
+		"  REDIS_ADDR: [a, b]\n":                      "a setting is a value",
+	} {
+		if _, err := Parse([]byte(least + "settings:\n" + settings)); err == nil || !strings.Contains(err.Error(), fault) {
+			t.Errorf("%q: got %v, want it to say %s", settings, err, fault)
 		}
 	}
 }

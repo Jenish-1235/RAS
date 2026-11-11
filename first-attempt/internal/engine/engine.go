@@ -96,6 +96,7 @@ type Version struct {
 	Listens  *Listens          `json:"listens,omitempty"`  // where it answers, as its manifest says; nil when its target was set up by hand
 	Before   []string          `json:"before,omitempty"`   // its parts that every stage runs before it moves traffic: a migration
 	After    []string          `json:"after,omitempty"`    // its parts that every stage runs once it has all the traffic: a test
+	Settings []Setting         `json:"settings,omitempty"` // the environment it runs with, as its manifest says
 	Env      map[string]string `json:"env,omitempty"`      // settings overridden in this build; a drill's faults
 	Drill    bool              `json:"drill,omitempty"`    // deliberately broken, to prove the path catches it
 	PushedAt time.Time         `json:"pushedAt"`
@@ -107,6 +108,18 @@ type Listens struct {
 	Port   int    `json:"port"`
 	Health string `json:"health,omitempty"` // the path that answers over HTTP when it is healthy
 }
+
+// Setting is one entry of a version's environment: a plain value, the
+// address of what From names, or a secret the platform keeps.
+type Setting struct {
+	Name   string `json:"name"`
+	Value  string `json:"value,omitempty"`
+	From   string `json:"from,omitempty"`   // a service, or something a target provides: the setting is its address
+	Secret bool   `json:"secret,omitempty"` // its value never reaches RAS; a target checks that it is there
+}
+
+// settingName is what an entry of a version's environment may be called.
+var settingName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 // Status is where a release stands.
 type Status string

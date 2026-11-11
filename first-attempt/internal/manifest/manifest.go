@@ -37,6 +37,8 @@ type Manifest struct {
 	Checks  map[string]Check `yaml:"checks,omitempty"` // what must pass before it is built, by name: "lint", "test"
 	Listens Listens          `yaml:"listens"`          // where it answers once it runs
 	Jobs    map[string]Job   `yaml:"jobs,omitempty"`   // what is run to its end for a release, by name: "migrate"
+	// Settings is the environment the service runs with, by name.
+	Settings map[string]Setting `yaml:"settings,omitempty"`
 }
 
 // Build is the image a service is made into. Both paths are relative to
@@ -70,6 +72,47 @@ type Listens struct {
 	Health string `yaml:"health,omitempty"` // the path that answers over HTTP when the service is healthy; without one, taking a connection is enough
 }
 
+// Setting is one entry of a service's environment. It is one of three
+// kinds: a plain value, the address of something else, or a secret.
+type Setting struct {
+	Value string `yaml:"value,omitempty"` // a plain value, kept here in the repository
+	// From names a service, or something the platform provides such as a
+	// database: the setting is its address, which the platform knows.
+	From string `yaml:"from,omitempty"`
+	// Secret marks a value the platform keeps. It never enters the
+	// repository or RAS: a release only checks that it is there.
+	Secret bool `yaml:"secret,omitempty"`
+}
+
+// UnmarshalYAML lets a plain value be written as itself: LOG_LEVEL: info.
+func (s *Setting) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		s.Value = node.Value
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return errors.New("a setting is a value, or one of {from: NAME} and {secret: true}")
+	}
+	// The keys are checked here: a decoder's strictness doesn't reach
+	// inside a type that reads itself.
+	for i := 0; i < len(node.Content); i += 2 {
+		if key := node.Content[i].Value; key != "value" && key != "from" && key != "secret" {
+			return fmt.Errorf("a setting has no %q; it is a value, or one of {from: NAME} and {secret: true}", key)
+		}
+	}
+	type fields Setting
+	return node.Decode((*fields)(s))
+}
+
+// MarshalYAML writes a plain value as itself.
+func (s Setting) MarshalYAML() (any, error) {
+	if s.From == "" && !s.Secret {
+		return s.Value, nil
+	}
+	type fields Setting
+	return fields(s), nil
+}
+
 // The moments of a stage a job can run at.
 const (
 	Before = "before" // before the new version takes any traffic: a migration
@@ -83,7 +126,16 @@ type Job struct {
 	When       string `yaml:"when"` // before or after
 }
 
-var name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+var (
+	name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	// setting is what an entry of the environment may be called.
+	setting = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+)
+
+const (
+	maxSettings = 64
+	maxValue    = 4096
+)
 
 // Parse reads one manifest. A key it doesn't know is an error: in a file
 // people review, a misspelt key must not pass as nothing.
@@ -116,6 +168,21 @@ func (m Manifest) validate() error {
 			if !name.MatchString(b.Name) || b.Image == "" {
 				return fmt.Errorf("checks.%s.beside: what runs beside a check has a name to reach it by and an image", check)
 			}
+		}
+	}
+	if len(m.Settings) > maxSettings {
+		return fmt.Errorf("settings: a service has at most %d", maxSettings)
+	}
+	for key, s := range m.Settings {
+		switch {
+		case !setting.MatchString(key):
+			return fmt.Errorf("settings.%s: a setting is named like an environment variable", key)
+		case s.Value != "" && (s.From != "" || s.Secret), s.From != "" && s.Secret:
+			return fmt.Errorf("settings.%s: it is one thing: a value, {from: NAME} or {secret: true}", key)
+		case len(s.Value) > maxValue:
+			return fmt.Errorf("settings.%s: a value has at most %d characters", key, maxValue)
+		case s.From != "" && !name.MatchString(s.From):
+			return fmt.Errorf("settings.%s.from: %q isn't the name of a service or of something the platform provides", key, s.From)
 		}
 	}
 	for job, j := range m.Jobs {

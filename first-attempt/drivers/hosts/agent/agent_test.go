@@ -605,3 +605,28 @@ func TestAServiceGetsTheSettingsFileItsHostKeepsForIt(t *testing.T) {
 		t.Errorf("cart is started with %q, %v; want the file it names", got, err)
 	}
 }
+
+func TestAContainerGetsItsSettingsAndIsRefusedWhereASecretIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cart.env"), []byte("# the shop's key\nAPI_KEY=not-shown-here\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docker := Docker{Settings: dir}
+	how := hosts.Container{Env: map[string]string{"REDIS_ADDR": "redis.internal:6379", "CATALOG_ADDR": "ras-host:20000"}, Secrets: []string{"API_KEY"}, Machine: "ras-host"}
+	args, err := docker.surroundings(context.Background(), "cart", how)
+	want := "--env-file " + filepath.Join(dir, "cart.env") + " --env CATALOG_ADDR=ras-host:20000 --env REDIS_ADDR=redis.internal:6379 --add-host ras-host:host-gateway"
+	if got := strings.Join(args, " "); err != nil || got != want {
+		t.Fatalf("cart is started with %q, %v; want %q", got, err, want)
+	}
+
+	how.Secrets = []string{"API_KEY", "DB_PASSWORD"}
+	if _, err := docker.surroundings(context.Background(), "cart", how); err == nil || !strings.Contains(err.Error(), "cart needs DB_PASSWORD") || strings.Contains(err.Error(), "not-shown-here") {
+		t.Fatalf("got %v, want cart refused for the secret its host doesn't hold, and no value shown", err)
+	}
+	if _, err := docker.surroundings(context.Background(), "mail", hosts.Container{Secrets: []string{"SMTP_PASSWORD"}}); err == nil || !strings.Contains(err.Error(), "mail needs SMTP_PASSWORD") {
+		t.Fatalf("got %v, want mail refused: its host keeps no settings file for it", err)
+	}
+	if _, err := docker.surroundings(context.Background(), "cart", hosts.Container{Env: map[string]string{"--privileged": "1"}}); err == nil {
+		t.Fatal("a setting that could be read as an option was passed to docker")
+	}
+}

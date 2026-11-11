@@ -37,6 +37,32 @@ func (e *Engine) Drill(ctx context.Context, actor policy.Actor, service, reason 
 	return e.admit(ctx, actor, policy.Drill, v, reason, now)
 }
 
+// settled checks a version's environment: that each entry is one thing,
+// and that every address it asks for can be given on every stage of the
+// path. A release must never find out at production that a stage has no
+// database to point it at.
+func (e *Engine) settled(svc Service, v Version) error {
+	if len(v.Settings) > maxSettings {
+		return invalid("A version has at most %d settings.", maxSettings)
+	}
+	for _, s := range v.Settings {
+		switch {
+		case !settingName.MatchString(s.Name) || len(s.Value) > maxValue:
+			return invalid("%q can't be a setting: it is named like an environment variable, and its value has at most %d characters.", s.Name, maxValue)
+		case s.Value != "" && (s.From != "" || s.Secret), s.From != "" && s.Secret:
+			return invalid("The setting %s is one thing: a value, the address of something, or a secret.", s.Name)
+		case s.From == "":
+			continue
+		}
+		for _, st := range svc.Path {
+			if _, provided := e.cfg.Provides[st.Target][s.From]; !provided && e.services[s.From].Port == 0 {
+				return invalid("%s is the address of %s, which is neither a service RAS gave a port nor something %s provides. Attach it, or say where it is in the target's provides.", s.Name, s.From, st.Name)
+			}
+		}
+	}
+	return nil
+}
+
 // drillBuild describes the broken copy a drill of service would release.
 func (e *Engine) drillBuild(service string) (Version, error) {
 	svc, ok := e.services[service]
@@ -61,7 +87,7 @@ func (e *Engine) drillBuild(service string) (Version, error) {
 	return Version{
 		Service: service, Tag: fmt.Sprintf("%s-drill.%d", tag, drills), Commit: running.Commit,
 		Artifact: running.Artifact, Parts: running.Parts, Env: svc.Drill.Env, Drill: true,
-		Listens: running.Listens, Before: running.Before, After: running.After,
+		Listens: running.Listens, Before: running.Before, After: running.After, Settings: running.Settings,
 	}, nil
 }
 
@@ -130,6 +156,9 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	}
 	if l := v.Listens; l != nil && (l.Port < 1 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && !strings.HasPrefix(l.Health, "/"))) {
 		return nil, invalid("A version that says where it listens needs a port, and its health is a path such as /healthz.")
+	}
+	if err := e.settled(svc, v); err != nil {
+		return nil, err
 	}
 	// A release must never find out at a stage that it can't run one of its jobs.
 	for _, st := range svc.plan(v) {

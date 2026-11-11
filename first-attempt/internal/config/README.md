@@ -6,7 +6,7 @@ Reads RAS's settings: the settings file, and the environment variables the serve
 - `File`: the settings file. `Load` reads it and the secrets it points to.
 - `File.Path`: the stages a service goes through when it names none. Raw, like `Services`: the engine owns the shape.
 - `ForgeTokenFromEnv`: a person's own token for the forge (`GITLAB_TOKEN`), which `ras attach` uses from their machine.
-- `Target`: one place code runs (`simulator`, `cloudflare-workers` or `hosts`).
+- `Target`: one place code runs (`simulator`, `cloudflare-workers` or `hosts`). `Provides` says where the target keeps what its services share and RAS doesn't release, by name, such as a database's address.
 - `Actor`: someone who may call RAS, known by the SHA-256 of their token (`person`, `agent`, `ci` or `host`).
 - `Forge`: where the code lives and its pipelines run. `Project`: one project, known by its ID on the forge, and the services its pipelines may release. Its path is only a label.
 - `Client` and `ClientFromEnv`: where the CLI finds RAS and who it calls as (`RAS_URL`, `RAS_TOKEN` or the job's `RAS_ID_TOKEN`, `CI_COMMIT_SHA`).

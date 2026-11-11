@@ -285,3 +285,31 @@ func TestAJobOfAServiceNobodySetUpRunsOnTheSharedNetwork(t *testing.T) {
 		t.Fatalf("the job was ordered %+v, want the shared network and no port", job)
 	}
 }
+
+func TestAVersionsSettingsBecomeItsContainersEnvironmentAndItsJobs(t *testing.T) {
+	f := newFleet()
+	cart := driver.Workload{Target: "vms", Service: "cart"}
+	said := driver.Spec{Port: 7070, HostPort: 20001, Secrets: []string{"API_KEY"}, Settings: []driver.Setting{
+		{Name: "REDIS_ADDR", Value: "redis.internal:6379"},
+		{Name: "CATALOG_ADDR", Peer: "catalog", PeerPort: 20000},
+	}}
+	f.Sync("a", Report{})
+	_ = f.Apply(context.Background(), cart, driver.Split{Stable: "v1", StableSpec: said})
+	how := f.Sync("a", Report{}).Services["cart"].Container
+	if how.Env["REDIS_ADDR"] != "redis.internal:6379" || how.Env["CATALOG_ADDR"] != "ras-host:20000" || how.Machine != Machine {
+		t.Fatalf("the host was ordered %+v, want the settings written out and catalog reached on this machine at its port", how)
+	}
+	if len(how.Secrets) != 1 || how.Secrets[0] != "API_KEY" {
+		t.Fatalf("the host must hold %v, want the version's secret", how.Secrets)
+	}
+
+	// A job runs with its version's settings and no port.
+	var pending *driver.Pending
+	if err := f.Run(context.Background(), cart, driver.Job{ID: "1", Name: "migrate", Image: migration, Spec: said}); !errors.As(err, &pending) {
+		t.Fatal(err)
+	}
+	job := f.Sync("a", Report{}).Jobs["1"].Container
+	if job.Env["REDIS_ADDR"] != "redis.internal:6379" || len(job.Publish) != 0 || job.Network != Network {
+		t.Fatalf("the job was ordered %+v, want its version's settings and no port", job)
+	}
+}

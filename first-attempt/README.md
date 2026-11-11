@@ -117,6 +117,11 @@ listens:
   health: /healthz                # leave out for a service that doesn't speak HTTP
 jobs:
   migrate: { dockerfile: Dockerfile.migrate, when: before }   # or after, for a test of the new version
+settings:
+  LOG_LEVEL: info                 # a plain value
+  REDIS_ADDR: { from: redis }     # the address of something the stage provides
+  CATALOG_ADDR: { from: catalog } # or of another service
+  API_KEY: { secret: true }       # kept on the machine; never in the repository or in RAS
 ```
 
 `ras plan -write` drafts it from the code for every service that has none, and lists what it guessed and what it couldn't tell. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
@@ -144,7 +149,9 @@ ras attach
 
 Every service the repository describes takes the path above, and RAS gives each a port of its own on the machines, from 20000, which it keeps for good. So ten services can all listen on 8080 inside their containers. The project's pipeline becomes RAS's, and the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
 
-Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name. Its settings and secrets are the file `/etc/ras/services/<service>.env` on the host, when there is one: they never pass through RAS.
+Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. A service's `settings` are its environment. The address of another service is the machine it runs on and that service's port, so it never changes between releases. Where a stage keeps things RAS doesn't release, such as a database, the target says once: `"provides": { "redis": "redis.internal:6379" }`. A build is refused when it is handed over if some stage can't give it an address it asks for, and a host refuses a version whose secret isn't in its settings file.
+
+On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name. Its settings and secrets are the file `/etc/ras/services/<service>.env` on the host, when there is one: they never pass through RAS.
 
 Attaching is recorded in the ledger like every other change, and only a person can do it. Services in the settings file still work and can't be attached over.
 

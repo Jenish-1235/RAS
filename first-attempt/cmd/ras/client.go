@@ -192,8 +192,8 @@ func (c client) release(ctx context.Context, args []string) error {
 }
 
 // asManifestSays adds to a version what its service's manifest, as of this
-// commit, says about running it: where it listens, and which of its parts
-// every stage runs before or after its traffic. So a changed port is
+// commit, says about running it: where it listens, its settings, and
+// which of its parts every stage runs before or after its traffic. So a changed port is
 // released, and rolled back, with the code that changed it. A service with
 // no manifest under dir is handed over as it is.
 func asManifestSays(v *engine.Version, dir string) error {
@@ -206,6 +206,10 @@ func asManifestSays(v *engine.Version, dir string) error {
 			continue
 		}
 		v.Listens = &engine.Listens{Port: s.Listens.Port, Health: s.Listens.Health}
+		for _, name := range slices.Sorted(maps.Keys(s.Settings)) {
+			setting := s.Settings[name]
+			v.Settings = append(v.Settings, engine.Setting{Name: name, Value: setting.Value, From: setting.From, Secret: setting.Secret})
+		}
 		for _, job := range slices.Sorted(maps.Keys(s.Jobs)) {
 			if s.Jobs[job].When == manifest.Before {
 				v.Before = append(v.Before, job)

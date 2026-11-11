@@ -47,6 +47,11 @@ const (
 // on its host. Services on one host reach each other there by name.
 const Network = "ras"
 
+// Machine is the name a container knows its own machine by. Every service
+// of a target runs on each of its machines, so a service reaches another at
+// this name and the other's port: an address that no release changes.
+const Machine = "ras-host"
+
 // maxTasks bounds how many jobs the fleet remembers the result of.
 const maxTasks = 256
 
@@ -66,6 +71,10 @@ type Container struct {
 	EnvFile string   `json:"envFile,omitempty"` // a file on the host that holds the service's settings
 	Volumes []string `json:"volumes,omitempty"` // host folder to container folder, like "/srv/links:/data"
 	Network string   `json:"network,omitempty"` // a Docker network on the host to join, to reach a database beside it
+	// What a version that runs from its manifest brings with it.
+	Env     map[string]string `json:"env,omitempty"`     // its settings, written out
+	Secrets []string          `json:"secrets,omitempty"` // names the host's settings file must hold, or the version is refused
+	Machine string            `json:"machine,omitempty"` // a name by which the container reaches the machine it runs on
 }
 
 var pinnedImage = regexp.MustCompile(`^[a-z0-9]+([._:/-][a-z0-9]+)*@sha256:[0-9a-f]{64}$`)
@@ -158,16 +167,25 @@ func New(runs map[string]Run, publicURL string, now func() time.Time) *Fleet {
 
 // described is how a version runs when its split says how: a container on
 // the network its host's services share, its own port published on the
-// port the platform gave the service, and its health asked there.
+// port the platform gave the service, its health asked there, and its
+// settings written out. Another service's address is this machine and that
+// service's port.
 func described(spec driver.Spec) Run {
 	health := fmt.Sprintf("tcp://127.0.0.1:%d", spec.HostPort)
 	if spec.Health != "" {
 		health = fmt.Sprintf("http://127.0.0.1:%d%s", spec.HostPort, spec.Health)
 	}
-	return Run{
-		Container: &Container{Publish: []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, Network: Network},
-		Health:    health,
+	how := &Container{Publish: []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, Network: Network, Secrets: spec.Secrets, Machine: Machine}
+	for _, s := range spec.Settings {
+		if how.Env == nil {
+			how.Env = map[string]string{}
+		}
+		how.Env[s.Name] = s.Value
+		if s.Peer != "" {
+			how.Env[s.Name] = fmt.Sprintf("%s:%d", Machine, s.PeerPort)
+		}
 	}
+	return Run{Container: how, Health: health}
 }
 
 // run is how a host runs the version it was assigned: as the split that
@@ -321,16 +339,18 @@ func (f *Fleet) Run(_ context.Context, w driver.Workload, job driver.Job) error 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	// A service the settings don't describe runs from its manifest, and its
-	// first job comes before any version of it has run here.
+	// A job runs the way its version does, with no port. One whose version
+	// says nothing runs the way the settings describe the service.
 	beside := Container{Network: Network}
-	if run, fixed := f.runs[w.Service]; fixed {
+	if run, fixed := f.runs[w.Service]; job.Spec.Told() {
+		beside = *described(job.Spec).Container
+	} else if fixed {
 		if run.Container == nil {
 			return fmt.Errorf("%s doesn't run as a container on %s, and a job is an image run beside one", w.Service, w.Target)
 		}
 		beside = *run.Container
-		beside.Publish = nil
 	}
+	beside.Publish = nil
 	if !IsImage(job.Image) {
 		return fmt.Errorf("the %s job's image must be pinned by its digest", job.Name)
 	}

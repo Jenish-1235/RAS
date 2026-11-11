@@ -22,6 +22,10 @@ type Target struct {
 	Token     string `json:"-"`                   // read from TokenEnv; never written anywhere
 
 	Services json.RawMessage `json:"services,omitempty"` // hosts: how each service runs; the driver owns the shape
+
+	// Provides says where this target keeps what its services share and RAS
+	// doesn't release, by name: {"redis": "redis.internal:6379"}.
+	Provides map[string]string `json:"provides,omitempty"`
 }
 
 // Actor is someone who may call RAS, known by the SHA-256 of their token.

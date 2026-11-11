@@ -14,7 +14,8 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 ## Rules
 - A version whose split says how it runs (`driver.Spec`) needs no setting up: it runs as a container on `Network`, its own port published on the port the platform gave the service, with its health asked there, over HTTP when it names a path. During a release each host runs its version the way that version says. A version that says nothing runs as the target's `services` in the settings say.
 - What the newest version said is kept as how the service runs, so a host told to run nothing still knows it has a container to stop.
-- A job of a service the settings don't describe runs on `Network` with no port.
+- A version's settings become its container's environment. The address of another service is `Machine` (`ras-host`, the machine the container runs on) and that service's port: every service of a target runs on each of its machines, and no release changes a service's port. Its `Secrets` go to the host as names only.
+- A job runs the way its version does (`driver.Job.Spec`), with the same settings and no port. A job whose version says nothing runs as the settings describe the service.
 - `Run.Health` is the address the agent probes: an HTTP URL, healthy when it answers below 400, or `tcp://host:port` for a service that doesn't speak HTTP, healthy when it takes a connection.
 - A split's weight is a share of the online hosts, rounded up, and at least one host when the weight is above zero.
 - Hosts that already have the new version keep it. A step from 25% to 50% adds hosts and never swaps them.

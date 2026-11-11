@@ -221,12 +221,25 @@ func TestReleaseHandsOverAnImageAndItsPartsUnderATagOfThisJobsOwn(t *testing.T) 
 func TestReleaseSendsWhatTheManifestOfThisCommitSaysAboutRunningTheService(t *testing.T) {
 	server := newRAS(t)
 	dir := reviewed(t)
+	manifest, err := os.OpenFile(filepath.Join(dir, "ras.yaml"), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.WriteString("settings:\n  REDIS_ADDR: {from: redis}\n  API_KEY: {secret: true}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := say(t, "release", "-service", "api", "-image", pinned, "-part", "migrate="+pinned, "-dir", dir); err != nil {
 		t.Fatal(err)
 	}
 	v := server.versions[0]
 	if v.Listens == nil || v.Listens.Port != 8080 || !slices.Equal(v.Before, []string{"migrate"}) || len(v.After) != 0 {
 		t.Fatalf("version = %+v, want where the manifest says it listens and its migration before traffic", v)
+	}
+	if want := []engine.Setting{{Name: "API_KEY", Secret: true}, {Name: "REDIS_ADDR", From: "redis"}}; !slices.Equal(v.Settings, want) {
+		t.Fatalf("settings = %+v, want %+v", v.Settings, want)
 	}
 
 	// A manifest that can't be followed stops the release where it is read.

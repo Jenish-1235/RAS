@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -60,7 +61,7 @@ func TestAnAttachedServiceIsReleasedAtOnceAndIsStillThereAfterARestart(t *testin
 	}
 	e.FastForward(ctx, r.ID, now, &you)
 	want := driver.Split{Stable: "img", StableSpec: driver.Spec{Port: 8080, HostPort: 20000, Health: "/healthz"}}
-	if got := production.last(); got != want {
+	if got := production.last(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("production was told %+v, want %+v", got, want)
 	}
 
@@ -80,7 +81,7 @@ func TestAnAttachedServiceIsReleasedAtOnceAndIsStillThereAfterARestart(t *testin
 	if len(view.Services) != 1 || view.Services[0].Name != "cart" || view.Services[0].Port != 20000 || view.Services[0].Live[1] != "1.0.0" {
 		t.Fatalf("after a restart the services are %+v", view.Services)
 	}
-	if err := e.Reassert(ctx); err != nil || production.last() != want {
+	if err := e.Reassert(ctx); err != nil || !reflect.DeepEqual(production.last(), want) {
 		t.Fatalf("after a restart production was told %+v, %v; want %+v", production.last(), err, want)
 	}
 }
@@ -224,5 +225,70 @@ func TestAServiceInTheSettingsCannotBeAttachedOverOrBeBoth(t *testing.T) {
 	}
 	if _, err := e.Attach(you, []engine.Service{{Name: "cart"}}, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "settings file") {
 		t.Fatalf("a service in the settings was attached over: %v", err)
+	}
+}
+
+// shopOn is an engine whose one stage, staging, says where its redis is.
+func shopOn(t *testing.T, staging driver.Driver) *engine.Engine {
+	t.Helper()
+	e, err := engine.New(engine.Config{
+		Path:     []engine.StageSpec{{Name: "staging", Target: "staging", Steps: []engine.Step{{Weight: 100, HoldSeconds: 60}}}},
+		Provides: map[string]map[string]string{"staging": {"redis": "redis.internal:6379"}},
+		Actors:   []policy.Actor{you, ci}, Ledger: ledger.Memory(), Drivers: map[string]driver.Driver{"staging": staging},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Attach(you, []engine.Service{{Name: "catalog"}, {Name: "cart"}}, start); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestAVersionsSettingsReachItsTargetWithEveryAddressTheStageCanGive(t *testing.T) {
+	staging := &scripted{}
+	e := shopOn(t, staging)
+	ctx := context.Background()
+	build := engine.Version{Service: "cart", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 7070},
+		Before: []string{"migrate"}, Parts: map[string]string{"migrate": "img-migrate"},
+		Settings: []engine.Setting{
+			{Name: "LOG_LEVEL", Value: "info"},
+			{Name: "REDIS_ADDR", From: "redis"},
+			{Name: "CATALOG_ADDR", From: "catalog"},
+			{Name: "API_KEY", Secret: true},
+		}}
+	r, err := e.PushVersion(ctx, ci, build, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, start, &you)
+
+	want := driver.Spec{Port: 7070, HostPort: 20001, Secrets: []string{"API_KEY"}, Settings: []driver.Setting{
+		{Name: "LOG_LEVEL", Value: "info"},
+		// What the stage provides is written out. Another service is left
+		// to the target, with the port the platform gave it.
+		{Name: "REDIS_ADDR", Value: "redis.internal:6379"},
+		{Name: "CATALOG_ADDR", Peer: "catalog", PeerPort: 20000},
+	}}
+	if got := staging.last().StableSpec; !reflect.DeepEqual(got, want) {
+		t.Fatalf("staging was told %+v, want %+v", got, want)
+	}
+	if got := staging.jobs[0].Spec; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the migration was to run with %+v, want its version's settings", got)
+	}
+}
+
+func TestAVersionIsRefusedWhenAStageCannotGiveItAnAddressItAsksFor(t *testing.T) {
+	e := shopOn(t, &scripted{})
+	for want, settings := range map[string][]engine.Setting{
+		"neither a service RAS gave a port nor something staging provides": {{Name: "DB_ADDR", From: "postgres"}},
+		"is one thing":       {{Name: "DB_ADDR", From: "redis", Secret: true}},
+		"can't be a setting": {{Name: "db addr", Value: "x"}},
+		"at most 64":         make([]engine.Setting, 65),
+	} {
+		build := engine.Version{Service: "cart", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 7070}, Settings: settings}
+		if _, err := e.PushVersion(context.Background(), ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want a refusal about %q", err, want)
+		}
 	}
 }

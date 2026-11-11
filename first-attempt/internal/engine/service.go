@@ -23,6 +23,9 @@ const (
 	maxReason = 500
 	maxParts  = 8
 	maxHealth = 200
+	// A version's environment is bounded like every other input.
+	maxSettings = 64
+	maxValue    = 4096
 	// maxApplyFailures is how many times in a row a target may refuse a
 	// forward step before the release pauses for a person.
 	maxApplyFailures = 5
@@ -49,6 +52,9 @@ type Ledger interface {
 type Config struct {
 	Services []Service   // the fixed ones; more are attached while it runs
 	Path     []StageSpec // the platform's path: what a service that names none goes through
+	// Provides says where each target keeps what services share but RAS
+	// doesn't release, by target and then by name: a database's address.
+	Provides map[string]map[string]string
 	Actors   []policy.Actor
 	Ledger   Ledger
 	Drivers  map[string]driver.Driver // by target

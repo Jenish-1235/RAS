@@ -88,9 +88,24 @@ type Split struct {
 // the service. A zero Spec says nothing: the target runs the version the
 // way it was set up to.
 type Spec struct {
-	Port     int    // the port the version answers on inside its container
-	HostPort int    // the port of each machine the platform gave the service
-	Health   string // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
+	Port     int       // the port the version answers on inside its container
+	HostPort int       // the port of each machine the platform gave the service
+	Health   string    // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
+	Settings []Setting // the environment it runs with
+	// Secrets names what its environment must also hold. The target keeps
+	// their values, RAS never sees them, and a version is rejected where
+	// one is missing.
+	Secrets []string
+}
+
+// Setting is one entry of a version's environment: a value, or the
+// address of another service of the platform. Only the target can write
+// such an address, because only it knows how its workloads reach each other.
+type Setting struct {
+	Name     string
+	Value    string
+	Peer     string // or the service whose address this is
+	PeerPort int    // and the port of each machine the platform gave that service
 }
 
 // Told reports whether the spec says how the version runs.
@@ -102,6 +117,7 @@ type Job struct {
 	ID    string // names this run of the job; asking again with the same ID never runs it twice
 	Name  string // what the service calls it, such as "migrate"
 	Image string // what to run: the version's part of that name
+	Spec  Spec   // how the version it belongs to runs; the job runs with the same settings
 }
 
 // Jobs is implemented by targets that can run a job beside a workload.

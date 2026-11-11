@@ -157,7 +157,7 @@ func goingBack(r *Release, st *Stage, err error) string {
 func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now time.Time) bool {
 	name := st.Steps[st.Step].Run
 	v, _ := e.state.version(r.Service, r.Version.Tag)
-	job := driver.Job{ID: fmt.Sprintf("%s/%s/%d", r.ID, st.Name, st.Step), Name: name, Image: v.Parts[name]}
+	job := driver.Job{ID: fmt.Sprintf("%s/%s/%d", r.ID, st.Name, st.Step), Name: name, Image: v.Parts[name], Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 
 	err := e.cfg.Drivers[st.Target].(driver.Jobs).Run(ctx, workload, job)
@@ -314,25 +314,42 @@ func (e *Engine) split(r *Release, st *Stage, weight int) driver.Split {
 		return e.whole(r.Service, r.Version.Tag, st.Target)
 	}
 	split := e.whole(r.Service, st.Previous, st.Target)
-	split.Candidate, split.CandidateSpec, split.Weight = e.ref(r.Service, r.Version.Tag, st.Target), e.spec(r.Service, r.Version.Tag), weight
+	split.Candidate, split.CandidateSpec, split.Weight = e.ref(r.Service, r.Version.Tag, st.Target), e.spec(r.Service, r.Version.Tag, st.Target), weight
 	return split
 }
 
 // whole is the split that gives one version all of a target's traffic.
 func (e *Engine) whole(service, tag, target string) driver.Split {
-	return driver.Split{Stable: e.ref(service, tag, target), StableSpec: e.spec(service, tag)}
+	return driver.Split{Stable: e.ref(service, tag, target), StableSpec: e.spec(service, tag, target)}
 }
 
-// spec is how a version runs, for a target that has to be told: where its
-// manifest says it listens, on the port the platform gave its service. It
-// says nothing for a version that came without that, or for a service
-// that has no port: such a target was set up by hand.
-func (e *Engine) spec(service, tag string) driver.Spec {
+// spec is how a version runs on a target that has to be told: where its
+// manifest says it listens, on the port the platform gave its service, with
+// its environment. An address the target itself provides is written here;
+// the address of another service is left to the target, which knows how its
+// workloads reach each other. A version that came without where it listens,
+// or a service that has no port, gets no spec: such a target was set up by
+// hand.
+func (e *Engine) spec(service, tag, target string) driver.Spec {
 	v, ok := e.state.version(service, tag)
 	if !ok || v.Listens == nil {
 		return driver.Spec{}
 	}
-	return driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health}
+	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health}
+	for _, s := range v.Settings {
+		at, provided := e.cfg.Provides[target][s.From]
+		switch {
+		case s.Secret:
+			spec.Secrets = append(spec.Secrets, s.Name)
+		case s.From == "":
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: s.Value})
+		case provided:
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: at})
+		default:
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Peer: s.From, PeerPort: e.services[s.From].Port})
+		}
+	}
+	return spec
 }
 
 // ref is a target's own name for a version: what RAS got when it uploaded

@@ -79,7 +79,8 @@ func TestARunOnTheProtectedDefaultBranchChecksBuildsPushesAndHandsOver(t *testin
 	}
 	text := script(build)
 	for _, want := range []string{
-		`docker build --file 'src/checkout/docker/Dockerfile' --build-arg "VERSION=$CI_COMMIT_SHORT_SHA" --tag "$CI_REGISTRY_IMAGE/checkout:$CI_COMMIT_SHORT_SHA" 'src/checkout'`,
+		`case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac`,
+		`docker build --file 'src/checkout/docker/Dockerfile' --build-arg "VERSION=$CI_COMMIT_SHORT_SHA" --build-arg "BUILDPLATFORM=linux/$arch" --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" --tag "$CI_REGISTRY_IMAGE/checkout:$CI_COMMIT_SHORT_SHA" 'src/checkout'`,
 		`docker push "$CI_REGISTRY_IMAGE/checkout:$CI_COMMIT_SHORT_SHA"`,
 		`> image-checkout.txt`,
 	} {
@@ -104,7 +105,7 @@ func TestARunOnTheProtectedDefaultBranchChecksBuildsPushesAndHandsOver(t *testin
 func TestAJobsImageIsBuiltAndPushedUnderItsService(t *testing.T) {
 	text := script(render(t, releasing, checkout)["checkout build"])
 	for _, want := range []string{
-		`docker build --file 'src/checkout/Dockerfile.migrate' --build-arg "VERSION=$CI_COMMIT_SHORT_SHA" --tag "$CI_REGISTRY_IMAGE/checkout/migrate:$CI_COMMIT_SHORT_SHA" 'src/checkout'`,
+		`docker build --file 'src/checkout/Dockerfile.migrate' --build-arg "VERSION=$CI_COMMIT_SHORT_SHA" --build-arg "BUILDPLATFORM=linux/$arch" --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" --tag "$CI_REGISTRY_IMAGE/checkout/migrate:$CI_COMMIT_SHORT_SHA" 'src/checkout'`,
 		`docker push "$CI_REGISTRY_IMAGE/checkout/migrate:$CI_COMMIT_SHORT_SHA"`,
 		`> image-checkout-migrate.txt`,
 	} {

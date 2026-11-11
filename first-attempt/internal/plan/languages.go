@@ -146,8 +146,11 @@ func golang(repo fs.FS) (string, []Step, []string) {
 	if m := goVersion.FindStringSubmatch(read(repo, "go.mod")); m != nil {
 		image, versionWhy = "golang:"+m[1], "go.mod asks for Go "+m[1]
 	}
-	lint := Step{Name: "lint", Image: image, Commands: []string{`test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)`, "go vet ./..."},
-		Why: "go.mod is at the root, so RAS runs gofmt and go vet; " + versionWhy}
+	// Only go vet: it finds mistakes. How the code is laid out is the
+	// project's choice, and a project that never ran gofmt must not fail
+	// its first pipeline over it.
+	lint := Step{Name: "lint", Image: image, Commands: []string{"go vet ./..."},
+		Why: "go.mod is at the root, so RAS runs go vet; " + versionWhy}
 	if config := first(repo, ".golangci.yml", ".golangci.yaml", ".golangci.toml"); config != "" {
 		// The project chose its linter. The linter's own image has it built
 		// already; building it in the job takes minutes. A config written for

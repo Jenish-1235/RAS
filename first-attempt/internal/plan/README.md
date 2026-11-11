@@ -15,7 +15,7 @@ Reads a repository and drafts the manifest of each service that has none. What R
 - Rules, never a model. The same repository always gives the same plan.
 - Every step carries its reason in `Why`: the file it came from and what that file says, including where the language version came from.
 - What the rules can't tell goes in `Unknown`, in words a person can act on. Nothing is filled in to look complete: no tests found is said, not papered over.
-- A project's own choices win. Python uses the linter and test runner the project names, and the installer its lock file belongs to. Node runs the `lint`, `typecheck` and `test` scripts that `package.json` defines, and no others. Go uses golangci-lint when the project has its config.
+- A project's own choices win. Python uses the linter and test runner the project names, and the installer its lock file belongs to. Node runs the `lint`, `typecheck` and `test` scripts that `package.json` defines, and no others. Go uses golangci-lint when the project has its config, and otherwise only `go vet`: how code is laid out is the project's choice, so a draft never adds a formatting check the project didn't pick.
 - A second Dockerfile is never left out silently: it becomes a part, or it is listed in `Unknown` with the reason. The one exception is a variant for a developer's machine (`Dockerfile.debug`, `.dev`, `.development`, `.local`, `.test`, `.ci`), which builds the same service another way and is not a job.
 - A test that skips passes, so a draft asks for every setting the project's tests skip without, under the check's `env`. For Go, the rule is an `os.Getenv` with a `Skip` within a few lines after it.
 - npm's placeholder `test` script, which always fails, is not a test.

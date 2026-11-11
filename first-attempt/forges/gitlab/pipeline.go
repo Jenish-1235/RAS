@@ -149,13 +149,20 @@ func (i image) digestFile() string {
 	return "image-" + strings.ReplaceAll(i.under, "/", "-") + ".txt"
 }
 
+// here works out the machine the job runs on, for the builds after it.
+const here = `case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac`
+
+// build builds the image for the machine the job runs on, and says so: a
+// Dockerfile that names a platform of its own when it isn't told one would
+// otherwise build for a machine that isn't this one.
 func (i image) build() string {
-	return fmt.Sprintf("docker build --file %s --build-arg \"VERSION=$CI_COMMIT_SHORT_SHA\" --tag %s %s", quote(i.dockerfile), i.tag(), quote(i.context))
+	return fmt.Sprintf(`docker build --file %s --build-arg "VERSION=$CI_COMMIT_SHORT_SHA" --build-arg "BUILDPLATFORM=linux/$arch" --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" --tag %s %s`,
+		quote(i.dockerfile), i.tag(), quote(i.context))
 }
 
 // buildOnly builds every image and pushes none.
 func (u unit) buildOnly() job {
-	var script []string
+	script := []string{here}
 	for _, i := range u.images() {
 		script = append(script, i.build())
 	}
@@ -166,7 +173,7 @@ func (u unit) buildOnly() job {
 // for the release job. The digest is what gets released: a tag can be moved
 // after it was tested.
 func (u unit) buildAndPush() job {
-	script := []string{`echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"`}
+	script := []string{here, `echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"`}
 	var digests []string
 	for _, i := range u.images() {
 		script = append(script, i.build(), "docker push "+i.tag(),

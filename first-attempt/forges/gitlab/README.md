@@ -26,6 +26,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - A run that touches no service gets one job that says so and passes, because GitLab refuses a pipeline with no jobs.
 - A service of a repository of several is released only when `Run.Takes` names it: RAS takes it from this project. Any other folder with a Dockerfile is built and nothing more.
 - `Projects` holds a person's token for one command and sends it only to the GitLab. Its calls have a 30 second timeout and read at most 1 MB.
+- A build is for the machine its job runs on, and says so with the build arguments `BUILDPLATFORM`, `TARGETOS` and `TARGETARCH`. A Dockerfile that defaults those to another platform would otherwise build an image the job's own machine can't run.
 - Only a run that may release logs in to the registry, pushes the image and gets a `release` job. Every other run builds the image and pushes nothing, so a broken Dockerfile is found before the merge.
 - What is released is the image's digest, read back after the push. A tag is never handed to RAS.
 - The image of each of the service's jobs is built in the same job, pushed as `<project image>/<service>/<job>`, and handed over with the service as `-part <job>=<digest>`.

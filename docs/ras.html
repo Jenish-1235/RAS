@@ -172,15 +172,15 @@
       <div class="pair three"><div class="box"><b>Policy</b><span>who may do this?</span></div><div class="box"><b>Gates</b><span>is it healthy?</span></div><div class="box"><b>Ledger</b><span>hash-chained events</span></div></div>
       <div class="box quiet"><b>News to the team's chat</b><span>started, waiting for approval, rolled back and why, live</span></div>
     </div>
-    <div class="wire"><span>calls in, is told</span><i class="back"></i><span>states what should run</span><i></i><span>next</span><i class="dash"></i></div>
+    <div class="wire"><span>calls in, is told</span><i class="back"></i><span>states what should run</span><i></i><span>calls in, is told</span><i class="back"></i></div>
     <div class="col">
       <span class="head">Where code runs</span>
       <div class="box"><b>Machines</b><span><code>ras agent</code> on each; secrets stay there</span></div>
       <div class="box"><b>Cloudflare Workers</b><span>versions and traffic splits</span></div>
-      <div class="box next"><b>Kubernetes</b><span>a cluster joins like a machine</span></div>
+      <div class="box"><b>Kubernetes</b><span>an agent in the cluster; RAS holds no credential for it</span></div>
     </div>
   </div>
-  <p class="caption">Everything drawn solid exists today. Kubernetes is designed and next.</p>
+  <p class="caption">Machines and clusters call in to RAS. A platform such as Workers is told through its own API.</p>
   <p>The state of RAS is the replay of its ledger. A command checks, then appends one event; only applying an event changes state. A restart replays the events and carries on in the middle of a release.</p>
   <div class="panel diagram"><pre class="mermaid">
 flowchart LR
@@ -278,7 +278,8 @@ sequenceDiagram
       <li>Settings as values, addresses of other services, and secrets that never leave the machine</li>
       <li>A network of its own for each repository's services on a machine, so names such as <code>db</code> reach the right one</li>
       <li>Machines and VMs through an agent; Cloudflare Workers</li>
-      <li class="next">Kubernetes: a cluster joins the way a machine does, so k3s, EKS, GKE and AKS are the same</li>
+      <li>Kubernetes: a cluster joins the way a machine does, so k3s, EKS, GKE and AKS are the same. Each repository gets a namespace closed to the others; pods gain no privilege and hold no token for the cluster</li>
+      <li class="next">On a cluster: more than one copy of a service, memory and CPU a service states, a public address with a certificate, a canary inside one cluster</li>
       <li class="next">A router on each machine: no gap when a version switches, and every service reachable from every machine</li>
       <li class="next">ECS, and a team's own infrastructure change as a step with approval</li>
     </ul></div>
@@ -317,15 +318,16 @@ sequenceDiagram
 <section id="proof">
   <h2>Proven on real machines, with real projects.</h2>
   <div class="figures">
-    <div class="panel"><b>24</b><span>services live across three stages</span></div>
-    <div class="panel"><b>57</b><span>releases, 10 of them stopped and taken back</span></div>
-    <div class="panel"><b>735</b><span>events in a ledger whose chain checks out</span></div>
-    <div class="panel"><b>243</b><span>tests, run with the race detector</span></div>
+    <div class="panel"><b>26</b><span>services live, on machines and on a Kubernetes cluster</span></div>
+    <div class="panel"><b>84</b><span>releases, 13 of them stopped and taken back</span></div>
+    <div class="panel"><b>1197</b><span>events in a ledger whose chain checks out</span></div>
+    <div class="panel"><b>245</b><span>tests, run with the race detector</span></div>
   </div>
   <div class="rows">
     <div><h3>An eleven-service shop</h3><ul><li>Google's Online Boutique, five languages, attached in one step and released through staging, canary and two production machines; a checkout completes end to end</li></ul></div>
     <div><h3>A voting app</h3><ul><li>A web page, a worker with no port, a database and a cache, reaching each other by the names their code already uses; votes cast through the page are counted by the worker</li></ul></div>
     <div><h3>A first adopter's service</h3><ul><li>A real service with its cache, its bridge and four machine-made secrets, released on request by an agent under a one-hour grant, with nothing of the service changed but three small files</li></ul></div>
+    <div><h3>All of it, on a cluster</h3><ul><li>Every one of these services released to a k3s cluster as well: the shop serves its front page, a vote cast through the page is counted, the feed reader's migration and sign-in work, and a pod of one project is refused by another project's cache. Two releases were taken back on the way, and both showed a real fault that is now fixed</li></ul></div>
     <div><h3>A feed reader</h3><ul><li>Miniflux built from source: a migration before traffic, a database that keeps its data, a password shared inside a database address, a cleanup job every five minutes and a load test in every release</li></ul></div>
   </div>
 </section>
@@ -333,10 +335,10 @@ sequenceDiagram
 <section id="next">
   <h2>What comes next, in order.</h2>
   <div class="steps">
-    <div><p>Kubernetes</p><p>An agent inside the cluster calls in to RAS, so RAS holds no cluster credential and every kind of cluster is the same. A lab cluster is ready for it.</p></div>
+    <div><p>Running RAS itself</p><p>Backup and a tested restore, a second server that can take over, sign-in with the forge, tokens that expire.</p></div>
     <div><p>The router</p><p>A small proxy beside the agent on each machine owns the service ports: a switch with no gap, a real canary on one machine, and every service reachable from every machine.</p></div>
     <div><p>More places and forges</p><p>ECS, a team's infrastructure change as a step with approval, and GitHub.</p></div>
-    <div><p>Running RAS itself</p><p>Sign-in with the forge, backup and a second server, upgrades with no hand work.</p></div>
+    <div><p>Kubernetes, the rest</p><p>Copies, resources a service states, public addresses with certificates, and a canary inside one cluster.</p></div>
     <div><p>The screen, then the film</p><p>A further pass on the screen, a two-minute film of RAS at work, and a landing page.</p></div>
   </div>
 </section>

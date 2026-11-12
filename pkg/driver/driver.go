@@ -180,6 +180,36 @@ type Jobs interface {
 	Run(ctx context.Context, w Workload, job Job) error
 }
 
+// Trial is a load test of one version of a workload: so many requests a
+// second at one path, for so long.
+type Trial struct {
+	ID      string // names this run; asking again with the same ID never runs it twice
+	Path    string // what is asked for, such as /healthz
+	Rate    int    // requests a second
+	Seconds int    // for how long
+	Spec    Spec   // how the version under test runs, which says where it is reached
+}
+
+// Measure is how a workload answered while it was under a trial.
+type Measure struct {
+	Requests  int64   `json:"requests"`
+	ErrorRate float64 `json:"errorRate"` // percent of requests that failed or went unanswered
+	P50       float64 `json:"p50"`       // milliseconds
+	P95       float64 `json:"p95"`
+	P99       float64 `json:"p99"`
+}
+
+// Trier is implemented by targets that can put a workload under load from
+// where it runs and say how it answered.
+//
+// Try states that the trial should have run, so calling it again with the
+// same ID is the same as calling it once. It returns the measure once the
+// trial has ended, *Pending while it runs, and *Rejected when it could not
+// be run at all.
+type Trier interface {
+	Try(ctx context.Context, w Workload, t Trial) (Measure, error)
+}
+
 // Driver sets a workload's traffic split.
 //
 // Apply states the split that should exist, so calling it twice with the same

@@ -363,3 +363,79 @@ func TestAScheduledJobThatCouldNeverRunIsRefusedWhenItIsHandedOver(t *testing.T)
 		}
 	}
 }
+
+func TestALoadTestHoldsEachVersionAgainstTheOneBefore(t *testing.T) {
+	staging, production := &scripted{measure: driver.Measure{Requests: 600, P50: 8, P95: 20, P99: 31}}, &scripted{}
+	e := platform(t, ledger.Memory(), staging, production)
+	ctx := context.Background()
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
+		t.Fatal(err)
+	}
+	build := func(tag string) engine.Version {
+		return engine.Version{Service: "api", Tag: tag, Ref: "img-" + tag, Listens: &engine.Listens{Port: 8080, Health: "/healthz"},
+			Trial: &engine.Trial{Path: "/healthz", Rate: 30, Seconds: 20, On: []string{"staging"}}}
+	}
+	release := func(tag string, at time.Time) (engine.ReleaseView, time.Time) {
+		t.Helper()
+		r, err := e.PushVersion(ctx, ci, build(tag), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end, _ := e.FastForward(ctx, r.ID, at, &you)
+		view, _ := e.Snapshot(you, end, nil)
+		return view.Releases[0], end
+	}
+
+	first, now := release("1.0.0", start)
+	if steps := first.Stages[0].Steps; len(steps) != 2 || steps[1].Run != "load test" || len(first.Stages[1].Steps) != 1 {
+		t.Fatalf("staging does %+v and production %+v, want the load test after staging's traffic and nowhere else", first.Stages[0].Steps, first.Stages[1].Steps)
+	}
+	if first.Status != engine.Completed || len(staging.trials) == 0 || staging.trials[0].Rate != 30 || staging.trials[0].Spec.HostPort == 0 {
+		t.Fatalf("the first version is %s after trials %+v, want it live: there is nothing before it to be slower than", first.Status, staging.trials)
+	}
+
+	// A version that answers much slower under the same load goes back.
+	staging.measure = driver.Measure{Requests: 600, P50: 30, P95: 64, P99: 90}
+	slow, now := release("1.1.0", now.Add(time.Minute))
+	if slow.Status != engine.RolledBack || !strings.Contains(slow.Explanation.Sentence, "p95 was 64.0 ms, and 20.0 ms for the version before") {
+		t.Fatalf("the slow version is %s: %q, want it rolled back for being slower", slow.Status, slow.Explanation.Sentence)
+	}
+	// One that drops requests goes back whatever its speed.
+	staging.measure = driver.Measure{Requests: 600, ErrorRate: 3.5, P50: 8, P95: 19, P99: 30}
+	failing, now := release("1.2.0", now.Add(time.Minute))
+	if failing.Status != engine.RolledBack || !strings.Contains(failing.Explanation.Sentence, "3.50% of requests failed") {
+		t.Fatalf("the failing version is %s: %q, want it rolled back for its failures", failing.Status, failing.Explanation.Sentence)
+	}
+	// A little slower is not a regression, and it is held against the last
+	// version that passed, not the ones that were rolled back.
+	staging.measure = driver.Measure{Requests: 600, P50: 9, P95: 24, P99: 35}
+	fine, now := release("1.3.0", now.Add(time.Minute))
+	if fine.Status != engine.Completed {
+		t.Fatalf("a version 4 ms slower is %s: %q, want it live", fine.Status, fine.Explanation.Sentence)
+	}
+
+	view, _ := e.Snapshot(you, now, nil)
+	runs := view.Services[0].Trials
+	if len(runs) != 4 || !runs[0].Passed || runs[1].Passed || runs[2].Passed || !runs[3].Passed || runs[3].Before == nil || runs[3].Before.P95 != 20 {
+		t.Fatalf("its load tests read %+v, want all four, each with how it went and what it was held against", runs)
+	}
+}
+
+func TestALoadTestThatCouldNeverRunIsRefusedWhenItIsHandedOver(t *testing.T) {
+	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
+		t.Fatal(err)
+	}
+	listens := &engine.Listens{Port: 8080}
+	for want, build := range map[string]engine.Version{
+		"answers on none":         {Trial: &engine.Trial{Path: "/", Rate: 10, Seconds: 10, On: []string{"staging"}}},
+		"between 1 and 500 times": {Listens: listens, Trial: &engine.Trial{Path: "/", Rate: 5000, Seconds: 10, On: []string{"staging"}}},
+		"names the stages":        {Listens: listens, Trial: &engine.Trial{Path: "/", Rate: 10, Seconds: 10}},
+		"isn't a stage api goes":  {Listens: listens, Trial: &engine.Trial{Path: "/", Rate: 10, Seconds: 10, On: []string{"qa"}}},
+	} {
+		build.Service, build.Tag, build.Ref = "api", "1.0.0", "img"
+		if _, err := e.PushVersion(context.Background(), ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want a refusal about %q", err, want)
+		}
+	}
+}

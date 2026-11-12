@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -793,5 +794,33 @@ func TestAContainerAnswersToItsOwnNameAndToTheNameItsNeighboursUse(t *testing.T)
 	}
 	if _, err := known("vote-db", hosts.Container{Network: "ras-7", Aliases: []string{"--privileged"}}); err == nil {
 		t.Fatal("a name that could be read as an option was passed to docker")
+	}
+}
+
+func TestALoadTestAsksOnTheClockAndMeasuresTheAnswers(t *testing.T) {
+	var asked atomic.Int64
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// One answer in five fails.
+		if asked.Add(1)%5 == 0 {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer service.Close()
+	a := New("http://ras.invalid", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	m := a.try(context.Background(), hosts.TrialOrder{URL: service.URL + "/healthz", Rate: 100, Seconds: 1})
+	if m.Requests < 80 || m.Requests > 100 || m.ErrorRate < 15 || m.ErrorRate > 25 {
+		t.Fatalf("measured %+v, want about a hundred requests with a fifth of them failed", m)
+	}
+	if m.P50 <= 0 || m.P95 < m.P50 || m.P99 < m.P95 {
+		t.Fatalf("measured %+v, want percentiles in order", m)
+	}
+
+	// A service that isn't there fails every request, and the test still ends.
+	service.Close()
+	if gone := a.try(context.Background(), hosts.TrialOrder{URL: service.URL, Rate: 20, Seconds: 1}); gone.ErrorRate != 100 || gone.Requests == 0 {
+		t.Fatalf("measured %+v against nothing, want every request failed", gone)
 	}
 }

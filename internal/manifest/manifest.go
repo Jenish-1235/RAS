@@ -59,6 +59,34 @@ type Manifest struct {
 	// no release, rollback or retirement removes what it holds. It is kept
 	// on the machine, so a service with data runs on one machine of a stage.
 	Data string `yaml:"data,omitempty"`
+	// Trial is a load test of every new version, run by RAS on the stages
+	// it names once they have moved all their traffic.
+	Trial *Trial `yaml:"trial,omitempty"`
+}
+
+// Trial is the load test RAS drives at a new version: so many requests a
+// second at one path, for so long. The release goes back when too many
+// fail, or when it answers slower than the version before by more than
+// Slower percent at the 95th percentile.
+type Trial struct {
+	Path   string   `yaml:"path,omitempty"`   // what to ask; the health path when left out
+	Rate   int      `yaml:"rate,omitempty"`   // requests a second; 20 when left out
+	For    string   `yaml:"for,omitempty"`    // how long, such as 30s; 20s when left out
+	On     []string `yaml:"on"`               // the stages that run it
+	Slower int      `yaml:"slower,omitempty"` // percent; 50 when left out
+	Errors float64  `yaml:"errors,omitempty"` // percent of requests that may fail; 1 when left out
+}
+
+// Seconds is how long the load test runs, or 0 when For can't be read.
+func (t Trial) Seconds() int {
+	if t.For == "" {
+		return 20
+	}
+	length, err := time.ParseDuration(t.For)
+	if err != nil || length%time.Second != 0 {
+		return 0
+	}
+	return int(length / time.Second)
 }
 
 // Build is the image a service is made into. Both paths are relative to
@@ -238,6 +266,20 @@ func (m Manifest) validate() error {
 		return errors.New("listens.expect: a text to expect goes with the health path whose page shows it")
 	case m.Release != "" && m.Release != OnRequest:
 		return fmt.Errorf("release: leave it out to release every build, or say %s", OnRequest)
+	}
+	if t := m.Trial; t != nil {
+		switch {
+		case m.Listens.Port == 0:
+			return errors.New("trial: a load test asks the service on its port, so say which under listens.port")
+		case t.Path != "" && !strings.HasPrefix(t.Path, "/"):
+			return errors.New("trial.path: it is the path the load test asks for, such as /healthz")
+		case t.Rate < 0 || t.Rate > 500 || t.Seconds() < 5 || t.Seconds() > 300:
+			return errors.New("trial: rate is requests a second, at most 500, and for is how long, such as 30s, between 5s and 5m")
+		case len(t.On) == 0 || slices.ContainsFunc(t.On, func(stage string) bool { return !name.MatchString(stage) }):
+			return errors.New("trial.on: name the stages that run the load test, such as [staging]; load belongs where it can do no harm")
+		case t.Slower < 0 || t.Slower > 1000 || t.Errors < 0 || t.Errors > 100:
+			return errors.New("trial: slower is how many percent slower than the version before it may be, and errors how many percent of requests may fail")
+		}
 	}
 	for check, c := range m.Checks {
 		if !name.MatchString(check) || c.Image == "" || len(c.Run) == 0 {

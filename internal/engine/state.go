@@ -69,8 +69,9 @@ type payload struct {
 	Said     string         `json:"said,omitempty"`    // what the target or a job said when it failed
 	By       string         `json:"by,omitempty"`
 	Action   policy.Action  `json:"action,omitempty"`
-	Job      string         `json:"job,omitempty"`  // a scheduled job that ran
-	Slot     int64          `json:"slot,omitempty"` // which of its runs: the time it was due, counted in its intervals
+	Trial    *TrialRun      `json:"trial,omitempty"` // a load test that ended
+	Job      string         `json:"job,omitempty"`   // a scheduled job that ran
+	Slot     int64          `json:"slot,omitempty"`  // which of its runs: the time it was due, counted in its intervals
 }
 
 // state is everything the engine knows, rebuilt from the ledger.
@@ -82,10 +83,11 @@ type state struct {
 	releases []*Release           // oldest first
 	live     map[driver.Workload]string
 	grants   []policy.Grant
-	proof    map[string]Proof // by service
-	acted    map[string]int   // changes made, by actor
-	denied   map[string]int   // requests refused, by actor
-	ran      map[due]int64    // the last run of each scheduled job that ended, well or not
+	proof    map[string]Proof      // by service
+	acted    map[string]int        // changes made, by actor
+	denied   map[string]int        // requests refused, by actor
+	ran      map[due]int64         // the last run of each scheduled job that ended, well or not
+	trials   map[string][]TrialRun // by service: every load test that ended, oldest first
 }
 
 // due names a scheduled job of a service on one target.
@@ -102,6 +104,7 @@ func newState() *state {
 		acted:    map[string]int{},
 		denied:   map[string]int{},
 		ran:      map[due]int64{},
+		trials:   map[string][]TrialRun{},
 	}
 }
 
@@ -245,8 +248,15 @@ func (s *state) apply(e ledger.Event) error {
 		st.Applied, st.Since, st.HoldSkipped = true, e.At, false
 	case evStepFailed:
 		st.Results = p.Checks
+		if p.Trial != nil {
+			st.Trial, s.trials[r.Service] = p.Trial, append(s.trials[r.Service], *p.Trial)
+		}
 	case evStepPassed:
-		st.Results = p.Checks
+		if p.Trial != nil {
+			st.Trial, s.trials[r.Service] = p.Trial, append(s.trials[r.Service], *p.Trial)
+		} else {
+			st.Results = p.Checks
+		}
 		st.Passed = append(st.Passed, e.At)
 		if p.Baseline != nil {
 			st.Baseline = p.Baseline

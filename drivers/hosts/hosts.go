@@ -156,12 +156,23 @@ type JobOrder struct {
 	Name      string    `json:"name"`
 	Image     string    `json:"image"`
 	Container Container `json:"container"`
+	// Trial makes it a load test the host drives itself, not an image it
+	// runs: the host asks the service, on its own address, and measures.
+	Trial *TrialOrder `json:"trial,omitempty"`
+}
+
+// TrialOrder is a load test for a host to drive at a service it runs.
+type TrialOrder struct {
+	URL     string `json:"url"`     // what to ask, on the host's own address
+	Rate    int    `json:"rate"`    // requests a second
+	Seconds int    `json:"seconds"` // for how long
 }
 
 // JobStatus is what a host says about a job it was ordered to run.
 type JobStatus struct {
-	State  string `json:"state"`            // Running, Done or Failed
-	Detail string `json:"detail,omitempty"` // the last line a failed job printed
+	State   string          `json:"state"`             // Running, Done or Failed
+	Detail  string          `json:"detail,omitempty"`  // the last line a failed job printed
+	Measure *driver.Measure `json:"measure,omitempty"` // how the service answered, for a load test that ended
 }
 
 // task is one job the fleet wants run once, the host it gave it to and
@@ -469,27 +480,58 @@ func (f *Fleet) Run(_ context.Context, w driver.Workload, job driver.Job) error 
 	if !IsImage(job.Image) {
 		return fmt.Errorf("the %s job's image must be pinned by its digest", job.Name)
 	}
-	t := f.tasks[job.ID]
+	_, err := f.given(job.ID, JobOrder{Service: w.Service, Name: job.Name, Image: job.Image, Container: beside}, w.Target)
+	return err
+}
+
+// Try has one host put the service under load on its own address and
+// measure how it answers. It returns *driver.Pending until that host says
+// the trial has ended.
+func (f *Fleet) Try(_ context.Context, w driver.Workload, t driver.Trial) (driver.Measure, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if !t.Spec.Told() || t.Spec.Port == 0 || !strings.HasPrefix(t.Path, "/") {
+		return driver.Measure{}, &driver.Rejected{Detail: fmt.Sprintf("%s answers on no port a load test could ask", w.Service)}
+	}
+	order := JobOrder{Service: w.Service, Name: "load test", Trial: &TrialOrder{
+		URL: fmt.Sprintf("http://127.0.0.1:%d%s", t.Spec.HostPort, t.Path), Rate: t.Rate, Seconds: t.Seconds,
+	}}
+	status, err := f.given(t.ID, order, w.Target)
+	if err != nil {
+		return driver.Measure{}, err
+	}
+	if status.Measure == nil {
+		return driver.Measure{}, &driver.Rejected{Detail: "the host ended the load test without a measure; its agent is older than this RAS"}
+	}
+	return *status.Measure, nil
+}
+
+// given hands a job to one host, once, and returns what that host said
+// when it has ended: nil and its status when it finished, *driver.Rejected
+// when it failed, *driver.Pending while it runs. The caller holds mu.
+func (f *Fleet) given(id string, order JobOrder, target string) (JobStatus, error) {
+	t := f.tasks[id]
 	if t == nil {
 		f.forgetFinished()
-		t = &task{order: JobOrder{Service: w.Service, Name: job.Name, Image: job.Image, Container: beside}}
-		f.tasks[job.ID] = t
+		t = &task{order: order}
+		f.tasks[id] = t
 	}
 	switch t.status.State {
 	case Done:
-		return nil
+		return t.status, nil
 	case Failed:
-		return &driver.Rejected{Detail: fmt.Sprintf("host %s: %s", t.host, t.status.Detail)}
+		return t.status, &driver.Rejected{Detail: fmt.Sprintf("host %s: %s", t.host, t.status.Detail)}
 	}
 	// A host that went quiet may never say how the job ended, so the job goes
 	// to another. That is why a job must be safe to run twice in a row.
 	if online := f.online(); !slices.Contains(online, t.host) {
 		if len(online) == 0 {
-			return fmt.Errorf("no host of %s is online to run the %s job; start `ras agent` on one", w.Target, job.Name)
+			return JobStatus{}, fmt.Errorf("no host of %s is online to run the %s; start `ras agent` on one", target, order.Name)
 		}
 		t.host, t.status = online[0], JobStatus{}
 	}
-	return &driver.Pending{Detail: fmt.Sprintf("host %s is running it", t.host)}
+	return JobStatus{}, &driver.Pending{Detail: fmt.Sprintf("host %s is running it", t.host)}
 }
 
 // forgetFinished drops the jobs that have ended once there are too many to

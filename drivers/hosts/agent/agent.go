@@ -236,7 +236,11 @@ func (a *Agent) move(ctx context.Context, name string, order hosts.Order) {
 // finish runs one job to its end and keeps how it ended, to report it.
 func (a *Agent) finish(ctx context.Context, id string, order hosts.JobOrder) {
 	status := hosts.JobStatus{State: hosts.Done}
-	if err := a.runJob(ctx, order); err != nil {
+	if order.Trial != nil {
+		measure := a.try(ctx, *order.Trial)
+		status.Measure = &measure
+		a.log.Info("load test finished", "service", order.Service, "requests", measure.Requests, "p95", measure.P95, "errors", measure.ErrorRate)
+	} else if err := a.runJob(ctx, order); err != nil {
 		status = hosts.JobStatus{State: hosts.Failed, Detail: ending(err.Error())}
 		a.log.Error("job failed", "service", order.Service, "job", order.Name, "err", err)
 	} else {

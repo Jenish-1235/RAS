@@ -7,9 +7,11 @@ export type StepView = { weight?: number; run?: string; state: "done" | "now" | 
 export type Result = { metric: string; stable: number | null; candidate: number; limit: number; pass: boolean };
 export type Check = { metric: string; max?: number; maxIncreasePercent?: number };
 export type StageSpec = { name: string; target: string; steps: Step[]; checks?: Check[]; approval?: boolean; soakSeconds?: number };
-export type Stage = StageSpec & { status: "pending" | "progressing" | "completed" | "rolled-back" | "halted"; step: number; since?: string; startedAt?: string; completedAt?: string; approvedBy?: string; results?: Result[] };
+export type Stage = StageSpec & { status: "pending" | "progressing" | "completed" | "rolled-back" | "halted"; step: number; since?: string; startedAt?: string; completedAt?: string; approvedBy?: string; results?: Result[]; trial?: TrialRun };
+export type Measure = { requests: number; errorRate: number; p50: number; p95: number; p99: number };
+export type TrialRun = { release: string; tag: string; stage: string; at: string; passed: boolean; measure: Measure; before?: Measure };
 export type Health = { at: string; windowHours: number; requests: number; availability: number; p95: number; budgetLeft?: number; state: "healthy" | "burning" | "spent" | "quiet"; sentence: string };
-export type Service = { name: string; owner?: string; releaseOn: string; path: StageSpec[]; origin?: { id: string; path: string }; port?: number; live: string[]; latest?: string; commit?: string; waiting?: string; active?: string; health?: Health; slo?: { availability: number; windowDays: number }; proof?: { at: string; release: string; caught: boolean } };
+export type Service = { name: string; owner?: string; releaseOn: string; path: StageSpec[]; origin?: { id: string; path: string }; port?: number; live: string[]; latest?: string; commit?: string; waiting?: string; active?: string; health?: Health; slo?: { availability: number; windowDays: number }; proof?: { at: string; release: string; caught: boolean }; trials?: TrialRun[] };
 export type Reading = { at: string; stage: number; weight: number; results: Result[] };
 export type Release = {
   id: string; service: string; status: "progressing" | "paused" | "rolling-back" | "rolled-back" | "completed" | "superseded";

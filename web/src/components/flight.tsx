@@ -2,7 +2,7 @@
 // stages. Small in a row, large on its own page, and as a board of lamps
 // for what every service runs on every stage.
 import { useEffect, useState } from "react";
-import { Check, CircleSlash, Hand, Minus, X } from "lucide-react";
+import { Check, CircleSlash, Gauge, Hand, Minus, X } from "lucide-react";
 import { call, go, type Release, type Service, type Stage } from "../lib/api";
 import { mood, moodWord, short, span } from "../lib/format";
 import { Button, cx, Field, Modal, StateChip, Tip, tone } from "./ui";
@@ -185,12 +185,27 @@ function StageColumn({ release, stage, index, now }: { release: Release; stage: 
                   {Icon ? <Icon size={12} strokeWidth={2.5} /> : isNow ? <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> : <span className="w-1 h-1 rounded-full bg-dust" />}
                 </span>
               )}
-              <span className="truncate">{step.run ? <>Run <span className="font-mono text-[12.5px]">{step.run}</span></> : <>Traffic to <span className="num font-medium">{step.weight}%</span></>}</span>
+              <span className="truncate">{step.run === "load test" ? <span className="inline-flex items-center gap-1.5"><Gauge size={13} /> Load test</span> : step.run ? <>Run <span className="font-mono text-[12.5px]">{step.run}</span></> : <>Traffic to <span className="num font-medium">{step.weight}%</span></>}</span>
               <span className="ml-auto font-mono text-[11.5px] text-smoke">{step.state === "done" && step.seconds != null ? span(step.seconds) : isNow && hold > 0 ? span(left) : step.state === "failed" ? "failed" : ""}</span>
             </div>
           );
         })}
       </div>
+      {stage.trial && (
+        <div className="mt-3 pt-3 border-t border-edge">
+          <div className="flex items-center gap-1.5 text-[12px]" style={{ color: stage.trial.passed ? "var(--color-ash)" : "var(--color-stop)" }}><Gauge size={12} /> Under load, {stage.trial.measure.requests.toLocaleString()} requests</div>
+          <div className="mt-2 grid grid-cols-4 gap-2">
+            {([["p50", stage.trial.measure.p50, stage.trial.before?.p50, "ms"], ["p95", stage.trial.measure.p95, stage.trial.before?.p95, "ms"], ["p99", stage.trial.measure.p99, stage.trial.before?.p99, "ms"], ["failed", stage.trial.measure.errorRate, stage.trial.before?.errorRate, "%"]] as const).map(([name, value, before, unit]) => (
+              <Tip key={name} text={before != null ? `${before.toFixed(unit === "%" ? 2 : 1)}${unit === "%" ? "%" : " ms"} for the version before` : "the first load test on this stage"}>
+                <div>
+                  <div className="label">{name}</div>
+                  <div className={cx("num text-[14px] font-medium", before != null && value > before * 1.5 && value - before > 5 && "text-stop")}>{value.toFixed(unit === "%" ? 2 : 1)}<span className="text-[10px] text-smoke ml-0.5">{unit}</span></div>
+                </div>
+              </Tip>
+            ))}
+          </div>
+        </div>
+      )}
       {stage.results && stage.results.length > 0 && (
         <div className="mt-3 pt-3 border-t border-edge grid gap-1">
           {stage.results.map((r) => (

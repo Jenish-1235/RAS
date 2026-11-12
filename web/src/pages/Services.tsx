@@ -3,7 +3,7 @@ import { ArrowLeft, GitBranch, Search } from "lucide-react";
 import { call, type Service, type State } from "../lib/api";
 import { ago, list, plural, short, span, took } from "../lib/format";
 import { Button, Empty, Field, Figure, Light, Panel, PanelHead, Tip } from "../components/ui";
-import { Bars, Ring } from "../components/charts";
+import { Bars, Lines, Ring, type Series } from "../components/charts";
 import { ReleaseRow } from "../components/flight";
 
 const healthMood = (s: Service) => (!s.health || s.health.state === "quiet" ? "past" : s.health.state === "healthy" ? "live" : s.health.state === "burning" ? "waiting" : "stopped");
@@ -106,10 +106,48 @@ export function ServicePage({ state, name, refresh }: { state: State; name: stri
         </Panel>
       </div>
 
+      {s.trials && s.trials.length > 0 && <UnderLoad service={s} />}
+
       <Panel>
         <PanelHead title="Its releases" />
         {history.length ? history.slice(0, 12).map((r) => <ReleaseRow key={r.id} release={r} refresh={refresh} />) : <Empty>Nothing of it was released yet.</Empty>}
       </Panel>
     </div>
+  );
+}
+
+// UnderLoad is how each version answered the same load, release after
+// release: the line a regression would bend.
+function UnderLoad({ service }: { service: Service }) {
+  const stages = [...new Set(service.trials!.map((t) => t.stage))];
+  const [stage, setStage] = useState(stages[0]);
+  const runs = service.trials!.filter((t) => t.stage === stage);
+  const last = runs.at(-1)!;
+  const series: Series[] = [
+    { name: "p95", color: "#fff", points: runs.map((t, i) => [i, t.measure.p95]) },
+    { name: "p50", color: "#6a6a69", dashed: true, points: runs.map((t, i) => [i, t.measure.p50]) },
+    { name: "rolled back", color: "var(--color-stop)", dots: true, points: runs.flatMap((t, i) => (t.passed ? [] : [[i, t.measure.p95] as [number, number]])) },
+  ];
+  return (
+    <Panel>
+      <PanelHead title="Under load, release after release" note={`${plural(runs.length, "load test")} on ${stage}`} right={
+        <span className="flex items-center gap-4">
+          <span className="flex items-center gap-4 label">{series.map((x) => <span key={x.name} className="flex items-center gap-1.5">{x.dots ? <span className="w-2 h-2 rounded-full border-2" style={{ borderColor: x.color }} /> : <span className="w-3 h-0.5 rounded" style={{ background: x.color }} />}{x.name}</span>)}</span>
+          {stages.length > 1 && <span className="flex rounded-lg border border-edge p-0.5">{stages.map((name) => <button key={name} onClick={() => setStage(name)} className={`h-6 px-2 rounded-md text-[12px] ${name === stage ? "bg-white/10 text-chalk" : "text-smoke"}`}>{name}</button>)}</span>}
+        </span>} />
+      <div className="grid xl:grid-cols-[minmax(0,1fr)_260px]">
+        <div className="p-4"><Lines series={series} unit=" ms" height={200} ticks={(x) => short(runs[Math.round(x)]?.tag || "")} /></div>
+        <div className="p-5 xl:border-l border-edge grid content-start gap-4">
+          <div><div className="label">The newest, {ago(last.at)}</div><div className="font-mono text-[13px] mt-0.5" style={{ color: last.passed ? "#fff" : "var(--color-stop)" }}>{short(last.tag)}{!last.passed && ", rolled back"}</div></div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <div><div className="label">p95</div><div className="text-[22px] font-medium"><Figure value={last.measure.p95} digits={1} unit="ms" /></div></div>
+            <div><div className="label">p99</div><div className="text-[22px] font-medium"><Figure value={last.measure.p99} digits={1} unit="ms" /></div></div>
+            <div><div className="label">Failed</div><div className="text-[22px] font-medium"><Figure value={last.measure.errorRate} digits={2} unit="%" /></div></div>
+            <div><div className="label">Requests</div><div className="text-[22px] font-medium"><Figure value={last.measure.requests} /></div></div>
+          </div>
+          {last.before && <p className="text-[12.5px] text-ash">The version before answered at {last.before.p95.toFixed(1)} ms under the same load.</p>}
+        </div>
+      </div>
+    </Panel>
   );
 }

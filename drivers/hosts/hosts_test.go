@@ -505,3 +505,29 @@ func TestAServiceThatNeverStartedAlreadyRunsNothing(t *testing.T) {
 		t.Fatal("a service a host says it runs was taken for one that runs nothing")
 	}
 }
+
+func TestALoadTestIsGivenToOneHostAndItsMeasureComesBack(t *testing.T) {
+	f := newFleet()
+	api := driver.Workload{Target: "vms", Service: "api"}
+	trial := driver.Trial{ID: "r-0001/staging/trial", Path: "/healthz", Rate: 40, Seconds: 30, Spec: driver.Spec{Port: 8080, HostPort: 20001}}
+	f.Sync("a", Report{})
+
+	var pending *driver.Pending
+	if _, err := f.Try(context.Background(), api, trial); !errors.As(err, &pending) {
+		t.Fatalf("got %v, want it handed to a host and waited for", err)
+	}
+	order := f.Sync("a", Report{}).Jobs[trial.ID]
+	if order.Trial == nil || *order.Trial != (TrialOrder{URL: "http://127.0.0.1:20001/healthz", Rate: 40, Seconds: 30}) || order.Image != "" {
+		t.Fatalf("the host was ordered %+v, want a load test of the service on its own address", order)
+	}
+	measured := driver.Measure{Requests: 1200, ErrorRate: 0.5, P50: 4, P95: 11, P99: 20}
+	f.Sync("a", Report{Jobs: map[string]JobStatus{trial.ID: {State: Done, Measure: &measured}}})
+	if got, err := f.Try(context.Background(), api, trial); err != nil || got != measured {
+		t.Fatalf("got %+v, %v; want what the host measured", got, err)
+	}
+	// A service with no port has nothing a load test could ask.
+	var rejected *driver.Rejected
+	if _, err := f.Try(context.Background(), api, driver.Trial{ID: "x", Path: "/", Spec: driver.Spec{HostPort: 20001}}); !errors.As(err, &rejected) {
+		t.Fatalf("got %v, want a worker's load test refused", err)
+	}
+}

@@ -58,6 +58,8 @@ func (e *Engine) explain(s *state, r *Release, now time.Time) Explanation {
 	switch {
 	case trouble != "" && (step.isJob() || !st.Applied):
 		return Explanation{Sentence: trouble}
+	case step.isTrial():
+		return Explanation{Sentence: fmt.Sprintf("Load testing %s on %s.", r.Version.Tag, st.Name)}
 	case step.isJob():
 		return Explanation{Sentence: fmt.Sprintf("Running the %s job on %s.", step.Run, st.Name)}
 	case !st.Applied:
@@ -67,7 +69,9 @@ func (e *Engine) explain(s *state, r *Release, now time.Time) Explanation {
 	next := fmt.Sprintf("Then %s is done.", st.Name)
 	if st.Step < len(st.Steps)-1 {
 		next = fmt.Sprintf("Then %d%%.", st.Steps[st.Step+1].Weight)
-		if job := st.Steps[st.Step+1]; job.isJob() {
+		if job := st.Steps[st.Step+1]; job.isTrial() {
+			next = "Then the load test."
+		} else if job.isJob() {
 			next = fmt.Sprintf("Then the %s job.", job.Run)
 		}
 	}

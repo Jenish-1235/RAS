@@ -130,6 +130,7 @@ jobs:
   smoke:   { dockerfile: Dockerfile.smoke, when: after }             # a test of it, once it has
   load:    { dockerfile: Dockerfile.load, when: after, on: [staging] }   # only where it belongs
   digest:  { dockerfile: Dockerfile.digest, every: 24h }                 # on a schedule, against the live version
+trial: { rate: 50, for: 30s, on: [staging] }   # a load test of every new version, held against the one before
 settings:
   LOG_LEVEL: info                 # a plain value
   REDIS_ADDR: { from: redis }     # the address of something the stage provides
@@ -170,6 +171,8 @@ data: /var/lib/postgresql/data
 The services of one repository share a network of their own on each machine, so those names reach the right service and no other repository's.
 
 RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order.
+
+With `trial`, RAS itself puts every new version under load on the stages named, once they have moved all their traffic: so many requests a second at the health path (or `path`), from the machine the version runs on. It measures what failed and the 50th, 95th and 99th percentile, and rolls the release back when more than `errors` percent failed (1 when left out) or the 95th percentile is more than `slower` percent worse than the last version that passed (50 when left out). Every run is recorded, so the screen shows how the service answered the same load release after release.
 
 `ras plan -write` drafts it for every service that has none, and lists what it guessed and what it couldn't tell. A repository with a Compose file is drafted from it: one manifest for each of its services, with its build or image, port, health path, command, settings, secrets, what it needs and the data it keeps. Without one, every folder with a Dockerfile is a service. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
 

@@ -29,6 +29,9 @@ type View struct {
 	Events   int               `json:"events"`
 }
 
+// maxTrialsShown is how many of a service's load tests a view carries.
+const maxTrialsShown = 40
+
 // ServiceView is a service, what runs on each stage, and what is waiting.
 type ServiceView struct {
 	Service
@@ -39,6 +42,9 @@ type ServiceView struct {
 	Active  string   `json:"active,omitempty"`  // release under way
 	Proof   *Proof   `json:"proof,omitempty"`   // last drill; nil when the path is untested
 	Health  *Health  `json:"health,omitempty"`  // how it is doing against its promise; nil until measured
+	// Trials are its load tests, oldest first: how each version answered
+	// under the same load, release after release.
+	Trials []TrialRun `json:"trials,omitempty"`
 }
 
 // ReleaseView is a release with its explanation and what the viewer may do.
@@ -131,6 +137,10 @@ func (e *Engine) Snapshot(actor policy.Actor, now time.Time, at *time.Time) (Vie
 		}
 		if proof, ok := s.proof[svc.Name]; ok {
 			sv.Proof = &proof
+		}
+		// The last of its load tests are enough to see where it is heading.
+		if runs := s.trials[svc.Name]; len(runs) > 0 {
+			sv.Trials = runs[max(0, len(runs)-maxTrialsShown):]
 		}
 		if health, ok := e.health[svc.Name]; ok && at == nil {
 			sv.Health = &health

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -214,6 +215,9 @@ func asManifestSays(v *engine.Version, dir string) error {
 		for _, name := range slices.Sorted(maps.Keys(s.Settings)) {
 			setting := s.Settings[name]
 			v.Settings = append(v.Settings, engine.Setting{Name: name, Value: setting.Value, From: setting.From, As: setting.As, Secret: setting.Secret, Generate: setting.Generate})
+		}
+		if t := s.Trial; t != nil {
+			v.Trial = &engine.Trial{Path: cmp.Or(t.Path, s.Listens.Health, "/"), Rate: cmp.Or(t.Rate, 20), Seconds: t.Seconds(), On: t.On, Slower: t.Slower, Errors: t.Errors}
 		}
 		for _, name := range slices.Sorted(maps.Keys(s.Jobs)) {
 			job := s.Jobs[name]

@@ -33,6 +33,14 @@ func (s Step) hold() time.Duration { return time.Duration(s.HoldSeconds) * time.
 // isJob reports whether the step runs a job. Otherwise it moves traffic.
 func (s Step) isJob() bool { return s.Run != "" }
 
+// loadTest is the step that puts the new version under load and measures
+// it. It is run like a job and is no part of the version: no job a
+// manifest names can be called this.
+const loadTest = "load test"
+
+// isTrial reports whether the step is the version's load test.
+func (s Step) isTrial() bool { return s.Run == loadTest }
+
 // shortName is what a job or an attached service may be called. A job's
 // name is also the name of a version's part, and a service's becomes part
 // of an image's and a container's name.
@@ -99,6 +107,7 @@ type Version struct {
 	Parts    map[string]string `json:"parts,omitempty"`    // what else was built with it, by name: a migration's image
 	Listens  *Listens          `json:"listens,omitempty"`  // where it answers, as its manifest says; nil when its target was set up by hand
 	Jobs     []Job             `json:"jobs,omitempty"`     // its parts that stages run to their end: a migration, a test
+	Trial    *Trial            `json:"trial,omitempty"`    // the load test it asks for, and where
 	Settings []Setting         `json:"settings,omitempty"` // the environment it runs with, as its manifest says
 	// Needs names the services that must be live on a stage before this
 	// version starts there, beside those whose address it takes.
@@ -130,6 +139,31 @@ type Job struct {
 	// Every makes it a job no release runs: each stage runs it against
 	// the version that is live there, this many seconds apart.
 	Every int `json:"every,omitempty"`
+}
+
+// Trial is the load test a version asks for: once a stage it names has
+// moved all its traffic, the stage's target asks the new version for Path,
+// Rate times a second for Seconds, and measures the answers. The release
+// goes back when too many fail, or when the 95th percentile is slower
+// than the version before by more than Slower percent.
+type Trial struct {
+	Path    string   `json:"path"`
+	Rate    int      `json:"rate"`
+	Seconds int      `json:"seconds"`
+	On      []string `json:"on"`               // the stages that run it: load belongs where it can do no harm
+	Slower  int      `json:"slower,omitempty"` // percent the p95 may worsen against the version before; 50 when left out
+	Errors  float64  `json:"errors,omitempty"` // percent of requests that may fail; 1 when left out
+}
+
+// TrialRun is one load test of one version on one stage, and how it went.
+type TrialRun struct {
+	Release string          `json:"release"`
+	Tag     string          `json:"tag"`
+	Stage   string          `json:"stage"`
+	At      time.Time       `json:"at"`
+	Passed  bool            `json:"passed"`
+	Measure driver.Measure  `json:"measure"`
+	Before  *driver.Measure `json:"before,omitempty"` // the last version's that passed there, which it was held against
 }
 
 // runsOn reports whether the stage runs the job.
@@ -199,6 +233,7 @@ type Stage struct {
 	StartedAt   time.Time      `json:"startedAt,omitzero"`
 	Passed      []time.Time    `json:"passed,omitempty"`   // when each step so far was passed, in order
 	Results     []gates.Result `json:"results,omitempty"`  // the last verdict on this stage
+	Trial       *TrialRun      `json:"trial,omitempty"`    // its load test, once it has ended
 	Baseline    *driver.Sample `json:"baseline,omitempty"` // the old version's last numbers
 	CompletedAt time.Time      `json:"completedAt,omitzero"`
 }
@@ -378,7 +413,11 @@ func (s Service) plan(v Version) []Stage {
 				before = append(before, Step{Run: job.Name})
 			}
 		}
-		spec.Steps = slices.Concat(before, spec.Steps, after)
+		var trial []Step
+		if v.Trial != nil && slices.Contains(v.Trial.On, spec.Name) {
+			trial = []Step{{Run: loadTest}}
+		}
+		spec.Steps = slices.Concat(before, spec.Steps, trial, after)
 		stages[i] = Stage{StageSpec: spec, Status: StagePending}
 	}
 	return stages

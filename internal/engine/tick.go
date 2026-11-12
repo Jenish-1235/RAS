@@ -143,6 +143,9 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 	}
 
 	step := st.Steps[st.Step]
+	if step.isTrial() {
+		return e.runTrial(ctx, r, st, i, now)
+	}
 	if step.isJob() {
 		return e.runJob(ctx, r, st, i, now)
 	}
@@ -242,6 +245,72 @@ func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now t
 		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, Said: rejected.Detail, ByCheck: true}) == nil
 	}
 	return e.stumble(r, fmt.Sprintf("Can't run the %s job on %s", name, st.Target), err, now)
+}
+
+// runTrial has the stage's target put the new version under load, and
+// judges what it measured: too many failures, or a 95th percentile slower
+// than the version before by more than the version allows, ends the
+// release. It is asked on every tick under one name, so it runs once.
+func (e *Engine) runTrial(ctx context.Context, r *Release, st *Stage, i int, now time.Time) bool {
+	v, _ := e.state.version(r.Service, r.Version.Tag)
+	t := v.Trial
+	trial := driver.Trial{ID: fmt.Sprintf("%s/%s/trial", r.ID, st.Name), Path: t.Path, Rate: t.Rate, Seconds: t.Seconds, Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
+	measure, err := e.cfg.Drivers[st.Target].(driver.Trier).Try(ctx, driver.Workload{Target: st.Target, Service: r.Service}, trial)
+	var pending *driver.Pending
+	var rejected *driver.Rejected
+	switch {
+	case errors.As(err, &pending):
+		e.trouble[r.ID] = fmt.Sprintf("Load testing %s on %s: %d requests a second for %d seconds.", r.Version.Tag, st.Name, t.Rate, t.Seconds)
+		return false
+	case errors.As(err, &rejected):
+		cause := fmt.Sprintf("The load test couldn't run on %s.", st.Name)
+		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause+" "+rejected.Detail, payload{Stage: i}) != nil {
+			return false
+		}
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, Said: rejected.Detail, ByCheck: true}) == nil
+	case err != nil:
+		return e.stumble(r, fmt.Sprintf("Can't load test on %s", st.Target), err, now)
+	}
+	delete(e.trouble, r.ID)
+	e.failures[r.ID] = 0
+
+	run := TrialRun{Release: r.ID, Tag: r.Version.Tag, Stage: st.Name, At: now, Measure: measure}
+	// It is held against the last other version that passed on this stage.
+	history := e.state.trials[r.Service]
+	for j := len(history) - 1; j >= 0 && run.Before == nil; j-- {
+		if was := history[j]; was.Stage == st.Name && was.Passed && was.Tag != r.Version.Tag {
+			run.Before = &was.Measure
+		}
+	}
+	slower, failing := t.Slower, t.Errors
+	if slower == 0 {
+		slower = defaultSlower
+	}
+	if failing == 0 {
+		failing = defaultErrors
+	}
+	said := fmt.Sprintf("%d requests, %.2f%% failed, p95 %.1f ms", measure.Requests, measure.ErrorRate, measure.P95)
+	cause := ""
+	switch {
+	case measure.Requests == 0:
+		cause = fmt.Sprintf("The load test on %s got no request through.", st.Name)
+	case measure.ErrorRate > failing:
+		cause = fmt.Sprintf("Under load on %s, %.2f%% of requests failed, limit %.2f%%.", st.Name, measure.ErrorRate, failing)
+	case run.Before != nil && measure.P95 > run.Before.P95*(1+float64(slower)/100) && measure.P95-run.Before.P95 > trialNoise:
+		cause = fmt.Sprintf("Under load on %s, p95 was %.1f ms, and %.1f ms for the version before: more than %d%% slower.", st.Name, measure.P95, run.Before.P95, slower)
+	}
+	if cause != "" {
+		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause, payload{Stage: i, Trial: &run}) != nil {
+			return false
+		}
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, Said: said, ByCheck: true}) == nil
+	}
+	run.Passed = true
+	summary := fmt.Sprintf("The load test passed on %s: %s.", st.Name, said)
+	if run.Before != nil {
+		summary = fmt.Sprintf("The load test passed on %s: %s, against %.1f ms for the version before.", st.Name, said, run.Before.P95)
+	}
+	return e.emit(now, evStepPassed, System, r.Service, r.ID, summary, payload{Stage: i, Trial: &run}) == nil
 }
 
 // finish closes a release that has no stage left. A drill that gets this far

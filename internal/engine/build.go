@@ -111,6 +111,33 @@ func (e *Engine) settled(svc Service, v Version) error {
 	return nil
 }
 
+// triable checks the load test a version asks for, so that none is taken
+// that could never run: it has an address to ask, a pace and a length RAS
+// keeps to, and every stage it names exists and can drive it.
+func (e *Engine) triable(v Version, svc Service) error {
+	t := v.Trial
+	switch {
+	case t == nil:
+		return nil
+	case v.Listens == nil || v.Listens.Port == 0:
+		return invalid("A load test asks the service on its port, and this version answers on none.")
+	case !strings.HasPrefix(t.Path, "/") || len(t.Path) > maxHealth || t.Rate < 1 || t.Rate > maxTrialRate || t.Seconds < minTrialSeconds || t.Seconds > maxTrialSeconds:
+		return invalid("A load test asks a path such as /healthz, between 1 and %d times a second, for between %d seconds and %d minutes.", maxTrialRate, minTrialSeconds, maxTrialSeconds/60)
+	case len(t.On) == 0 || t.Slower < 0 || t.Slower > 1000 || t.Errors < 0 || t.Errors > 100:
+		return invalid("A load test names the stages that run it, how many percent slower the new version may be, and how many percent of requests may fail.")
+	}
+	for _, stage := range t.On {
+		i := slices.IndexFunc(svc.Path, func(st StageSpec) bool { return st.Name == stage })
+		if i < 0 {
+			return invalid("The load test runs on %s, which isn't a stage %s goes through.", stage, svc.Name)
+		}
+		if _, tries := e.cfg.Drivers[svc.Path[i].Target].(driver.Trier); !tries {
+			return invalid("%s can't drive a load test.", capitalize(stage))
+		}
+	}
+	return nil
+}
+
 // scheduled checks a job that runs every so often, so that none is taken
 // that could never run: it has its part, a pace RAS keeps, and every stage
 // it runs on can run jobs.
@@ -302,6 +329,9 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 			return nil, err
 		}
 	}
+	if err := e.triable(v, svc); err != nil {
+		return nil, err
+	}
 	if l := v.Listens; l != nil && (l.Port < 0 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && (l.Port == 0 || !strings.HasPrefix(l.Health, "/")))) {
 		return nil, invalid("A version's port is one a program can listen on, and its health is a path on that port, such as /healthz.")
 	}
@@ -315,7 +345,7 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	for _, st := range svc.plan(v) {
 		for _, step := range st.Steps {
 			switch {
-			case !step.isJob():
+			case !step.isJob() || step.isTrial():
 			case !shortName.MatchString(step.Run):
 				return nil, invalid("%q can't be a job's name.", step.Run)
 			case v.Parts[step.Run] == "":

@@ -21,6 +21,15 @@ type scripted struct {
 	applied []driver.Split
 	job     error
 	jobs    []driver.Job
+	measure driver.Measure // what a load test measures here
+	trials  []driver.Trial
+}
+
+func (s *scripted) Try(_ context.Context, _ driver.Workload, t driver.Trial) (driver.Measure, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.trials = append(s.trials, t)
+	return s.measure, nil
 }
 
 func (s *scripted) Run(_ context.Context, _ driver.Workload, job driver.Job) error {

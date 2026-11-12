@@ -58,7 +58,7 @@ export function Bars({ bars, height = 150 }: { bars: Bar[]; height?: number }) {
   );
 }
 
-export type Series = { name: string; color: string; points: [number, number][]; dashed?: boolean };
+export type Series = { name: string; color: string; points: [number, number][]; dashed?: boolean; dots?: boolean };
 
 // Lines is numbers over time, with the limit they must stay under.
 export function Lines({ series, limit, unit = "", height = 180, ticks }: { series: Series[]; limit?: number; unit?: string; height?: number; ticks?: (x: number) => string }) {
@@ -87,6 +87,7 @@ export function Lines({ series, limit, unit = "", height = 180, ticks }: { serie
       )}
       {series.map((s, i) => {
         const points = s.points.map(([x, y]) => [X(x), Y(y)] as [number, number]);
+        if (s.dots) return <g key={i}>{points.map(([x, y], j) => <circle key={j} cx={x} cy={y} r="4.5" fill="var(--color-ink)" stroke={s.color} strokeWidth="2" style={{ filter: `drop-shadow(0 0 5px ${s.color})` }} />)}</g>;
         if (points.length < 2) return points[0] ? <circle key={i} cx={points[0][0]} cy={points[0][1]} r="3" fill={s.color} /> : null;
         const line = smooth(points);
         return (

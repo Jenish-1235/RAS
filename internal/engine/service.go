@@ -31,6 +31,16 @@ const (
 	// scheduled job may start.
 	minEvery = 60
 	maxEvery = 30 * 24 * 60 * 60
+	// A load test is bounded: it runs on machines that serve real requests.
+	maxTrialRate    = 500
+	minTrialSeconds = 5
+	maxTrialSeconds = 300
+	// What a load test is held to when its version doesn't say.
+	defaultSlower = 50
+	defaultErrors = 1.0
+	// A p95 this close to the one before is the same: small numbers jump
+	// by half without anything having changed.
+	trialNoise = 5.0
 	// maxApplyFailures is how many times in a row a target may refuse a
 	// forward step before the release pauses for a person.
 	maxApplyFailures = 5

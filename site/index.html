@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAS: Release Any System</title>
+<meta name="description" content="RAS is the release step. A pipeline builds, hands the build over and is done. RAS takes it through every stage, watches it, and takes it back when it is worse.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23080808'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<canvas id="dust" aria-hidden="true"></canvas>
+
+<header class="top">
+  <a class="mark" href="#top"><i></i>RAS</a>
+  <nav>
+    <a href="#release">A release</a>
+    <a href="#service">A service</a>
+    <a href="#agents">Agents</a>
+    <a href="#ledger">The ledger</a>
+    <a href="#install">Install</a>
+  </nav>
+  <a class="button quiet" href="https://github.com/Jenish-1235/RAS">GitHub</a>
+</header>
+
+<main>
+<section class="hero" id="top">
+  <div class="stage">
+    <div class="sky" aria-hidden="true">
+      <div class="ground"><div class="floor"></div></div>
+      <i class="horizon"></i>
+      <i class="stone left" style="--x:-46vw;--w:4.2vw;--t:30vh;--b:35vh;--z:.35"></i>
+      <i class="stone left" style="--x:-34vw;--w:6.5vw;--t:47vh;--b:22vh;--z:.7"></i>
+      <i class="stone left near" style="--x:-52vw;--w:11vw;--t:74vh;--b:-6vh;--z:1.5"></i>
+      <i class="stone right" style="--x:41vw;--w:4.6vw;--t:33vh;--b:33vh;--z:.4"></i>
+      <i class="stone right" style="--x:29vw;--w:6vw;--t:42vh;--b:24vh;--z:.65"></i>
+      <i class="stone right near" style="--x:43vw;--w:12vw;--t:66vh;--b:-8vh;--z:1.6"></i>
+      <div class="eclipse"><i class="flare"></i><i class="disc"></i></div>
+    </div>
+    <div class="hero-copy">
+      <h1>Release any system.</h1>
+      <p>Your pipeline builds and is done. RAS takes the build to everyone, a stage at a time, and takes it back when it is worse.</p>
+    </div>
+    <div class="hero-act">
+      <a class="button" href="#install">Install RAS</a>
+      <a class="button quiet" href="#release">Watch a release</a>
+    </div>
+  </div>
+</section>
+
+<section class="say">
+  <p>Most teams have nobody whose job is the release. So it is a script, a wiki page and a held breath.</p>
+  <p>RAS is the release done the way a good platform engineer would do it: in stages, watched, on the record, and taken back the moment it is wrong.</p>
+</section>
+
+<section class="journey" id="release">
+  <div class="stage">
+    <h2>One release, from a commit to everyone.</h2>
+    <div class="path" aria-hidden="true">
+      <i class="rail"></i><i class="person"></i><i class="comet"></i>
+      <div class="origin"><i></i><b>build</b></div>
+      <div class="gate"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="54"/><circle class="arc" cx="60" cy="60" r="54" pathLength="100"/></svg><b>staging</b><span></span></div>
+      <div class="gate"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="54"/><circle class="arc" cx="60" cy="60" r="54" pathLength="100"/></svg><b>canary</b><span></span></div>
+      <div class="gate"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="54"/><circle class="arc" cx="60" cy="60" r="54" pathLength="100"/></svg><b>production</b><span></span></div>
+    </div>
+    <ol class="beats">
+      <li><h3>A commit is built once.</h3><p>The pipeline builds an image, hands it to RAS and is done. It holds no key to any machine.</p><code>version.pushed, release.started</code></li>
+      <li><h3>Staging puts it under load.</h3><p>RAS drives requests at the new version and holds its numbers against the version before. On our lab: 800 requests, none failed, 1.1 ms at the 95th percentile.</p><code>stage.started, step.applied, step.passed</code></li>
+      <li><h3>Canary goes first.</h3><p>A part of the machines runs the new version while RAS watches it against the one it replaces. With too little to judge by, it waits. It never guesses.</p><code>step.applied, step.passed</code></li>
+      <li><h3>Then it waits for a person, if you want one.</h3><p>Approving is one click or one command, by someone the policy allows. An agent can never give it.</p><code>gate.waiting, gate.approved</code></li>
+      <li><h3>Production, a part at a time.</h3><p>Ten percent, then half, then everyone, with a hold at each. Then one sentence says it is live, and how long it took.</p><code>step.applied, step.passed, release.completed</code></li>
+      <li><h3>A worse version is taken back.</h3><p>When a check fails, RAS returns the stage to what ran before, by itself, and says why. Nobody is woken.</p><code>step.failed, stage.reverted</code></li>
+    </ol>
+  </div>
+</section>
+
+<section class="split" id="service">
+  <div>
+    <h2>A service says what it is. RAS works out the rest.</h2>
+    <p><code>ras attach</code> reads the repository, its Dockerfiles and its Compose file, and drafts this file with the reason for every line. You review it and commit it. From then on a push is a release.</p>
+    <dl>
+      <dt>No pipeline to write</dt><dd>RAS proposes the pipeline too: build, check, hand over.</dd>
+      <dt>Secrets are born on the machine</dt><dd>A password a service needs is made where it runs. RAS never sees it.</dd>
+      <dt>Jobs before, after and on a clock</dt><dd>A migration before traffic, a test after it, a digest every night.</dd>
+    </dl>
+  </div>
+  <div class="sheets">
+    <pre class="sheet ghost" data-depth=".22" aria-hidden="true">services:
+  cart:
+    build: ./src
+    ports: ["7070"]
+    environment:
+      CACHE_URL: redis://redis:6379/0
+  redis:
+    image: redis:7.4-alpine</pre>
+    <pre class="sheet ghost two" data-depth="-.16" aria-hidden="true">FROM mcr.microsoft.com/dotnet/sdk:10.0
+WORKDIR /app
+COPY . .
+RUN dotnet publish -c Release
+EXPOSE 7070</pre>
+    <pre class="sheet" data-depth=".05"><b>ras.yaml</b>service: cart
+build: { dockerfile: src/Dockerfile, context: src }
+listens:
+  port: 7070
+  health: /healthz
+jobs:
+  migrate: { dockerfile: Dockerfile.migrate, when: before }
+  digest:  { dockerfile: Dockerfile.digest, every: 24h }
+trial: { rate: 50, for: 30s, on: [staging] }
+settings:
+  CACHE_URL: { from: redis, as: "redis://{address}/0" }
+  DB_PASSWORD: { secret: db-password, generate: true }</pre>
+  </div>
+</section>
+
+<section class="split flip" id="agents">
+  <div>
+    <h2>People and agents come in through the same door.</h2>
+    <p>An agent acts as itself, over MCP, only inside a grant and always with a reason. What it does sits in the ledger beside what you do. It holds no key to any machine.</p>
+    <div class="may">
+      <ul><li>pause a release</li><li>object to one</li><li>run a drill</li><li>release on request</li><li>attach a repository</li></ul>
+      <ul class="never"><li>approve</li><li>skip a wait</li><li>add a machine</li><li>change a grant</li></ul>
+    </div>
+  </div>
+  <div class="sheets">
+    <div class="sheet grant" data-depth=".1">
+      <b>release-reviewer</b><span>an agent</span>
+      <p>may <em>pause</em> and <em>object</em> on <em>cart</em></p>
+      <p>until a person takes it back</p>
+      <p class="said">release.paused, by release-reviewer: "p95 on canary doubled since the last version"</p>
+      <p class="said no">action.denied, approve: an agent may never approve</p>
+    </div>
+  </div>
+</section>
+
+<section class="record" id="ledger">
+  <h2>Nothing happens off the record.</h2>
+  <p>Every event carries the hash of the one before it. All of RAS's state is that ledger, replayed, so there is no database to lose. We killed RAS in the middle of a release. Five seconds later it was back, and the release finished.</p>
+  <div class="strip" aria-hidden="true"><ol class="chain">
+    <li><b>version.pushed</b><span>pipeline</span><code>9c1b54ed</code></li>
+    <li><b>release.started</b><span>pipeline</span><code>4be56ff0</code></li>
+    <li><b>stage.started</b><span>ras</span><code>82729a1c</code></li>
+    <li><b>step.applied</b><span>ras</span><code>d777302b</code></li>
+    <li><b>step.passed</b><span>ras</span><code>8ce78b2e</code></li>
+    <li class="asks"><b>gate.waiting</b><span>ras</span><code>5d1b6957</code></li>
+    <li><b>gate.approved</b><span>a person</span><code>fafab003</code></li>
+    <li><b>step.applied</b><span>ras</span><code>80e28e1a</code></li>
+    <li class="live"><b>release.completed</b><span>ras</span><code>f72871fd</code></li>
+    <li><b>grant.created</b><span>a person</span><code>b1edd324</code></li>
+    <li><b>release.paused</b><span>an agent</span><code>47f221e9</code></li>
+    <li class="bad"><b>action.denied</b><span>an agent</span><code>10ec589f</code></li>
+    <li class="bad"><b>step.failed</b><span>ras</span><code>fd4d6a56</code></li>
+    <li><b>stage.reverted</b><span>ras</span><code>fb986cf1</code></li>
+  </ol></div>
+  <p class="command"><code>ras ledger pull backup.jsonl</code> copies it to you and checks every link.</p>
+</section>
+
+<section class="runs">
+  <h2>It uses what you already run, and replaces none of it.</h2>
+  <dl>
+    <dt>Machines</dt><dd>Bare metal and VMs, as Docker containers or systemd units. The machine calls RAS. RAS never connects in.</dd>
+    <dt>Kubernetes</dt><dd>One agent inside the cluster, a namespace for each project. Tested on k3s.</dd>
+    <dt>Cloudflare Workers</dt><dd>RAS uploads the Worker and moves requests to it by share.</dd>
+    <dt>GitLab</dt><dd>Self-hosted or not. The pipeline is drafted for you. GitHub is next.</dd>
+    <dt>Slack</dt><dd>Told when a release needs a person, fails, or is taken back.</dd>
+    <dt>Your agent</dt><dd>One MCP endpoint and six written skills. Any agent that speaks MCP can use them.</dd>
+  </dl>
+  <p class="say small">One Go binary. No database. One dependency beyond the standard library.</p>
+</section>
+
+<section class="install" id="install">
+  <div class="dusk" aria-hidden="true"><i class="flare"></i><i class="disc"></i></div>
+  <h2>Three commands to a first release.</h2>
+  <ol>
+    <li><p>On the machine that will be RAS</p><pre>ras init -url https://ras.example.com \
+  -gitlab https://gitlab.example.com -stages staging,production</pre></li>
+    <li><p>For each machine that will run your services</p><pre>ras host add -target staging</pre></li>
+    <li><p>In a checkout of each repository</p><pre>ras attach</pre></li>
+  </ol>
+  <a class="button" href="https://github.com/Jenish-1235/RAS">Get RAS on GitHub</a>
+</section>
+</main>
+
+<footer><span>RAS, Release Any System.</span><span>Open source, under Apache 2.0.</span></footer>
+<script src="site.js"></script>
+</body>
+</html>

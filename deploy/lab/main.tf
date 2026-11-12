@@ -43,10 +43,16 @@ locals {
     # Production: two machines, released to one at a time.
     host-1 = { type = "t4g.small", disk = 20, boot = "host" }
     host-2 = { type = "t4g.small", disk = 20, boot = "host" }
-    # The stages a build passes through before production.
-    staging = { type = "t4g.small", disk = 20, boot = "host" }
-    canary  = { type = "t4g.small", disk = 20, boot = "host" }
+    # The stages a build passes through before production. They are the
+    # one-machine stages, so services that keep data live here: room for
+    # the larger systems the lab releases.
+    staging = { type = "t4g.large", disk = 20, boot = "host" }
+    canary  = { type = "t4g.large", disk = 20, boot = "host" }
+    # One machine that is a Kubernetes cluster (k3s), to release to. RAS
+    # reaches its API inside the network, so it has no address of its own.
+    k8s = { type = "t4g.medium", disk = 30, boot = "k8s", address = false }
   }
+  addressed = { for name, machine in local.machines : name => machine if lookup(machine, "address", true) }
   # A public IP as a hostname, so each machine can get a real certificate
   # without owning a domain: 13.200.1.2 becomes 13-200-1-2.sslip.io.
   names = { for name, ip in aws_eip.lab : name => "${replace(ip.public_ip, ".", "-")}.sslip.io" }
@@ -101,6 +107,13 @@ resource "aws_security_group" "lab" {
     cidr_blocks = ["0.0.0.0/0"]
   }
   ingress {
+    description = "The Kubernetes API, from inside the network only"
+    from_port   = 6443
+    to_port     = 6443
+    protocol    = "tcp"
+    cidr_blocks = [data.aws_vpc.default.cidr_block]
+  }
+  ingress {
     description = "Machines of the lab to each other"
     from_port   = 0
     to_port     = 0
@@ -118,7 +131,7 @@ resource "aws_security_group" "lab" {
 # ---- the machines ----
 
 resource "aws_eip" "lab" {
-  for_each = local.machines
+  for_each = local.addressed
   domain   = "vpc"
   tags     = { Name = "ras-lab-${each.key}" }
 }
@@ -140,7 +153,7 @@ resource "aws_instance" "lab" {
   }
 
   user_data = templatefile("${path.module}/${each.value.boot}.sh.tftpl", {
-    host = local.names[each.key]
+    host = lookup(local.names, each.key, each.key)
   })
 
   tags       = { Name = "ras-lab-${each.key}" }
@@ -154,7 +167,7 @@ resource "aws_instance" "lab" {
 }
 
 resource "aws_eip_association" "lab" {
-  for_each      = local.machines
+  for_each      = local.addressed
   instance_id   = aws_instance.lab[each.key].id
   allocation_id = aws_eip.lab[each.key].id
 }
@@ -168,7 +181,7 @@ output "registry" {
 }
 
 output "hosts" {
-  value = { for name, _ in local.machines : name => local.names[name] if name != "gitlab" }
+  value = { for name, _ in local.addressed : name => local.names[name] if name != "gitlab" }
 }
 
 output "instances" {

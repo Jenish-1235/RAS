@@ -241,9 +241,9 @@ The address is a secret, because whoever has it can post to the channel: it is n
 
 ### The screen
 
-Open RAS's address in a browser and paste your token. Six pages, each opening with the answer to one question in a sentence: what is moving or waiting for you now, what runs where, every release step by step, the machines, what agents may do, and the ledger with proof that nothing in it was changed. A release is drawn as a line through its stages, and colour is only ever its state. What you may do there (approve, pause, roll back, release a waiting build, grant an agent, add a machine) is what the API allows you and nothing else.
+Open RAS's address in a browser and paste your token. Each page opens with the answer to one question in a sentence: what is moving or waiting for you now, what runs where, every release step by step with its numbers charted as it moves, the machines, what agents may do, and the ledger with proof that nothing in it was changed. `⌘K` jumps to any service or release. What you may do there (approve, pause, roll back, release a waiting build, grant an agent, add a machine) is what the API allows you and nothing else.
 
-The page is part of the binary: no build step, nothing fetched from outside, so it works on a network with no way out.
+The page is part of the binary and fetches nothing from outside, so it works on a network with no way out. Its source is in `web/`; `make ui` builds it into `internal/ui/app`.
 
 ### Agents
 

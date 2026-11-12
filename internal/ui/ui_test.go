@@ -9,10 +9,8 @@ import (
 
 func TestThePageAndItsFilesAreServedAndNothingElseMayLoad(t *testing.T) {
 	for path, want := range map[string]string{
-		"/":                        `<script type="module" src="/ui/app.js">`,
-		"/ui/app.js":               "RAS knows people by their token",
-		"/ui/app.css":              "--ground",
-		"/ui/fonts/b612-400.woff2": "wOF2",
+		"/":            `<div id="app">`,
+		"/ui/mark.svg": "<svg",
 	} {
 		res := httptest.NewRecorder()
 		Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
@@ -38,7 +36,7 @@ func TestThePageHoldsNoInlineScriptOrStyle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := string(page); strings.Contains(text, "<style") || strings.Contains(text, " style=") || strings.Contains(text, "onclick=") || strings.Count(text, "<script") != 1 {
+	if text := string(page); strings.Contains(text, "<style") || strings.Contains(text, " style=") || strings.Contains(text, "onclick=") || strings.Count(text, "<script") != 1 || !strings.Contains(text, `src="/ui/assets/`) {
 		t.Fatal("the page has inline script or style, which its own policy forbids")
 	}
 }

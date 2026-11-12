@@ -1,0 +1,45 @@
+import type { Release, Step, StepView } from "./api";
+
+const two = (n: number) => String(n).padStart(2, "0");
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export const clock = (iso: string) => { const d = new Date(iso); return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+export const day = (iso: string) => { const d = new Date(iso); return `${d.getDate()} ${months[d.getMonth()]}`; };
+
+export function span(seconds: number) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${two(seconds % 60)}s`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${two(Math.floor((seconds % 3600) / 60))}m`;
+  return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
+}
+
+export function ago(iso: string, now = Date.now()) {
+  const s = (now - Date.parse(iso)) / 1000;
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  if (s < 7 * 86400) return `${Math.round(s / 86400)}d ago`;
+  return day(iso);
+}
+
+export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+export const list = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+
+// mood is the one state a release is in: the only thing that gets colour.
+export type Mood = "moving" | "waiting" | "live" | "stopped" | "past";
+export function mood(r: Release): Mood {
+  const needs = r.explanation?.needs;
+  if (r.status === "progressing") return needs === "approval" || needs === "resume" ? "waiting" : "moving";
+  if (r.status === "paused") return "waiting";
+  if (r.status === "rolling-back" || r.status === "rolled-back") return "stopped";
+  return r.status === "completed" ? "live" : "past";
+}
+export const moodWord = (r: Release) => (r.status === "rolling-back" ? "Rolling back" : r.status === "paused" ? "Paused" : { moving: "Moving", waiting: "Needs you", live: "Live", stopped: "Rolled back", past: "Replaced" }[mood(r)]);
+
+export const stepName = (s: Step | StepView) => (s.run ? s.run : `${s.weight}%`);
+export const took = (r: Release) => (r.finishedAt ? (Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000 : 0);
+// short keeps the part of a version's name that tells versions apart.
+export const short = (tag: string) => (tag.length > 22 ? tag.slice(9) : tag);
+export const digest = (version = "") => version.split("sha256:").pop()!.slice(0, 10);
+export const median = (values: number[]) => { const v = [...values].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 0; };

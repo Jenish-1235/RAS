@@ -115,6 +115,13 @@ func TestEveryFolderWithAManifestIsAServiceWhereverItsDockerfileIs(t *testing.T)
 	if !cart.TouchedBy(nil) || cart.TouchedBy([]string{}) {
 		t.Error("a change that can't be told must touch every service, and one of no files none")
 	}
+	// A Dockerfile kept outside the folders a service is built from is
+	// still what it is built with.
+	apart := Located{Dir: "services/api", Manifest: Manifest{Service: "api", Build: Build{Dockerfile: "../../docker/api.Dockerfile"},
+		Jobs: map[string]Job{"migrate": {Dockerfile: "../../docker/migrate.Dockerfile", When: "before"}}}}
+	if !apart.TouchedBy([]string{"docker/api.Dockerfile"}) || !apart.TouchedBy([]string{"docker/migrate.Dockerfile"}) || apart.TouchedBy([]string{"docker/other.Dockerfile"}) {
+		t.Error("a change to a Dockerfile kept apart didn't touch the service built with it, or touched one that isn't")
+	}
 }
 
 func TestOneManifestThatCannotBeFollowedFailsTheRepositoryAndIsNamed(t *testing.T) {

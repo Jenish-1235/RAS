@@ -2,8 +2,10 @@ package plan
 
 import (
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -315,5 +317,75 @@ func TestAFileThatNeverEndsIsNotRead(t *testing.T) {
 	}
 	if got := read(os.DirFS(dir), "compose.yaml"); got != "" {
 		t.Fatalf("read %d bytes from a link to /dev/zero, want none", len(got))
+	}
+}
+
+func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": `services:
+  api:
+    build: {context: ., dockerfile: docker/Dockerfile.api}
+    command: ["uvicorn", "app:app", "--port", "${PORT:-8000}"]
+    healthcheck: {test: ["CMD", "curl", "-f", "http://localhost:9901/ready"]}
+    ports: ["8000:8000"]
+  worker:
+    build: {context: ., dockerfile: docker/Dockerfile.worker}
+    command: ["work", "--queue", "${QUEUE}"]
+    volumes:
+      - type: tmpfs
+        target: /tmp/cache
+  cache:
+    image: redis:${TAG:-7.4}
+    volumes: ["cachedata:/data/", "/scratch"]
+  proxy:
+    image: ${PROXY_IMAGE:-${FALLBACK_IMAGE}}
+`,
+		".env":                     "TAG=\nPROXY_IMAGE=caddy:2\nQUEUE=jobs\n",
+		"docker/Dockerfile.api":    "FROM python\nEXPOSE 8000\n",
+		"docker/Dockerfile.worker": "FROM python\n",
+	}), "shop")
+
+	api, worker, cache, proxy := drafts["shop-api"], drafts["shop-worker"], drafts["shop-cache"], drafts["shop-proxy"]
+	if api.File() == worker.File() {
+		t.Fatalf("two services built from side-by-side Dockerfiles are both drafted at %s", api.File())
+	}
+	if got := strings.Join(api.Manifest.Command, " "); got != "uvicorn app:app --port 8000" {
+		t.Errorf("api starts with %q, want the default filled in: no shell fills a list", got)
+	}
+	if api.Manifest.Listens.Health != "" {
+		t.Errorf("api's health is %q, taken from a check of another port", api.Manifest.Listens.Health)
+	}
+	if worker.Manifest.Command != nil || !strings.Contains(strings.Join(worker.Asks, "\n"), "QUEUE") {
+		t.Errorf("worker starts with %q and asks %v, want a word only .env fills asked for", worker.Manifest.Command, worker.Asks)
+	}
+	if worker.Manifest.Data != "" || cache.Manifest.Data != "/data" {
+		t.Errorf("data is %q for the worker and %q for the cache, want none for scratch space and /data for the volume", worker.Manifest.Data, cache.Manifest.Data)
+	}
+	if cache.Manifest.Image != "redis:7.4" {
+		t.Errorf("the cache runs %q, want the default: a variable set to nothing counts as unset with :-", cache.Manifest.Image)
+	}
+	if proxy.Manifest.Image != "caddy:2" || strings.Contains(strings.Join(proxy.Asks, "\n"), "image:") {
+		t.Errorf("the proxy runs %q and asks %v, want the variable that is set, and nothing missing", proxy.Manifest.Image, proxy.Asks)
+	}
+}
+
+func TestACheckNameIsAlwaysOneAManifestTakes(t *testing.T) {
+	drafts := Drafts(files(map[string]string{
+		"Dockerfile":             "FROM node\nEXPOSE 3000\n",
+		"package.json":           `{"scripts": {"test": "jest"}}`,
+		"app.csproj":             "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>",
+		"tests/app.tests.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>",
+	}), "shop")
+	for _, d := range drafts {
+		raw, err := d.Manifest.Write()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manifest.Parse(raw); err != nil && strings.Contains(err.Error(), "checks.") {
+			t.Fatalf("the draft's checks can't be followed: %v\n%s", err, raw)
+		}
+		if _, ok := d.Manifest.Checks["net-test"]; !ok {
+			t.Fatalf("checks are %v, want the .NET test named net-test", slices.Collect(maps.Keys(d.Manifest.Checks)))
+		}
 	}
 }

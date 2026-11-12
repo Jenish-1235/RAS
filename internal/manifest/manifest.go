@@ -459,7 +459,20 @@ func inside(repo fs.FS, key, target string, folder bool) error {
 // service.
 func (l Located) TouchedBy(changed []string) bool {
 	return changed == nil || slices.ContainsFunc(changed, func(file string) bool {
-		return under(file, l.Dir) || under(file, l.Context())
+		if under(file, l.Dir) || under(file, l.Context()) {
+			return true
+		}
+		// A Dockerfile may be kept anywhere in the repository; a change to
+		// it is a change to what is built.
+		if l.Build.Dockerfile != "" && file == l.Dockerfile() {
+			return true
+		}
+		for name, job := range l.Jobs {
+			if job.Dockerfile != "" && file == l.JobDockerfile(name) {
+				return true
+			}
+		}
+		return false
 	})
 }
 

@@ -76,7 +76,7 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 	k := &Kubernetes{API: api.URL}
 	ctx := context.Background()
 	how := hosts.Container{
-		Network: "ras-7", Owner: "7", Publish: []string{"20001:8080"}, Aliases: []string{"web"},
+		Network: "ras-7", Owner: "7", Publish: []string{"20001:8080"}, Aliases: []string{"web"}, Probe: "/healthz",
 		Env:     map[string]string{"DB_ADDR": "ras-host:20013", "PRICE": reference},
 		Secrets: []hosts.Secret{{Name: "DATABASE_URL", Key: "db-password", Generate: true, Form: "postgres://shop:{secret}@db/shop"}},
 	}
@@ -102,10 +102,19 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 		// What a service wrote is never read as a reference.
 		`{"name":"PRICE","value":"$` + reference + `"}`,
 		`"maxUnavailable":0`, `"containerPort":8080`,
+		// Ready is asked on its health page; alive is only ever whether it listens.
+		`"readinessProbe":{"failureThreshold":2,"httpGet":{"path":"/healthz","port":8080}`, `"livenessProbe":{"failureThreshold":3,"periodSeconds":10,"tcpSocket":{"port":8080}}`,
+		// It can gain no privilege, and holds no token for the cluster.
+		`"allowPrivilegeEscalation":false`, `"seccompProfile":{"type":"RuntimeDefault"}`, `"automountServiceAccountToken":false`, `"requests":{"cpu":"25m","memory":"64Mi"}`,
 	} {
 		if !strings.Contains(string(stated), want) {
 			t.Errorf("the Deployment was stated as\n%s\nwant it to hold %s", stated, want)
 		}
+	}
+	// Its namespace is closed to what doesn't belong in it.
+	own, _ := json.Marshal(fake.stated["PATCH /apis/networking.k8s.io/v1/namespaces/ras-7/networkpolicies/ras-own"])
+	if !strings.Contains(string(own), `"ingress":[{"from":[{"podSelector":{}}]}]`) {
+		t.Errorf("the namespace's policy was stated as %s, want only its own pods let in", own)
 	}
 	service, _ := json.Marshal(fake.stated["PATCH /api/v1/namespaces/ras-7/services/shop"])
 	if !strings.Contains(string(service), `"port":20001`) || !strings.Contains(string(service), `"targetPort":8080`) || !strings.Contains(string(service), `"ras.port":"20001"`) {

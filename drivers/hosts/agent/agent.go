@@ -351,7 +351,11 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	if err := a.Containers.Pull(ctx, order.Version); err != nil {
 		return false, fmt.Errorf("pull the image: %w", err)
 	}
-	if err := a.Containers.Replace(ctx, name, order.Version, order.Revision, *order.Container); err != nil {
+	how := *order.Container
+	if at, err := url.Parse(order.Health); err == nil && strings.HasPrefix(at.Scheme, "http") {
+		how.Probe = at.Path
+	}
+	if err := a.Containers.Replace(ctx, name, order.Version, order.Revision, how); err != nil {
 		return true, fmt.Errorf("start the container: %w", err)
 	}
 	return true, a.answers(ctx, name, order.Run)

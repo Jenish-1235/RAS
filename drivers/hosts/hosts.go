@@ -100,6 +100,11 @@ type Container struct {
 	Aliases []string          `json:"aliases,omitempty"` // the names it is reached by on its network
 	Command []string          `json:"command,omitempty"` // what the image is started with, when not its own command
 	Data    string            `json:"data,omitempty"`    // a folder inside the container kept in a volume of the service's own, which nothing removes
+	// Probe is the path that answers over HTTP on the container's own port
+	// when it is healthy, for a way of running containers that asks it
+	// itself, as a cluster does. The agent fills it in from its order; it
+	// is not part of the order, so it changes nothing about how a version runs.
+	Probe string `json:"-"`
 }
 
 var pinnedImage = regexp.MustCompile(`^[a-z0-9]+([._:/-][a-z0-9]+)*@sha256:[0-9a-f]{64}$`)
@@ -675,6 +680,9 @@ rules:
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [get, list, create, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, create, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -723,6 +731,9 @@ spec:
               [ -n "$want" ] && [ "$(sha256sum < /tmp/ras | cut -d' ' -f1)" = "$want" ] || { echo "the ras program that was fetched does not match its checksum" >&2; exit 1; }
               chmod 755 /tmp/ras
               exec /tmp/ras agent -cluster -dir /tmp/ras-agent
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: {type: RuntimeDefault}
           resources:
             requests: {cpu: 20m, memory: 32Mi}
             limits: {memory: 256Mi}

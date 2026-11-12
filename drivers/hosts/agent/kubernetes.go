@@ -49,7 +49,18 @@ const (
 	rolloutLimit = 5 * time.Minute
 	// dataSize is what is asked for a service's data when nothing says.
 	dataSize = "5Gi"
+	// ownPolicy is the network policy of a namespace: who may reach its pods.
+	ownPolicy = "ras-own"
 )
+
+// locked is what every container RAS starts on a cluster is held to: it
+// can't gain privileges it wasn't started with, and it runs under the
+// runtime's default filter of system calls.
+var locked = map[string]any{"allowPrivilegeEscalation": false, "seccompProfile": map[string]string{"type": "RuntimeDefault"}}
+
+// asked is what a container is given when its service doesn't say what it
+// needs: enough for the cluster to place it.
+var asked = map[string]any{"requests": map[string]string{"cpu": "25m", "memory": "64Mi"}}
 
 var (
 	// A Service's name is a DNS label that starts with a letter.
@@ -250,7 +261,7 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 		return err
 	}
 	labels := map[string]string{serviceLabel: service}
-	container := map[string]any{"name": "app", "image": image, "env": env}
+	container := map[string]any{"name": "app", "image": image, "env": env, "securityContext": locked, "resources": asked}
 	if len(how.Command) > 0 {
 		container["args"] = how.Command
 	}
@@ -264,10 +275,23 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 		}
 		ports = append(ports, map[string]any{"name": "p" + outer, "port": from, "targetPort": to})
 		container["ports"] = []map[string]any{{"containerPort": to}}
-		container["readinessProbe"] = map[string]any{"tcpSocket": map[string]any{"port": to}, "periodSeconds": 2, "failureThreshold": 3}
+		// Whether it listens is asked of every container. Whether it is
+		// ready is asked on its health page when it has one. A page that
+		// depends on something else must never get the container restarted,
+		// so staying alive is only ever a matter of listening.
+		listens := map[string]any{"tcpSocket": map[string]any{"port": to}}
+		healthy := listens
+		if how.Probe != "" {
+			healthy = map[string]any{"httpGet": map[string]any{"path": how.Probe, "port": to}}
+		}
+		container["startupProbe"] = withPace(healthy, 2, 90)
+		container["readinessProbe"] = withPace(healthy, 5, 2)
+		container["livenessProbe"] = withPace(listens, 10, 3)
 		labels[portLabel] = outer
 	}
-	pod := map[string]any{"containers": []any{container}}
+	// A service's pod gets no token for the cluster's API and no list of
+	// the other services in its namespace: it has no business with either.
+	pod := map[string]any{"containers": []any{container}, "automountServiceAccountToken": false, "enableServiceLinks": false}
 	strategy := map[string]any{"type": "RollingUpdate", "rollingUpdate": map[string]any{"maxUnavailable": 0, "maxSurge": 1}}
 	if how.Data != "" {
 		claim := service + "-data"
@@ -312,6 +336,18 @@ func (k *Kubernetes) surroundings(ctx context.Context, service string, how hosts
 	}
 	if err := k.apply(ctx, "/api/v1/namespaces/"+ns, map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": ns, "labels": map[string]string{"ras.owner": how.Owner}}}); err != nil {
 		return "", fmt.Errorf("make the namespace %s: %w", ns, err)
+	}
+	// Its pods are reached from their own namespace and by RAS's agent,
+	// which asks their health. Anything else has to be let in by name.
+	from := []map[string]any{{"podSelector": map[string]any{}}}
+	if own, err := os.ReadFile(clusterNamespace); err == nil {
+		from = append(from, map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": strings.TrimSpace(string(own))}}})
+	}
+	if err := k.apply(ctx, "/apis/networking.k8s.io/v1/namespaces/"+ns+"/networkpolicies/"+ownPolicy, map[string]any{
+		"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]any{"name": ownPolicy},
+		"spec": map[string]any{"podSelector": map[string]any{}, "policyTypes": []string{"Ingress"}, "ingress": []map[string]any{{"from": from}}},
+	}); err != nil {
+		return "", fmt.Errorf("close the namespace %s to what doesn't belong in it: %w", ns, err)
 	}
 	if len(how.Secrets) == 0 {
 		return ns, nil
@@ -372,21 +408,23 @@ func (k *Kubernetes) environment(ctx context.Context, service, ns string, how ho
 		}
 		part := "RAS_SECRET_" + strconv.Itoa(i)
 		env = append(env, map[string]any{"name": part, "valueFrom": from},
-			map[string]any{"name": s.Name, "value": k.elsewhere(ctx, s.Written("$("+part+")"))})
+			map[string]any{"name": s.Name, "value": k.elsewhere(ctx, ns, s.Written("$("+part+")"))})
 	}
 	for _, name := range slices.Sorted(maps.Keys(how.Env)) {
 		if !envName.MatchString(name) {
 			return nil, fmt.Errorf("%s has a setting named %q, which can't be an environment variable", service, name)
 		}
 		// "$(" would be read by the cluster as a reference to another entry.
-		env = append(env, map[string]any{"name": name, "value": k.elsewhere(ctx, strings.ReplaceAll(how.Env[name], "$(", "$$("))})
+		env = append(env, map[string]any{"name": name, "value": k.elsewhere(ctx, ns, strings.ReplaceAll(how.Env[name], "$(", "$$("))})
 	}
 	return env, nil
 }
 
 // elsewhere rewrites every address on "this machine" in a value to the
-// cluster's name for the service RAS gave that port.
-func (k *Kubernetes) elsewhere(ctx context.Context, value string) string {
+// cluster's name for the service RAS gave that port. A service in another
+// namespace is told to let the caller's namespace in: naming a service's
+// address is what says one service calls another.
+func (k *Kubernetes) elsewhere(ctx context.Context, caller, value string) string {
 	return onMachine.ReplaceAllStringFunc(value, func(found string) string {
 		port := onMachine.FindStringSubmatch(found)[1]
 		var services struct{ Items []object }
@@ -394,8 +432,28 @@ func (k *Kubernetes) elsewhere(ctx context.Context, value string) string {
 			return found // not released here yet: the address stays as RAS wrote it
 		}
 		at := services.Items[0].Metadata
+		if at.Namespace != caller {
+			name := fmt.Sprintf("%.63s", "from-"+caller+"-to-"+at.Name)
+			// The peer keeps answering its own namespace if this fails, and
+			// the caller's health will say that it can't reach it.
+			_ = k.apply(ctx, "/apis/networking.k8s.io/v1/namespaces/"+at.Namespace+"/networkpolicies/"+name, map[string]any{
+				"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]any{"name": name},
+				"spec": map[string]any{
+					"podSelector": map[string]any{"matchLabels": map[string]string{serviceLabel: at.Name}}, "policyTypes": []string{"Ingress"},
+					"ingress": []map[string]any{{"from": []map[string]any{{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": caller}}}}}},
+				},
+			})
+		}
 		return at.Name + "." + at.Namespace + ".svc:" + port
 	})
+}
+
+// withPace returns a probe asked every so many seconds, that gives up
+// after so many failures in a row.
+func withPace(probe map[string]any, seconds, failures int) map[string]any {
+	paced := maps.Clone(probe)
+	paced["periodSeconds"], paced["failureThreshold"] = seconds, failures
+	return paced
 }
 
 // registry copies the pull secret a person put beside the agent into ns,
@@ -514,7 +572,8 @@ func (k *Kubernetes) Finish(ctx context.Context, service, job, image string, how
 		return err
 	}
 	name := fmt.Sprintf("%.24s-%.24s-%s", service, job, hex.EncodeToString(suffix))
-	pod := map[string]any{"restartPolicy": "Never", "containers": []any{map[string]any{"name": "job", "image": image, "env": env}}}
+	pod := map[string]any{"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
+		"containers": []any{map[string]any{"name": "job", "image": image, "env": env, "securityContext": locked, "resources": asked}}}
 	if k.registry(ctx, ns) {
 		pod["imagePullSecrets"] = []map[string]string{{"name": registryName}}
 	}

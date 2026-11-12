@@ -61,14 +61,17 @@ func TestAManifestThatCannotBeFollowedSaysWhichLineOfItIsWrong(t *testing.T) {
 		t.Fatalf("the least a manifest can say was refused: %v", err)
 	}
 	for content, want := range map[string]string{
-		"service: Cart Service\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 1}\n":             "service:",
-		"service: cart\nlistens: {port: 7070}\n":                                                   "build.dockerfile",
-		least + "replicas: 3\n":                                                                    "replicas",
-		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, health: healthz}\n": "listens.health",
-		least + "checks: {test: {image: golang}}\n":                                                "checks.test",
-		least + "checks: {test: {image: golang, run: [go test], beside: [{name: db}]}}\n":          "checks.test.beside",
-		least + "jobs: {migrate: {dockerfile: Dockerfile.migrate}}\n":                              "jobs.migrate.when",
-		least + "jobs: {migrate: {when: before}}\n":                                                "jobs.migrate",
+		"service: Cart Service\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 1}\n":                                       "service:",
+		"service: cart\nlistens: {port: 7070}\n":                                                                             "build.dockerfile",
+		least + "replicas: 3\n":                                                                                              "replicas",
+		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, health: healthz}\n":                           "listens.health",
+		least + "checks: {test: {image: golang}}\n":                                                                          "checks.test",
+		least + "checks: {test: {image: golang, run: [go test], beside: [{name: db}]}}\n":                                    "checks.test.beside",
+		least + "jobs: {migrate: {dockerfile: Dockerfile.migrate}}\n":                                                        "jobs.migrate.when",
+		least + "jobs: {migrate: {when: before}}\n":                                                                          "jobs.migrate",
+		"service: cart-\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\n":                                           "service:",
+		least + "checks: {build: {image: golang, run: [go build]}}\n":                                                        "checks.build",
+		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, health: /" + strings.Repeat("a", 200) + "}\n": "listens.health",
 	} {
 		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want it to name %s", content, err, want)
@@ -226,7 +229,7 @@ settings:
 		t.Fatalf("read %+v, %v; want the load test on staging only", staged.Jobs, err)
 	}
 	tried, err := Parse([]byte("service: shop\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 3000, health: /shop}\ntrial: {rate: 50, for: 30s, on: [staging], slower: 25}\n"))
-	if err != nil || tried.Trial == nil || tried.Trial.Seconds() != 30 || tried.Trial.Rate != 50 || tried.Trial.Slower != 25 {
+	if err != nil || tried.Trial == nil || tried.Trial.Seconds() != 30 || tried.Trial.Rate != 50 || tried.Trial.Slower == nil || *tried.Trial.Slower != 25 {
 		t.Fatalf("read %+v, %v; want a load test on staging", tried.Trial, err)
 	}
 	nightly, err := Parse([]byte("service: shop\nbuild: {dockerfile: Dockerfile}\njobs: {digest: {dockerfile: Dockerfile.digest, every: 24h, on: [production]}}\n"))
@@ -278,5 +281,19 @@ func TestAServiceCanAnswerOnNoPortNeedOthersAndBeKnownByAnotherName(t *testing.T
 		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want it to name %s", content, err, want)
 		}
+	}
+}
+
+func TestALoadTestThatAllowsNoFailureMeansNone(t *testing.T) {
+	m, err := Parse([]byte("service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\ntrial: {on: [staging], errors: 0, slower: 0}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Trial.Errors == nil || *m.Trial.Errors != 0 || m.Trial.Slower == nil || *m.Trial.Slower != 0 {
+		t.Fatalf("trial %+v, want 0 kept as 0 and not taken for the default", m.Trial)
+	}
+	left, err := Parse([]byte("service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\ntrial: {on: [staging]}\n"))
+	if err != nil || left.Trial.Errors != nil || left.Trial.Slower != nil {
+		t.Fatalf("trial %+v, %v; want what is left out left to the defaults", left.Trial, err)
 	}
 }

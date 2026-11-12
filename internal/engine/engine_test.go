@@ -38,7 +38,7 @@ type world struct {
 }
 
 func checks() []gates.Check {
-	return []gates.Check{{Metric: gates.ErrorRate, Max: 1}, {Metric: gates.P95Latency, MaxIncreasePercent: 50}}
+	return []gates.Check{{Metric: gates.ErrorRate, Max: 1}, {Metric: gates.P95Latency, MaxIncreasePercent: 50, IgnoreBelow: 10}}
 }
 
 func services() []engine.Service {

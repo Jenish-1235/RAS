@@ -264,7 +264,16 @@ The page is part of the binary and fetches nothing from outside, so it works on 
 
 ### Agents
 
-Point an MCP client at `https://your-ras/mcp` with the agent's token. `skills/release-reviewer/SKILL.md` is the playbook for reviewing a release.
+Point an MCP client at `https://your-ras/mcp` with the agent's token. An agent works in three layers: the commands and the pipeline do everything that can be done by rule, the MCP tools are what it may ask of RAS, and a skill is the judgement in between, written down. The skills are in `skills/`:
+
+| Skill | When |
+| --- | --- |
+| `read-the-platform` | someone asks what runs where, or what is moving or waiting |
+| `describe-a-service` | a repository needs its `ras.yaml` written or corrected: RAS drafts by rule, the agent answers what RAS couldn't tell, a person merges |
+| `attach-a-repository` | a repository is to be put under RAS, for the services a grant names |
+| `release-on-request` | a person asks for a version to be released; the agent starts it, follows it and reports |
+| `release-reviewer` | a release waits for approval and a second opinion is wanted |
+| `explain-a-rollback` | a release was taken back and someone asks what happened |
 
 An agent does only what a person's grant names, on the services it names, until it expires, and always says why: start a release, pause, resume, roll back, run a drill, review, or attach a repository's services. It can never approve, end a wait early, add a machine or change a grant. Every request, allowed or refused, is in the ledger.
 

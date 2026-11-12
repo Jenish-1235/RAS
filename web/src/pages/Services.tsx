@@ -2,49 +2,89 @@ import { useState } from "react";
 import { ArrowLeft, GitBranch, Search } from "lucide-react";
 import { call, type Service, type State } from "../lib/api";
 import { ago, list, plural, short, span, took } from "../lib/format";
-import { Button, Empty, Field, Figure, Light, Panel, PanelHead, Tip } from "../components/ui";
+import { Button, cx, Empty, Field, Figure, Light, Panel, PanelHead, Tip } from "../components/ui";
 import { Bars, Lines, Ring, type Series } from "../components/charts";
 import { ReleaseRow } from "../components/flight";
 
 const healthMood = (s: Service) => (!s.health || s.health.state === "quiet" ? "past" : s.health.state === "healthy" ? "live" : s.health.state === "burning" ? "waiting" : "stopped");
 
-export function Services({ state }: { state: State }) {
+// Services is the system as its teams made it: every service under the
+// project it is built from. A stage picked at the top narrows the page to
+// what runs there, and each service then says which version that is.
+export function Services({ state, on }: { state: State; on: string }) {
   const [find, setFind] = useState("");
-  const shown = state.services.filter((s) => !find || s.name.includes(find.toLowerCase()) || (s.origin?.path || "").includes(find.toLowerCase()));
-  const healthy = state.services.filter((s) => s.health?.state === "healthy").length;
-  const behind = state.services.filter((s) => s.live.some((tag) => tag && tag !== s.latest)).length;
+  const stages = state.services.reduce<string[]>((longest, s) => (s.path.length > longest.length ? s.path.map((st) => st.name) : longest), []);
+  for (const s of state.services) for (const st of s.path) if (!stages.includes(st.name)) stages.push(st.name);
+  const stage = stages.includes(on) ? on : "";
+  const typed = find.toLowerCase();
+  const there = state.services.filter((s) => !stage || s.path.some((st) => st.name === stage));
+  const shown = there.filter((s) => !typed || s.name.includes(typed) || (s.origin?.path || "").toLowerCase().includes(typed));
+  const tagOn = (s: Service) => s.live[s.path.findIndex((st) => st.name === stage)];
+  const behind = there.filter((s) => (stage ? tagOn(s) && tagOn(s) !== s.latest : s.live.some((tag) => tag && tag !== s.latest))).length;
+  const idle = stage ? there.filter((s) => !tagOn(s)).length : 0;
+  const groups = new Map<string, Service[]>();
+  for (const s of shown) {
+    const project = s.origin?.path || "set up by hand";
+    groups.set(project, [...(groups.get(project) || []), s]);
+  }
   return (
-    <div className="grid gap-5">
-      <header className="animate-rise flex flex-wrap items-end gap-6 pt-2">
-        <div>
-          <h1 className="text-[40px] leading-[1.1] font-medium tracking-[-0.035em]">{plural(state.services.length, "service")} run here.</h1>
-          <p className="mt-3 text-ash">{healthy} healthy{behind ? `, ${behind} with a stage behind its newest version` : ", every stage on its newest version"}.</p>
-        </div>
-        <div className="ml-auto relative w-[280px]"><Search size={14} className="absolute left-3 top-2.5 text-smoke" /><Field value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a service or a project" className="pl-8" /></div>
+    <div className="grid gap-9">
+      <header className="animate-rise pt-6">
+        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{plural(there.length, "service runs", "services run")} {stage ? `on ${stage}` : "here"}.</h1>
+        <p className="mt-5 text-ash">{behind === 0 ? `${stage ? "All" : "Every stage is"} on ${stage ? "their" : "its"} newest version` : `${behind} ${stage ? "behind their newest version" : "with a stage behind its newest version"}`}{idle > 0 && `, ${idle} not started there yet`}.</p>
       </header>
-      <Panel>
-        <div className="grid grid-cols-[minmax(160px,1.2fr)_minmax(150px,1fr)_minmax(120px,0.8fr)_90px_90px_90px] gap-5 px-5 h-10 items-center border-b border-edge label">
-          <span>Service</span><span>Stages</span><span>Newest version</span><span className="text-right">Succeeding</span><span className="text-right">p95</span><span className="text-right">Requests</span>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex rounded-xl border border-edge p-1">
+          {["", ...stages].map((name) => (
+            <a key={name} href={name ? `#/services?on=${encodeURIComponent(name)}` : "#/services"} className={cx("h-8 px-3.5 grid place-items-center rounded-lg text-[13px] transition", name === stage ? "bg-chalk text-ink font-medium" : "text-ash hover:text-chalk")}>{name || "Everywhere"}</a>
+          ))}
         </div>
-        {shown.length === 0 && <Empty>No service is called that.</Empty>}
-        {shown.map((s) => (
-          <a key={s.name} href={`#/services/${s.name}`} className="grid grid-cols-[minmax(160px,1.2fr)_minmax(150px,1fr)_minmax(120px,0.8fr)_90px_90px_90px] gap-5 px-5 h-[54px] items-center border-b border-edge last:border-0 row-hover">
-            <span className="min-w-0 flex items-center gap-3">
-              <Light mood={healthMood(s)} size={7} />
-              <span className="min-w-0"><span className="block truncate font-medium text-[13.5px]">{s.name}</span><span className="block truncate label">{s.origin?.path || s.owner || "in the settings"}</span></span>
-            </span>
-            <span className="flex items-center gap-1.5">{s.path.map((st, i) => {
-              const tag = s.live[i], newest = tag && tag === s.latest;
-              return <Tip key={st.name} text={tag ? `${st.name} runs ${short(tag)}` : `Nothing runs on ${st.name}`}><span className="h-6 px-2 rounded-md border text-[11px] font-mono grid place-items-center" style={tag ? { borderColor: newest ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.14)", color: newest ? "#fff" : "var(--color-smoke)", background: newest ? "rgba(255,255,255,0.06)" : "transparent" } : { borderColor: "rgba(255,255,255,0.08)", color: "var(--color-dust)", borderStyle: "dashed" }}>{st.name}</span></Tip>;
-            })}</span>
-            <span className="tag truncate">{s.waiting ? <span className="text-wait">{short(s.waiting)} waits</span> : s.latest ? short(s.latest) : "none yet"}</span>
-            <span className="text-right num">{s.health ? `${s.health.availability.toFixed(2)}%` : "—"}</span>
-            <span className="text-right num text-ash">{s.health?.requests ? `${s.health.p95.toFixed(1)} ms` : "—"}</span>
-            <span className="text-right num text-ash">{s.health ? s.health.requests.toLocaleString() : "—"}</span>
-          </a>
+        <div className="relative w-[240px] ml-auto"><Search size={14} className="absolute left-3 top-2.5 text-smoke" /><Field value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a service" className="pl-8" /></div>
+      </div>
+
+      {shown.length === 0 && <Empty>No service is called that.</Empty>}
+      <div className="grid gap-9">
+        {[...groups].map(([project, services]) => (
+          <section key={project}>
+            <div className="flex items-baseline gap-3 mb-3">
+              <h2 className="text-[15px] font-medium flex items-center gap-2">{project !== "set up by hand" && <GitBranch size={13} className="text-smoke" />}{project}</h2>
+              <span className="label">{plural(services.length, "service")}</span>
+            </div>
+            <div className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(230px,1fr))]">
+              {services.map((s) => <Tile key={s.name} service={s} stage={stage} />)}
+            </div>
+          </section>
         ))}
-      </Panel>
+      </div>
     </div>
+  );
+}
+
+// Tile is one service, said as briefly as it can be: its name, how it is
+// doing, and either where it stands on every stage or what runs on the
+// one that was picked.
+function Tile({ service: s, stage }: { service: Service; stage: string }) {
+  const i = s.path.findIndex((st) => st.name === stage);
+  const tag = i >= 0 ? s.live[i] : undefined;
+  return (
+    <a href={`#/services/${s.name}`} className="group rounded-xl border border-edge bg-white/[0.015] px-4 py-3.5 transition hover:border-white/25 hover:bg-white/[0.04]">
+      <span className="flex items-center gap-2.5">
+        <Light mood={s.active ? "moving" : healthMood(s)} pulse={Boolean(s.active)} size={7} />
+        <span className="truncate text-[14px] font-medium">{s.name}</span>
+        {s.waiting && <span className="ml-auto text-[11px] text-wait whitespace-nowrap">waits</span>}
+      </span>
+      {stage ? (
+        <span className="mt-2.5 block font-mono text-[12px] truncate" style={{ color: !tag ? "var(--color-dust)" : tag === s.latest ? "var(--color-ash)" : "var(--color-wait)" }}>{tag ? `${short(tag)}${tag === s.latest ? "" : ", behind"}` : "not started here"}</span>
+      ) : (
+        <span className="mt-3 flex items-center gap-1.5">
+          {s.path.map((st, j) => {
+            const live = s.live[j], newest = live && live === s.latest;
+            return <Tip key={st.name} text={live ? `${st.name} runs ${short(live)}${newest ? "" : ", behind the newest"}` : `Nothing runs on ${st.name}`}><span className="h-[5px] flex-1 max-w-9 rounded-full" style={live ? { background: newest ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.28)" } : { border: "1px solid rgba(255,255,255,0.18)" }} /></Tip>;
+          })}
+        </span>
+      )}
+    </a>
   );
 }
 

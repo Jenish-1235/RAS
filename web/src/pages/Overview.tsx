@@ -14,21 +14,28 @@ const DAY = 86400e3;
 export function Overview({ state, refresh }: { state: State; refresh: () => void }) {
   const at = Date.parse(state.at);
   const under = state.releases.filter((r) => mood(r) === "waiting" || mood(r) === "moving" || r.status === "rolling-back");
+  const waiting = under.filter((r) => mood(r) === "waiting").length, moving = under.length - waiting;
   const built = state.services.filter((s) => s.waiting);
   const last = state.releases.find((r) => r.finishedAt);
   const recent = state.releases.filter((r) => at - Date.parse(r.startedAt) < 14 * DAY);
   const back = recent.filter((r) => r.status === "rolled-back").length;
   return (
     <div className="grid gap-10">
-      <header className="animate-rise pt-6">
-        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{state.headline}</h1>
-        {last && (
-          <a href={`#/releases/${last.id}`} className="mt-5 inline-flex items-center gap-2 text-ash hover:text-chalk transition">
-            <Light mood={mood(last)} size={7} />
-            {last.service} {last.status === "completed" ? "went live" : last.status === "rolled-back" ? "was taken back" : "was replaced"} {ago(last.finishedAt!, at)}
-            <ArrowUpRight size={14} />
-          </a>
-        )}
+      <header className="animate-rise pt-6 flex flex-wrap items-end gap-x-16 gap-y-8">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{state.headline}</h1>
+          {last && (
+            <a href={`#/releases/${last.id}`} className="mt-5 inline-flex items-center gap-2 text-ash hover:text-chalk transition">
+              <Light mood={mood(last)} size={7} />
+              {last.service} {last.status === "completed" ? "went live" : last.status === "rolled-back" ? "was taken back" : "was replaced"} {ago(last.finishedAt!, at)}
+              <ArrowUpRight size={14} />
+            </a>
+          )}
+        </div>
+        <a href="#/releases" className="flex gap-12 pb-1">
+          <Count value={moving} label="moving now" color={moving ? "#fff" : undefined} pulse={moving > 0} />
+          <Count value={waiting} label="waiting for a person" color={waiting ? "var(--color-wait)" : undefined} pulse={waiting > 0} />
+        </a>
       </header>
 
       <AnimatePresence initial={false}>{under.map((r) => <Runway key={r.id} release={r} refresh={refresh} />)}</AnimatePresence>
@@ -44,6 +51,16 @@ export function Overview({ state, refresh }: { state: State; refresh: () => void
   );
 }
 
+// Count is one number that matters right now, and what it counts.
+function Count({ value, label, color, pulse }: { value: number; label: string; color?: string; pulse?: boolean }) {
+  return (
+    <span className="grid">
+      <span className="text-[52px] leading-none font-medium tracking-[-0.045em]" style={{ color: color || "var(--color-dust)", textShadow: pulse ? `0 0 28px ${color}` : undefined }}><Figure value={value} /></span>
+      <span className="mt-2 text-[13px] text-smoke whitespace-nowrap">{label}</span>
+    </span>
+  );
+}
+
 // Path is the platform in one picture: the stages a version goes through,
 // in order, and for each how many services it runs and whether they are
 // on their newest version. A release under way is a light travelling into
@@ -51,7 +68,8 @@ export function Overview({ state, refresh }: { state: State; refresh: () => void
 function Path({ state, under }: { state: State; under: Release[] }) {
   const stages = state.services.reduce<string[]>((longest, s) => (s.path.length > longest.length ? s.path.map((st) => st.name) : longest), []);
   for (const s of state.services) for (const st of s.path) if (!stages.includes(st.name)) stages.push(st.name);
-  const entering = (name: string) => under.filter((r) => r.stages.find((st) => st.status === "progressing" || (st.status === "pending" && mood(r) === "waiting"))?.name === name);
+  // A release under way is entering the first stage it has not finished.
+  const entering = (name: string) => under.filter((r) => r.status !== "rolling-back" && r.stages.find((st) => st.status !== "completed")?.name === name);
   return (
     <Panel className="dots px-6 py-10 overflow-x-auto">
       <div className="grid min-w-[640px]" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}>
@@ -63,7 +81,7 @@ function Path({ state, under }: { state: State; under: Release[] }) {
           const machines = state.targets.filter((t) => targets.includes(t.name)).flatMap((t) => t.hosts || []);
           const arriving = entering(name), waits = arriving.some((r) => mood(r) === "waiting"), moves = arriving.some((r) => mood(r) !== "waiting");
           return (
-            <a key={name} href="#/services" className="group relative grid justify-items-center text-center">
+            <a key={name} href={`#/services?on=${encodeURIComponent(name)}`} className="group relative grid justify-items-center text-center">
               {/* the track into this stage and out of it */}
               {i > 0 && (
                 <span className="absolute top-[66px] left-0 right-[calc(50%+72px)] h-px bg-white/20 overflow-visible">

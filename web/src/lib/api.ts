@@ -98,9 +98,14 @@ export function useVerified() {
   return check;
 }
 
-// useRoute is the page the address names: #/releases/r-0042.
-export function useRoute(): [string, string | undefined] {
-  const read = () => { const [, page = "overview", id] = location.hash.split("/"); return [page, id && decodeURIComponent(id)] as [string, string | undefined]; };
+// useRoute is the page the address names, and what it narrows the page
+// to: #/releases/r-0042, #/services?on=canary.
+export function useRoute(): [string, string | undefined, URLSearchParams] {
+  const read = () => {
+    const [path, query = ""] = location.hash.split("?");
+    const [, page = "overview", id] = path.split("/");
+    return [page, id && decodeURIComponent(id), new URLSearchParams(query)] as [string, string | undefined, URLSearchParams];
+  };
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const change = () => { setRoute(read()); scrollTo(0, 0); };

@@ -93,6 +93,9 @@ func TestARunOnTheProtectedDefaultBranchChecksBuildsPushesAndHandsOver(t *testin
 	if needs := release["needs"].([]any); len(needs) != 1 || needs[0] != "checkout build" {
 		t.Fatalf("the release needs %v, want its own build", needs)
 	}
+	if text := script(release); !strings.Contains(text, `sha256sum < /tmp/ras`) || !strings.Contains(text, `/cli/SHA256SUMS`) {
+		t.Fatalf("the release job runs\n%s\nwant the ras program checked against its checksum before it runs", text)
+	}
 	if text := script(release); !strings.Contains(text, `ras release -service 'checkout' -image "$(cat image-checkout.txt)" -part migrate="$(cat image-checkout-migrate.txt)" -wait`) {
 		t.Fatalf("the release runs:\n%s\nwant the image and its migration handed over by digest", text)
 	}

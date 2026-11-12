@@ -216,7 +216,10 @@ func (u unit) handOver() job {
 		"id_tokens": job{"RAS_ID_TOKEN": job{"aud": u.run.RAS}},
 		"script": []string{
 			`case "$(uname -m)" in aarch64) arch=arm64 ;; *) arch=amd64 ;; esac`,
-			`wget -q -O /usr/local/bin/ras "$RAS_URL/cli/ras-linux-$arch" && chmod +x /usr/local/bin/ras`,
+			`wget -q -O /tmp/ras "$RAS_URL/cli/ras-linux-$arch"`,
+			`want=$(wget -q -O - "$RAS_URL/cli/SHA256SUMS" | awk -v file="ras-linux-$arch" '$2 == file { print $1 }')`,
+			`[ -n "$want" ] && [ "$(sha256sum < /tmp/ras | cut -d' ' -f1)" = "$want" ] || { echo "the ras program that was fetched does not match its checksum" >&2; exit 1; }`,
+			`install -m 755 /tmp/ras /usr/local/bin/ras`,
 			release + " -wait",
 		},
 	}

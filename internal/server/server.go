@@ -202,6 +202,9 @@ func (s *Server) format(r *http.Request, _ policy.Actor) (any, error) {
 // upload takes a build. Its body is the build itself, not JSON, so it has
 // its own size limit and its own deadline: a build over a slow link can
 // take minutes, and the server's usual read timeout would cut it off.
+// uploadTime is how long a build has to arrive.
+const uploadTime = 10 * time.Minute
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	actor, refusal, ok := s.who(r)
 	if !ok {
@@ -212,8 +215,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		s.failWith(w, err)
 		return
 	}
-	// Not every connection can move its deadline; one that can't keeps the usual timeout.
-	_ = http.NewResponseController(w).SetReadDeadline(s.now().Add(10 * time.Minute))
+	// Not every connection can move its deadline; one that can't keeps the
+	// usual timeout. The answer is written after the build is read, so the
+	// time to write it moves too.
+	control := http.NewResponseController(w)
+	_ = control.SetReadDeadline(s.now().Add(uploadTime))
+	_ = control.SetWriteDeadline(s.now().Add(uploadTime + time.Minute))
 	sum, size, err := s.builds.Put(http.MaxBytesReader(w, r.Body, maxBuild+1), maxBuild)
 	if err != nil {
 		s.Fail(w, http.StatusBadRequest, "invalid", "RAS couldn't take that build: "+err.Error()+".")

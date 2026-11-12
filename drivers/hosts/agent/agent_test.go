@@ -305,6 +305,7 @@ type box struct {
 	replaced int
 	jobs     []string // the images of the jobs that were run to their end
 	removed  int
+	restarts int // how often the running container was restarted
 }
 
 func (b *box) Remove(context.Context, string) error {
@@ -315,7 +316,7 @@ func (b *box) Remove(context.Context, string) error {
 }
 
 // Finish runs a job: one whose image name starts with "ok" succeeds.
-func (b *box) Finish(_ context.Context, _, _, image string, _ hosts.Container) error {
+func (b *box) Finish(_ context.Context, _, _, _, image string, _ hosts.Container) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.jobs = append(b.jobs, image)
@@ -332,10 +333,10 @@ func (b *box) Running(context.Context, string) (string, string, error) {
 }
 
 // Up says the container has stayed up when its image name starts with "ok".
-func (b *box) Up(context.Context, string) (bool, error) {
+func (b *box) Up(context.Context, string) (bool, int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return strings.HasPrefix(b.running, "ok"), nil
+	return strings.HasPrefix(b.running, "ok"), b.restarts, nil
 }
 
 func (b *box) Pull(_ context.Context, image string) error {
@@ -776,6 +777,15 @@ func TestAServiceWithNoPortIsHealthyWhileItsContainerStaysUp(t *testing.T) {
 	b.running = "ok/worker"
 	if !a.probe(context.Background(), "worker", worker).ok {
 		t.Fatal("a worker whose container stays up was reported as unhealthy")
+	}
+	// Docker restarted it once: that look fails, and the next, with no
+	// restart since, doesn't.
+	b.restarts = 1
+	if a.probe(context.Background(), "worker", worker).ok {
+		t.Fatal("a worker that had just restarted was reported as healthy")
+	}
+	if !a.probe(context.Background(), "worker", worker).ok {
+		t.Fatal("a worker that restarted once is still reported as unhealthy, long after")
 	}
 	// Docker keeps restarting it: it runs for moments, and isn't up.
 	b.running = "crashing/worker"

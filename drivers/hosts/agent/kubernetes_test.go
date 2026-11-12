@@ -144,12 +144,12 @@ func TestOnAClusterAJobThatFailsSaysWhatItPrintedAndAMissingSecretIsNeverMade(t 
 	k := &Kubernetes{API: api.URL}
 	image := "registry.example.com/shop/migrate@sha256:" + strings.Repeat("b", 64)
 
-	err := k.Finish(context.Background(), "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"})
+	err := k.Finish(context.Background(), "r-0001/staging/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"})
 	if err == nil || !strings.Contains(err.Error(), `column "total" already exists`) {
 		t.Fatalf("got %v, want the job's own last words", err)
 	}
 	fake.jobEnds = "succeeded"
-	if err := k.Finish(context.Background(), "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}); err != nil {
+	if err := k.Finish(context.Background(), "r-0002/staging/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}); err != nil {
 		t.Fatalf("a job that ended well was reported as %v", err)
 	}
 
@@ -163,5 +163,95 @@ func TestOnAClusterAJobThatFailsSaysWhatItPrintedAndAMissingSecretIsNeverMade(t 
 	}
 	if err := k.Replace(context.Background(), "9lives", image, "rev1", hosts.Container{Network: "ras-7"}); err == nil {
 		t.Fatal("a name a cluster can't use was accepted")
+	}
+}
+
+// rolling is a pretend Kubernetes API for one Deployment that is part way
+// through its rollout: the version before still has a pod, in a crash loop,
+// and the new one comes up on the second look.
+type rolling struct {
+	mu     sync.Mutex
+	looked int
+	jobs   []string
+}
+
+func (c *rolling) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	answer := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	status := map[string]any{"observedGeneration": 2, "replicas": 2, "updatedReplicas": 1, "availableReplicas": 1}
+	switch {
+	case r.Method != http.MethodGet:
+		if strings.Contains(r.URL.Path, "/jobs/") {
+			c.jobs = append(c.jobs, r.URL.Path)
+		}
+		answer(map[string]any{})
+	case strings.HasSuffix(r.URL.Path, "/deployments/shop"), strings.HasSuffix(r.URL.Path, "/deployments"):
+		if c.looked++; c.looked > 1 {
+			status = map[string]any{"observedGeneration": 2, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
+		}
+		d := map[string]any{"metadata": map[string]any{"name": "shop", "namespace": "ras-7", "generation": 2, "annotations": map[string]string{"ras.version": "new", "ras.revision": "r2", "ras.shape": "2"}}, "status": status}
+		if strings.HasSuffix(r.URL.Path, "/deployments") {
+			answer(map[string]any{"items": []any{d}})
+		} else {
+			answer(d)
+		}
+	case strings.HasSuffix(r.URL.Path, "/pods"):
+		old := map[string]any{"metadata": map[string]any{"name": "shop-old", "annotations": map[string]string{"ras.revision": "r1"}},
+			"spec":   map[string]any{"containers": []any{map[string]any{"image": "old"}}},
+			"status": map[string]any{"containerStatuses": []any{map[string]any{"state": map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff", "message": "the old version"}}}}}}
+		answer(map[string]any{"items": []any{old}})
+	case strings.Contains(r.URL.Path, "/jobs/"):
+		answer(map[string]any{"status": map[string]any{"succeeded": 1}})
+	default:
+		answer(map[string]any{"items": []any{}})
+	}
+}
+
+func TestOnAClusterOnlyTheNewVersionsPodsSayWhetherItIsReady(t *testing.T) {
+	api := httptest.NewServer(&rolling{})
+	defer api.Close()
+	k := &Kubernetes{API: api.URL}
+	// The version before crash-loops on its way out; that is not this one failing.
+	if err := k.ready(context.Background(), "shop", "ras-7", "new", "r2"); err != nil {
+		t.Fatalf("got %v, want the new version ready once its rollout ends", err)
+	}
+}
+
+func TestOnAClusterAVersionRunsOnlyOnceItsRolloutHasEnded(t *testing.T) {
+	api := httptest.NewServer(&rolling{})
+	defer api.Close()
+	k := &Kubernetes{API: api.URL}
+	if version, _, err := k.Running(context.Background(), "shop"); err != nil || version != "" {
+		t.Fatalf("part way through its rollout it runs %q, %v; want nothing yet", version, err)
+	}
+	if version, _, err := k.Running(context.Background(), "shop"); err != nil || version != "new" {
+		t.Fatalf("once rolled out it runs %q, %v; want the version stated", version, err)
+	}
+}
+
+func TestOnAClusterTheSameRunOfAJobIsOneJob(t *testing.T) {
+	fake := &rolling{}
+	api := httptest.NewServer(fake)
+	defer api.Close()
+	k := &Kubernetes{API: api.URL}
+	image := "registry.example.com/shop/migrate@sha256:" + strings.Repeat("c", 64)
+	for _, id := range []string{"r-0001/staging/0", "r-0001/staging/0", "r-0002/staging/0"} {
+		if err := k.Finish(context.Background(), id, "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(fake.jobs) != 3 || fake.jobs[0] != fake.jobs[1] || fake.jobs[1] == fake.jobs[2] {
+		t.Fatalf("stated %v, want the same run under one name and another run under another", fake.jobs)
+	}
+}
+
+func TestTheClusterAgentMayNotListSecrets(t *testing.T) {
+	manifest := string(hosts.ClusterManifest("https://ras.example.com"))
+	rules := manifest[strings.Index(manifest, "rules:"):strings.Index(manifest, "kind: ClusterRoleBinding")]
+	for _, rule := range strings.Split(rules, "- apiGroups") {
+		if strings.Contains(rule, "[secrets]") && strings.Contains(rule, "list") {
+			t.Fatalf("the agent may list every Secret in the cluster:\n%s", rule)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,19 +85,21 @@ func (Docker) Running(ctx context.Context, service string) (version, revision st
 // Up reports whether the service's container is running and has stayed up
 // since it was started. One that Docker keeps restarting is not up, even
 // in the moments it runs.
-func (Docker) Up(ctx context.Context, service string) (bool, error) {
+func (Docker) Up(ctx context.Context, service string) (bool, int, error) {
 	name, err := containerName(service)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	out, err := docker(ctx, 30*time.Second, "inspect", "--format", `{{.State.Running}} {{.RestartCount}}`, name)
 	if err != nil {
 		if strings.Contains(err.Error(), "No such") {
-			return false, nil
+			return false, 0, nil
 		}
-		return false, err
+		return false, 0, err
 	}
-	return out == "true 0", nil
+	running, count, _ := strings.Cut(out, " ")
+	restarts, err := strconv.Atoi(count)
+	return running == "true", restarts, err
 }
 
 // Pull fetches an image. The registry login is the host's own.
@@ -159,25 +163,43 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 
 // Finish runs the service's job from image to its end, in a container that
 // is removed afterwards. It gets the service's settings file, folders and
-// network, and no ports.
-func (d Docker) Finish(ctx context.Context, service, job, image string, how hosts.Container) error {
-	name, err := containerName(service + "-" + job)
-	if err != nil {
-		return err
+// network, and no ports. The container is named after the run RAS ordered:
+// the same run ordered again, after the agent started again, is waited for
+// and never started twice, and the name can't be a service's. A run that
+// passes the time limit is stopped; one whose agent is stopping is left
+// to finish, for the agent that starts next to wait for.
+func (d Docker) Finish(ctx context.Context, id, service, job, image string, how hosts.Container) error {
+	if !plainName.MatchString(service) || !plainName.MatchString(job) {
+		return fmt.Errorf("the %q job of %q can't name a container", job, service)
 	}
 	if !hosts.IsImage(image) {
 		return fmt.Errorf("%q is not an image pinned by its digest", image)
+	}
+	run := sha256.Sum256([]byte(id))
+	// RAS gives no name with a dot in it, so this is no service's "ras-<name>".
+	name := "ras-job." + service + "." + job + "." + hex.EncodeToString(run[:4])
+	if _, err := docker(ctx, 30*time.Second, "inspect", "--format", "{{.State.Status}}", name); err == nil {
+		code, err := docker(ctx, jobLimit, "wait", name)
+		switch {
+		case err != nil:
+			return fmt.Errorf("the %s job ran while the agent was away, and how it ended can't be told: %w", job, err)
+		case code != "0":
+			return fmt.Errorf("the %s job ran while the agent was away and ended with %s", job, code)
+		}
+		return nil
+	} else if !strings.Contains(err.Error(), "No such") {
+		return err
 	}
 	settings, done, err := d.surroundings(ctx, service, how)
 	if err != nil {
 		return err
 	}
 	defer done()
-	// One left over from a run that was cut short would keep its name.
-	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !strings.Contains(err.Error(), "No such") {
-		return err
-	}
 	_, err = docker(ctx, jobLimit, append(append([]string{"run", "--rm", "--name", name}, settings...), image)...)
+	if err != nil && ctx.Err() == nil {
+		// Over its time, or docker was cut off: what still runs is stopped.
+		_, _ = docker(context.WithoutCancel(ctx), time.Minute, "rm", "--force", name)
+	}
 	return err
 }
 
@@ -375,6 +397,10 @@ func kept(file string, generate bool) (string, error) {
 	return "", fmt.Errorf("%s couldn't be read back after it was made", file)
 }
 
+// plainName is a name RAS gives a service or a job: lower-case letters,
+// digits and dashes.
+var plainName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
 func containerName(service string) (string, error) {
 	if !serviceName.MatchString(service) {
 		return "", fmt.Errorf("%q can't be a container's name", service)
@@ -387,9 +413,26 @@ func containerName(service string) (string, error) {
 func docker(ctx context.Context, limit time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	// A job can print for its whole run; only its end is ever read.
+	out := &tail{max: 64 << 10}
+	command := exec.CommandContext(ctx, "docker", args...)
+	command.Stdout, command.Stderr = out, out
+	if err := command.Run(); err != nil {
+		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(string(out.kept)))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(out.kept)), nil
+}
+
+// tail keeps the last max bytes written to it.
+type tail struct {
+	kept []byte
+	max  int
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.kept = append(t.kept, p...)
+	if over := len(t.kept) - t.max; over > 0 {
+		t.kept = append(t.kept[:0], t.kept[over:]...)
+	}
+	return len(p), nil
 }

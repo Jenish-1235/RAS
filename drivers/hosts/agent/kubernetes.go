@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -93,6 +94,9 @@ type Kubernetes struct {
 	client *http.Client
 	mu     sync.Mutex
 	homes  map[string]string // the namespace each service was last found in
+	// keeping is held while a project's Secret is read and written: two of
+	// its services may make the same secret at once, and must agree on it.
+	keeping sync.Mutex
 }
 
 // failure is the cluster's API saying no.
@@ -171,12 +175,16 @@ func (k *Kubernetes) apply(ctx context.Context, path string, object map[string]a
 
 type object struct {
 	Metadata struct {
-		Name        string
-		Namespace   string
-		Generation  int64
-		Annotations map[string]string
+		Name              string
+		Namespace         string
+		Generation        int64
+		Annotations       map[string]string
+		DeletionTimestamp string
 	}
-	Data   map[string]string
+	Data map[string]string
+	Spec struct {
+		Containers []struct{ Image string }
+	}
 	Status struct {
 		ObservedGeneration int64
 		Replicas           int
@@ -219,7 +227,7 @@ func (k *Kubernetes) deployment(ctx context.Context, service string) (object, bo
 // it runs it, or "" when it has none that is ready.
 func (k *Kubernetes) Running(ctx context.Context, service string) (version, revision string, err error) {
 	d, found, err := k.deployment(ctx, service)
-	if err != nil || !found || d.Status.AvailableReplicas < 1 {
+	if err != nil || !found || !rolledOut(d) {
 		return "", "", err
 	}
 	if d.Metadata.Annotations[shapeLabel] != shape {
@@ -229,23 +237,22 @@ func (k *Kubernetes) Running(ctx context.Context, service string) (version, revi
 }
 
 // Up reports whether the service's pods are ready and have stayed up.
-func (k *Kubernetes) Up(ctx context.Context, service string) (bool, error) {
+func (k *Kubernetes) Up(ctx context.Context, service string) (bool, int, error) {
 	d, found, err := k.deployment(ctx, service)
 	if err != nil || !found || d.Status.AvailableReplicas < 1 {
-		return false, err
+		return false, 0, err
 	}
 	pods, err := k.pods(ctx, d.Metadata.Namespace, serviceLabel+"="+service)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
+	restarts := 0
 	for _, pod := range pods {
 		for _, c := range pod.Status.ContainerStatuses {
-			if c.RestartCount > 0 {
-				return false, nil
-			}
+			restarts += c.RestartCount
 		}
 	}
-	return true, nil
+	return true, restarts, nil
 }
 
 func (k *Kubernetes) pods(ctx context.Context, ns, selector string) ([]object, error) {
@@ -342,7 +349,7 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 	if err := k.known(ctx, service, ns, labels, ports, how.Aliases); err != nil {
 		return err
 	}
-	return k.ready(ctx, service, ns)
+	return k.ready(ctx, service, ns, image, revision)
 }
 
 // surroundings makes sure the service's namespace is there, with the
@@ -373,6 +380,8 @@ func (k *Kubernetes) surroundings(ctx context.Context, service string, how hosts
 	if len(how.Secrets) == 0 {
 		return ns, nil
 	}
+	k.keeping.Lock()
+	defer k.keeping.Unlock()
 	path := "/api/v1/namespaces/" + ns + "/secrets/" + secretsName
 	var kept object
 	err := k.do(ctx, http.MethodGet, path, "", nil, &kept)
@@ -539,16 +548,25 @@ func (k *Kubernetes) known(ctx context.Context, service, ns string, labels map[s
 	return nil
 }
 
+// rolledOut reports whether a Deployment runs what was last stated of it:
+// every copy is of that statement, and one answers. Until then the version
+// it names isn't the one serving.
+func rolledOut(d object) bool {
+	s := d.Status
+	return s.ObservedGeneration >= d.Metadata.Generation && s.UpdatedReplicas >= 1 && s.AvailableReplicas >= 1 && s.Replicas == s.UpdatedReplicas
+}
+
 // ready waits until the cluster runs the Deployment as it was last stated,
-// and says why when a pod can't start.
-func (k *Kubernetes) ready(ctx context.Context, service, ns string) error {
+// and says why when a pod of that version can't start. Pods of the version
+// before, still on their way out, say nothing about this one.
+func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision string) error {
 	deadline := time.Now().Add(rolloutLimit)
 	for {
 		var d object
 		if err := k.do(ctx, http.MethodGet, "/apis/apps/v1/namespaces/"+ns+"/deployments/"+service, "", nil, &d); err != nil {
 			return err
 		}
-		if s := d.Status; s.ObservedGeneration >= d.Metadata.Generation && s.UpdatedReplicas >= 1 && s.AvailableReplicas >= 1 && s.Replicas == s.UpdatedReplicas {
+		if rolledOut(d) {
 			return nil
 		}
 		pods, err := k.pods(ctx, ns, serviceLabel+"="+service)
@@ -556,6 +574,9 @@ func (k *Kubernetes) ready(ctx context.Context, service, ns string) error {
 			return err
 		}
 		for _, pod := range pods {
+			if pod.Metadata.DeletionTimestamp != "" || pod.Metadata.Annotations[revisionLabel] != revision || len(pod.Spec.Containers) == 0 || pod.Spec.Containers[0].Image != image {
+				continue
+			}
 			for _, c := range pod.Status.ContainerStatuses {
 				if w := c.State.Waiting; w != nil && slices.Contains([]string{"ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CrashLoopBackOff", "CreateContainerConfigError", "CreateContainerError"}, w.Reason) {
 					return fmt.Errorf("its pod can't start: %s: %s", w.Reason, strings.TrimSpace(w.Message))
@@ -576,7 +597,7 @@ func (k *Kubernetes) ready(ctx context.Context, service, ns string) error {
 // Finish runs the service's job from image to its end as a Job in the
 // service's namespace, with the service's settings and secrets and no
 // name to be reached by, and fails with what it last printed when it does.
-func (k *Kubernetes) Finish(ctx context.Context, service, job, image string, how hosts.Container) error {
+func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string, how hosts.Container) error {
 	if !hosts.IsImage(image) {
 		return fmt.Errorf("%q is not an image pinned by its digest", image)
 	}
@@ -588,11 +609,11 @@ func (k *Kubernetes) Finish(ctx context.Context, service, job, image string, how
 	if err != nil {
 		return err
 	}
-	suffix := make([]byte, 4)
-	if _, err := rand.Read(suffix); err != nil {
-		return err
-	}
-	name := fmt.Sprintf("%.24s-%.24s-%s", service, job, hex.EncodeToString(suffix))
+	// The Job is named after the run RAS ordered, so the same run ordered
+	// again, after the agent started again, finds it instead of starting a
+	// second copy beside it.
+	run := sha256.Sum256([]byte(id))
+	name := fmt.Sprintf("%.24s-%.24s-%s", service, job, hex.EncodeToString(run[:4]))
 	pod := map[string]any{"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 		"initContainers": []any{map[string]any{"name": "settle", "image": settleImage, "command": []string{"sleep", settleSeconds}, "securityContext": locked, "resources": asked}},
 		"containers":     []any{map[string]any{"name": "job", "image": image, "env": env, "securityContext": locked, "resources": asked}}}
@@ -602,7 +623,7 @@ func (k *Kubernetes) Finish(ctx context.Context, service, job, image string, how
 	path := "/apis/batch/v1/namespaces/" + ns + "/jobs/" + name
 	if err := k.apply(ctx, path, map[string]any{
 		"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": name, "labels": map[string]string{"ras.job": service}},
-		"spec": map[string]any{"backoffLimit": 0, "ttlSecondsAfterFinished": 600, "template": map[string]any{"spec": pod}},
+		"spec": map[string]any{"backoffLimit": 0, "activeDeadlineSeconds": int(jobLimit.Seconds()), "ttlSecondsAfterFinished": 600, "template": map[string]any{"spec": pod}},
 	}); err != nil {
 		return err
 	}

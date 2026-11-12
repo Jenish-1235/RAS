@@ -66,7 +66,7 @@ type Containers interface {
 	// "" when it has no container or the container isn't running.
 	Running(ctx context.Context, service string) (version, revision string, err error)
 	// Up reports whether the container runs and has stayed up since it started.
-	Up(ctx context.Context, service string) (bool, error)
+	Up(ctx context.Context, service string) (up bool, restarts int, err error)
 	// Pull fetches an image pinned by its digest.
 	Pull(ctx context.Context, image string) error
 	// Replace stops the service's container, if it has one, and starts one
@@ -112,6 +112,7 @@ type Agent struct {
 	healthOverride string // tests point each pretend host at its own health server
 
 	mu       sync.Mutex
+	restarts map[string]int // how often each service had restarted at its last probe
 	services map[string]*service
 	jobs     map[string]hosts.JobStatus // by job ID: the jobs this host was ordered to run
 	moves    sync.WaitGroup
@@ -123,7 +124,7 @@ func New(url, token, dir string, port int, runner Runner, log *slog.Logger) *Age
 	return &Agent{
 		url: strings.TrimSuffix(url, "/"), token: token, dir: dir, port: port, runner: runner, log: log,
 		client: &http.Client{Timeout: 10 * time.Minute}, StartTimeout: 30 * time.Second,
-		services: map[string]*service{}, jobs: map[string]hosts.JobStatus{},
+		services: map[string]*service{}, jobs: map[string]hosts.JobStatus{}, restarts: map[string]int{},
 	}
 }
 
@@ -548,8 +549,15 @@ func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 	// while it stays up: that is all a host can see of it.
 	if run.Container != nil && run.Health == "" && a.Containers != nil {
 		start := time.Now()
-		up, err := a.Containers.Up(ctx, name)
-		return probe{ok: err == nil && up, ms: float64(time.Since(start).Microseconds()) / 1000}
+		up, restarts, err := a.Containers.Up(ctx, name)
+		// A restart since the last look is one failed probe, not a mark it
+		// carries until it is replaced. A new container counts from zero.
+		a.mu.Lock()
+		before, seen := a.restarts[name]
+		a.restarts[name] = restarts
+		a.mu.Unlock()
+		steady := !seen || restarts <= before
+		return probe{ok: err == nil && up && steady, ms: float64(time.Since(start).Microseconds()) / 1000}
 	}
 	target := a.reach(ctx, name, a.health(run))
 	if address, plain := strings.CutPrefix(target, "tcp://"); plain {

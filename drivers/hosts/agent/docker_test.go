@@ -1,0 +1,75 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Jenish-1235/ras/drivers/hosts"
+)
+
+// fakeDocker puts a docker on the PATH that writes down how it was called
+// and answers as a docker would with no containers, or with one already
+// there when present is set.
+func fakeDocker(t *testing.T, present bool) (calls func() []string) {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	inspect := `echo "Error: No such object" >&2; exit 1`
+	if present {
+		inspect = `echo running`
+	}
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1\" in\n  inspect) " + inspect + ";;\n  wait) echo 0;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() []string {
+		raw, _ := os.ReadFile(log)
+		return strings.Split(strings.TrimSpace(string(raw)), "\n")
+	}
+}
+
+var jobImage = "registry.example.com/api/worker@sha256:" + strings.Repeat("d", 64)
+
+func TestAJobsContainerIsNamedAfterItsRunAndNoServicesName(t *testing.T) {
+	calls := fakeDocker(t, false)
+	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "worker", jobImage, hosts.Container{}); err != nil {
+		t.Fatal(err)
+	}
+	service, _ := containerName("api-worker")
+	for _, call := range calls() {
+		if strings.Contains(call, " "+service+" ") || strings.HasSuffix(call, " "+service) {
+			t.Fatalf("docker was told %q, which touches the container of the service api-worker", call)
+		}
+	}
+	if run := calls()[len(calls())-1]; !strings.HasPrefix(run, "run --rm --name ras-job.api.worker.") {
+		t.Fatalf("the job ran as %q, want a container named after its run", run)
+	}
+}
+
+func TestTheSameRunOfAJobFoundAfterARestartIsWaitedForAndNotStartedAgain(t *testing.T) {
+	calls := fakeDocker(t, true)
+	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "migrate", jobImage, hosts.Container{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range calls() {
+		if strings.HasPrefix(call, "run ") || strings.HasPrefix(call, "rm ") {
+			t.Fatalf("docker was told %q, want the run that is there waited for", call)
+		}
+	}
+	if last := calls()[len(calls())-1]; !strings.HasPrefix(last, "wait ras-job.api.migrate.") {
+		t.Fatalf("the last call was %q, want a wait for the run that is there", last)
+	}
+}
+
+func TestOnlyTheEndOfWhatACommandPrintsIsKept(t *testing.T) {
+	out := &tail{max: 8}
+	_, _ = out.Write([]byte("0123456789"))
+	_, _ = out.Write([]byte("ab"))
+	if string(out.kept) != "456789ab" {
+		t.Fatalf("kept %q, want the last 8 bytes", out.kept)
+	}
+}

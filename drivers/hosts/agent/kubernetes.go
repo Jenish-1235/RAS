@@ -237,23 +237,22 @@ func (k *Kubernetes) Running(ctx context.Context, service string) (version, revi
 }
 
 // Up reports whether the service's pods are ready and have stayed up.
-func (k *Kubernetes) Up(ctx context.Context, service string) (bool, error) {
+func (k *Kubernetes) Up(ctx context.Context, service string) (bool, int, error) {
 	d, found, err := k.deployment(ctx, service)
 	if err != nil || !found || d.Status.AvailableReplicas < 1 {
-		return false, err
+		return false, 0, err
 	}
 	pods, err := k.pods(ctx, d.Metadata.Namespace, serviceLabel+"="+service)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
+	restarts := 0
 	for _, pod := range pods {
 		for _, c := range pod.Status.ContainerStatuses {
-			if c.RestartCount > 0 {
-				return false, nil
-			}
+			restarts += c.RestartCount
 		}
 	}
-	return true, nil
+	return true, restarts, nil
 }
 
 func (k *Kubernetes) pods(ctx context.Context, ns, selector string) ([]object, error) {

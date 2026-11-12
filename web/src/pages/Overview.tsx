@@ -1,93 +1,104 @@
+// The first page answers one question: is anything moving, or waiting for
+// me? It says so in a sentence, shows the path every version takes with
+// how each stage stands, and gives room only to a release under way.
 import { motion, AnimatePresence } from "motion/react";
-import { ArrowUpRight } from "lucide-react";
-import { call, useEvents, type Release, type Service, type State } from "../lib/api";
-import { ago, day, median, mood, short, span, took } from "../lib/format";
-import { Button, Empty, Figure, Light, Panel, PanelHead } from "../components/ui";
-import { Bars, Ring, Spark, type Bar } from "../components/charts";
-import { Acts, Lamps, ReleaseRow, Track, useNow } from "../components/flight";
+import { ArrowUpRight, Hand } from "lucide-react";
+import { call, type Release, type Service, type State } from "../lib/api";
+import { ago, day, list, mood, plural, short } from "../lib/format";
+import { Button, Figure, Light, Panel } from "../components/ui";
+import { Ring } from "../components/charts";
+import { Acts, Track, useNow } from "../components/flight";
 
 const DAY = 86400e3;
 
 export function Overview({ state, refresh }: { state: State; refresh: () => void }) {
   const at = Date.parse(state.at);
-  const waiting = state.releases.filter((r) => mood(r) === "waiting");
-  const moving = state.releases.filter((r) => mood(r) === "moving" || r.status === "rolling-back");
+  const under = state.releases.filter((r) => mood(r) === "waiting" || mood(r) === "moving" || r.status === "rolling-back");
   const built = state.services.filter((s) => s.waiting);
-  const recent = state.releases.filter((r) => r.finishedAt).slice(0, 6);
-
-  // The last fourteen days, a day at a time.
-  const days = Array.from({ length: 14 }, (_, i) => new Date(at - (13 - i) * DAY).toDateString());
-  const on = (r: Release) => days.indexOf(new Date(r.startedAt).toDateString());
-  const count = (test: (r: Release) => boolean) => days.map((_, i) => state.releases.filter((r) => on(r) === i && test(r)).length);
-  const live = count((r) => r.status === "completed"), back = count((r) => r.status === "rolled-back"), other = count((r) => r.status !== "completed" && r.status !== "rolled-back");
-  const total = live.map((n, i) => n + back[i] + other[i]);
-  const bars: Bar[] = days.map((d, i) => ({ label: day(new Date(d).toISOString()), parts: [{ value: live[i], color: "#f4f4f3", name: "went live" }, { value: back[i], color: "var(--color-stop)", name: "rolled back" }, { value: other[i], color: "#3a3a39", name: "replaced or moving" }] }));
-  const ended = state.releases.filter((r) => r.status === "completed" || r.status === "rolled-back");
-  const wentLive = ended.length ? (100 * ended.filter((r) => r.status === "completed").length) / ended.length : 100;
-  const durations = state.releases.filter((r) => r.status === "completed").map(took);
-  const machines = state.targets.flatMap((t) => t.hosts || []);
-
+  const last = state.releases.find((r) => r.finishedAt);
+  const recent = state.releases.filter((r) => at - Date.parse(r.startedAt) < 14 * DAY);
+  const back = recent.filter((r) => r.status === "rolled-back").length;
   return (
-    <div className="grid gap-5">
-      <header className="animate-rise pt-2 pb-1">
-        <h1 className="text-[40px] leading-[1.1] font-medium tracking-[-0.035em] max-w-[18em]">{state.headline}</h1>
-        <p className="mt-3 text-ash">{state.services.length} services{machines.length > 0 && ` on ${machines.length} machines, ${machines.filter((m) => m.online).length} of them online`}. Every change since {day(state.first)} is in the ledger.</p>
+    <div className="grid gap-10">
+      <header className="animate-rise pt-6">
+        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{state.headline}</h1>
+        {last && (
+          <a href={`#/releases/${last.id}`} className="mt-5 inline-flex items-center gap-2 text-ash hover:text-chalk transition">
+            <Light mood={mood(last)} size={7} />
+            {last.service} {last.status === "completed" ? "went live" : last.status === "rolled-back" ? "was taken back" : "was replaced"} {ago(last.finishedAt!, at)}
+            <ArrowUpRight size={14} />
+          </a>
+        )}
       </header>
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        <Stat title="Releases in 14 days" value={total.reduce((a, b) => a + b, 0)} series={total} />
-        <Stat title="Went live" value={wentLive} digits={1} unit="%" series={live.map((n, i) => (n + back[i] ? (100 * n) / (n + back[i]) : 100))} color="var(--color-go)" />
-        <Stat title="Median time to every stage" text={span(median(durations))} series={state.releases.filter((r) => r.status === "completed").slice(0, 20).reverse().map(took)} />
-        <Stat title="Bad versions stopped" value={back.reduce((a, b) => a + b, 0)} series={back} color="var(--color-stop)" />
-      </div>
+      <AnimatePresence initial={false}>{under.map((r) => <Runway key={r.id} release={r} refresh={refresh} />)}</AnimatePresence>
+      {built.map((s) => <Built key={s.name} service={s} refresh={refresh} />)}
 
-      <AnimatePresence initial={false}>
-        {waiting.map((r) => <Runway key={r.id} release={r} refresh={refresh} />)}
-        {moving.map((r) => <Runway key={r.id} release={r} refresh={refresh} />)}
-      </AnimatePresence>
+      <Path state={state} under={under} />
 
-      {built.length > 0 && (
-        <Panel>
-          <PanelHead title="Built, and waiting to be released" note={built.length} />
-          {built.map((s) => <Built key={s.name} service={s} refresh={refresh} />)}
-        </Panel>
-      )}
-
-      <div className="grid xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)] gap-5 items-start">
-        <div className="grid gap-5 min-w-0">
-          <Panel className="dots">
-            <PanelHead title="What runs where" note="a lit lamp is the newest version" right={<a href="#/services" className="label hover:text-chalk inline-flex items-center gap-1">All services <ArrowUpRight size={12} /></a>} />
-            <Lamps services={state.services} />
-          </Panel>
-          <Panel>
-            <PanelHead title="Shipping" note="releases a day, by how they ended" />
-            <div className="p-5"><Bars bars={bars} /></div>
-          </Panel>
-          <Panel>
-            <PanelHead title="Latest to finish" right={<a href="#/releases" className="label hover:text-chalk inline-flex items-center gap-1">All releases <ArrowUpRight size={12} /></a>} />
-            {recent.length ? recent.map((r) => <ReleaseRow key={r.id} release={r} refresh={refresh} />) : <Empty>Nothing was released yet.</Empty>}
-          </Panel>
-        </div>
-        <Activity state={state} />
-      </div>
+      <p className="text-ash">
+        {plural(recent.length, "release")} in the last 14 days{back > 0 && `, ${back} of them stopped and taken back before they did harm`}. Every change since {day(state.first)} is in the{" "}
+        <a href="#/ledger" className="text-chalk underline decoration-white/25 underline-offset-4 hover:decoration-white">ledger</a>.
+      </p>
     </div>
   );
 }
 
-function Stat({ title, value, text, digits, unit, series, color = "#fff" }: { title: string; value?: number; text?: string; digits?: number; unit?: string; series: number[]; color?: string }) {
+// Path is the platform in one picture: the stages a version goes through,
+// in order, and for each how many services it runs and whether they are
+// on their newest version. A release under way is a light travelling into
+// the stage it is entering.
+function Path({ state, under }: { state: State; under: Release[] }) {
+  const stages = state.services.reduce<string[]>((longest, s) => (s.path.length > longest.length ? s.path.map((st) => st.name) : longest), []);
+  for (const s of state.services) for (const st of s.path) if (!stages.includes(st.name)) stages.push(st.name);
+  const entering = (name: string) => under.filter((r) => r.stages.find((st) => st.status === "progressing" || (st.status === "pending" && mood(r) === "waiting"))?.name === name);
   return (
-    <Panel className="p-5 animate-rise">
-      <div className="label">{title}</div>
-      <div className="mt-2 flex items-end justify-between gap-3">
-        <div className="text-[34px] leading-none font-medium tracking-[-0.04em]">{text ?? <Figure value={value || 0} digits={digits} unit={unit} />}</div>
-        <Spark values={series} color={color} width={96} height={34} />
+    <Panel className="dots px-6 py-10 overflow-x-auto">
+      <div className="grid min-w-[640px]" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}>
+        {stages.map((name, i) => {
+          const here = state.services.filter((s) => s.path.some((st) => st.name === name));
+          const tags = here.map((s) => ({ tag: s.live[s.path.findIndex((st) => st.name === name)], latest: s.latest }));
+          const running = tags.filter((t) => t.tag).length, newest = tags.filter((t) => t.tag && t.tag === t.latest).length;
+          const targets = [...new Set(here.flatMap((s) => s.path.filter((st) => st.name === name).map((st) => st.target)))];
+          const machines = state.targets.filter((t) => targets.includes(t.name)).flatMap((t) => t.hosts || []);
+          const arriving = entering(name), waits = arriving.some((r) => mood(r) === "waiting"), moves = arriving.some((r) => mood(r) !== "waiting");
+          return (
+            <a key={name} href="#/services" className="group relative grid justify-items-center text-center">
+              {/* the track into this stage and out of it */}
+              {i > 0 && (
+                <span className="absolute top-[66px] left-0 right-[calc(50%+72px)] h-px bg-white/20 overflow-visible">
+                  {moves && <span className="comet" />}
+                  {waits && <span className="absolute right-3 -top-[13px] grid place-items-center w-[26px] h-[26px] rounded-full border border-wait bg-ink text-wait" style={{ boxShadow: "0 0 18px var(--color-wait)" }}><Hand size={12} /></span>}
+                </span>
+              )}
+              {i < stages.length - 1 && <span className="absolute top-[66px] right-0 left-[calc(50%+72px)] h-px bg-white/20" />}
+              <span className="relative transition-transform duration-300 group-hover:scale-[1.04]" style={{ filter: moves ? "drop-shadow(0 0 22px rgba(255,255,255,0.45))" : waits ? "drop-shadow(0 0 22px rgba(255,176,32,0.45))" : undefined }}>
+                <Ring value={running ? newest / running : 0} size={132} color={waits ? "var(--color-wait)" : "#fff"}>
+                  <span className="grid font-sans">
+                    <span className="text-[38px] leading-none font-medium tracking-[-0.04em] text-chalk"><Figure value={running} /></span>
+                    <span className="text-[11px] text-smoke mt-1">{running === 1 ? "service" : "services"}</span>
+                  </span>
+                </Ring>
+              </span>
+              <span className="mt-5 text-[17px] font-medium tracking-[-0.01em]">{name}</span>
+              <span className="mt-1 text-[13px]" style={{ color: arriving.length ? (waits ? "var(--color-wait)" : "#fff") : running && newest < running ? "var(--color-ash)" : "var(--color-smoke)" }}>
+                {arriving.length ? (waits ? `${list(arriving.map((r) => r.service))} ${arriving.length === 1 ? "waits" : "wait"} for a person` : `${list(arriving.map((r) => r.service))} arriving`)
+                  : running === 0 ? "nothing runs here yet" : newest === running ? "all on their newest version" : `${running - newest} behind the newest version`}
+              </span>
+              <span className="mt-3 flex items-center gap-1.5 text-[12px] text-smoke">
+                {machines.length === 0 ? "runs on a platform" : <>{machines.map((m) => <span key={m.id} className="w-1.5 h-1.5 rounded-full" style={{ background: m.online ? "var(--color-go)" : "var(--color-stop)", boxShadow: m.online ? "0 0 6px var(--color-go)" : "0 0 6px var(--color-stop)" }} />)}<span className="ml-1">{machines.every((m) => m.online) ? plural(machines.length, "machine") : `${machines.filter((m) => !m.online).length} of ${machines.length} not heard from`}</span></>}
+              </span>
+            </a>
+          );
+        })}
       </div>
     </Panel>
   );
 }
 
-// Runway is a release that is under way, given room: where it is, what it
-// is doing, how long until it moves by itself, and what the reader may do.
+// Runway is a release that is under way, given the room it deserves: where
+// it is, what it is doing, how long until it moves by itself, and the one
+// thing the reader may do.
 function Runway({ release, refresh }: { release: Release; refresh: () => void }) {
   const now = useNow();
   const feel = mood(release), asks = feel === "waiting";
@@ -96,15 +107,15 @@ function Runway({ release, refresh }: { release: Release; refresh: () => void })
   const left = release.explanation.nextAt ? Math.max(0, (Date.parse(release.explanation.nextAt) - now) / 1000) : 0;
   return (
     <motion.div layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98 }} transition={{ duration: 0.35 }}>
-      <Panel className="overflow-hidden" style={{ borderColor: asks ? "rgba(255,176,32,0.45)" : "rgba(255,255,255,0.22)", boxShadow: asks ? "0 0 60px -20px rgba(255,176,32,0.5)" : "0 0 60px -24px rgba(255,255,255,0.45)" }}>
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-4 px-6 py-5">
+      <Panel className="overflow-hidden" style={{ borderColor: asks ? "rgba(255,176,32,0.45)" : "rgba(255,255,255,0.22)", boxShadow: asks ? "0 0 70px -22px rgba(255,176,32,0.55)" : "0 0 70px -26px rgba(255,255,255,0.5)" }}>
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-4 px-7 py-6">
           <div className="min-w-[150px]">
-            <div className="flex items-center gap-2 label"><Light mood={feel} pulse size={7} />{asks ? "Needs a person" : release.status === "rolling-back" ? "Rolling back" : "Moving"}</div>
-            <a href={`#/releases/${release.id}`} className="mt-1 block text-[22px] font-medium tracking-[-0.03em]">{release.service}</a>
+            <div className="flex items-center gap-2 text-[12px] text-smoke"><Light mood={feel} pulse size={7} />{asks ? "Needs a person" : release.status === "rolling-back" ? "Rolling back" : "Moving"}</div>
+            <a href={`#/releases/${release.id}`} className="mt-1 block text-[24px] font-medium tracking-[-0.03em]">{release.service}</a>
             <span className="tag">{short(release.version.tag)}</span>
           </div>
           <div className="pr-4"><Track release={release} stretch={110} /></div>
-          <p className="flex-1 min-w-[200px] text-[15px] leading-snug">{release.explanation.sentence}</p>
+          <p className="flex-1 min-w-[200px] text-[16px] leading-snug">{release.explanation.sentence}</p>
           {left > 0 && hold > 0 && <Ring value={1 - left / hold} size={46}>{Math.ceil(left)}s</Ring>}
           <Acts release={release} refresh={refresh} size="md" />
         </div>
@@ -115,38 +126,10 @@ function Runway({ release, refresh }: { release: Release; refresh: () => void })
 
 function Built({ service, refresh }: { service: Service; refresh: () => void }) {
   return (
-    <div className="flex items-center gap-6 px-5 h-[60px] border-b border-edge last:border-0">
-      <div className="min-w-[160px]"><a href={`#/services/${service.name}`} className="block font-medium">{service.name}</a><span className="tag">{short(service.waiting!)}</span></div>
-      <p className="flex-1 text-ash text-[13px]">It is built and checked. It goes out when someone asks.</p>
-      <Button kind="solid" size="sm" onClick={() => call("POST", "/api/releases", { service: service.name, version: service.waiting }).then(refresh).catch(() => {})}>Release</Button>
-    </div>
-  );
-}
-
-const eventMood = (type: string) => (type.includes("failed") || type === "action.denied" || type.includes("rollback") || type.includes("rolled_back") ? "stopped" : type === "release.completed" || type === "job.ran" ? "live" : type === "gate.waiting" || type === "release.paused" ? "waiting" : "past");
-
-function Activity({ state }: { state: State }) {
-  const events = useEvents("", 40);
-  // A job that ran on schedule is the ledger's business, not news.
-  const shown = events ? [...events].reverse().filter((e) => e.type !== "job.ran").slice(0, 16) : [];
-  return (
-    <Panel className="xl:sticky xl:top-20">
-      <PanelHead title="As it happens" right={<a href="#/ledger" className="label hover:text-chalk inline-flex items-center gap-1">Ledger <ArrowUpRight size={12} /></a>} />
-      <div className="relative py-2">
-        <div className="absolute left-[27px] top-4 bottom-4 w-px bg-edge" />
-        <AnimatePresence initial={false}>
-          {shown.map((e) => (
-            <motion.div key={e.seq} layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} className="relative flex gap-3 px-5 py-2">
-              <span className="relative mt-[5px] grid place-items-center w-4 shrink-0"><span className="bg-coal p-[3px] rounded-full"><Light mood={eventMood(e.type)} size={6} /></span></span>
-              <div className="min-w-0">
-                <p className="text-[13px] leading-snug">{e.summary}</p>
-                <p className="label mt-0.5">{state.names[e.actor] || e.actor}, {ago(e.at, Date.parse(state.at))}</p>
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-        {!events && <Empty>Reading the ledger…</Empty>}
-      </div>
+    <Panel className="flex flex-wrap items-center gap-x-8 gap-y-3 px-7 py-5">
+      <div className="min-w-[150px]"><a href={`#/services/${service.name}`} className="block text-[20px] font-medium tracking-[-0.02em]">{service.name}</a><span className="tag">{short(service.waiting!)}</span></div>
+      <p className="flex-1 text-ash">It is built and checked. It goes out when someone asks.</p>
+      <Button kind="solid" onClick={() => call("POST", "/api/releases", { service: service.name, version: service.waiting }).then(refresh).catch(() => {})}>Release</Button>
     </Panel>
   );
 }

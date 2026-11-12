@@ -1,9 +1,8 @@
 // How a release is drawn: as light travelling along a track through its
-// stages. Small in a row, large on its own page, and as a board of lamps
-// for what every service runs on every stage.
+// stages: small in a row, large on its own page.
 import { useEffect, useState } from "react";
-import { Check, CircleSlash, Gauge, Hand, Minus, X } from "lucide-react";
-import { call, go, type Release, type Service, type Stage } from "../lib/api";
+import { Check, Gauge, Hand, Minus, X } from "lucide-react";
+import { call, go, type Release, type Stage } from "../lib/api";
 import { mood, moodWord, short, span } from "../lib/format";
 import { Button, cx, Field, Modal, StateChip, Tip, tone } from "./ui";
 import { Ring } from "./charts";
@@ -46,40 +45,6 @@ export function Track({ release, stretch = 64 }: { release: Release; stretch?: n
         );
       })}
     </svg>
-  );
-}
-
-// Lamps is the board: every service against every stage. A lit lamp runs
-// the newest version, a dim one an older version, a hollow one nothing.
-export function Lamps({ services }: { services: Service[] }) {
-  const stages = services.reduce<string[]>((longest, s) => (s.path.length > longest.length ? s.path.map((st) => st.name) : longest), []);
-  for (const s of services) for (const st of s.path) if (!stages.includes(st.name)) stages.push(st.name);
-  return (
-    <div className="px-5 py-4">
-      <div className="grid gap-x-10 gap-y-0 sm:grid-cols-2">
-        {[0, 1].map((col) => (
-          <div key={col} className={cx("grid items-center gap-x-3", col === 1 && "max-sm:hidden")} style={{ gridTemplateColumns: `minmax(0,1fr) repeat(${stages.length}, 62px)` }}>
-            <span />
-            {stages.map((name) => <span key={name} className="label text-center font-mono text-[10.5px] pb-2">{name}</span>)}
-          </div>
-        ))}
-        {services.map((s) => (
-          <a key={s.name} href={`#/services/${s.name}`} className="group grid items-center gap-x-3 h-7 rounded-md -mx-2 px-2 row-hover" style={{ gridTemplateColumns: `minmax(0,1fr) repeat(${stages.length}, 62px)` }}>
-            <span className="truncate text-[13px] text-ash group-hover:text-chalk transition">{s.name}</span>
-            {stages.map((name) => {
-              const i = s.path.findIndex((st) => st.name === name);
-              if (i < 0) return <span key={name} className="mx-auto w-3 h-px bg-dust" />;
-              const tag = s.live[i], newest = tag && tag === s.latest;
-              return (
-                <Tip key={name} text={tag ? <span>{s.name} on {name} runs <span className="font-mono">{short(tag)}</span>{!newest && ", behind the newest"}</span> : `Nothing of ${s.name} runs on ${name}`}>
-                  <span className="mx-auto h-[9px] w-9 rounded-full transition-all duration-700" style={tag ? { background: newest ? "#fff" : "rgba(255,255,255,0.3)", boxShadow: newest ? "0 0 10px rgba(255,255,255,0.55)" : "none" } : { border: "1px solid rgba(255,255,255,0.18)" }} />
-                </Tip>
-              );
-            })}
-          </a>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -238,5 +203,3 @@ export function ReleaseRow({ release, refresh }: { release: Release; refresh: ()
     </div>
   );
 }
-
-export const NotOnPath = () => <CircleSlash size={12} className="text-dust" />;

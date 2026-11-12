@@ -125,7 +125,7 @@ export function Ring({ value, size = 44, color = "#fff", children }: { value: nu
   const r = size / 2 - 3, around = 2 * Math.PI * r;
   return (
     <span className="relative inline-grid place-items-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
+      <svg width={size} height={size} className="-rotate-90 overflow-visible">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="2.5" />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={around} strokeDashoffset={around * (1 - Math.max(0, Math.min(1, value)))} style={{ transition: "stroke-dashoffset 1s linear", filter: `drop-shadow(0 0 4px ${color})` }} />
       </svg>

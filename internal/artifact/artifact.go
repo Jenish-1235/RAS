@@ -19,6 +19,13 @@ type Store struct {
 	dir string
 }
 
+// tooLarge is a build over the limit it was given: the sender's to fix,
+// which TooLarge says to whoever asks.
+type tooLarge struct{ limit int64 }
+
+func (t tooLarge) Error() string  { return fmt.Sprintf("the build is larger than %d MB", t.limit>>20) }
+func (t tooLarge) TooLarge() bool { return true }
+
 // Open returns the store in dir, creating the directory if it is missing.
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -39,14 +46,20 @@ func (s *Store) Put(r io.Reader, limit int64) (sum string, size int64, err error
 
 	hash := sha256.New()
 	size, err = io.Copy(io.MultiWriter(incoming, hash), io.LimitReader(r, limit+1))
+	if size > limit {
+		_ = incoming.Close()
+		return "", 0, tooLarge{limit}
+	}
+	// The build is on disk before it has its name: a crash must never
+	// leave a cut-short file under the hash of the whole one.
+	if err == nil {
+		err = incoming.Sync()
+	}
 	if closeErr := incoming.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		return "", 0, fmt.Errorf("store the build: %w", err)
-	}
-	if size > limit {
-		return "", 0, fmt.Errorf("the build is larger than %d MB", limit>>20)
 	}
 	sum = hex.EncodeToString(hash.Sum(nil))
 	if err := os.Rename(incoming.Name(), filepath.Join(s.dir, sum)); err != nil {

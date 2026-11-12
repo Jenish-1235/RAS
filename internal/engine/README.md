@@ -55,6 +55,6 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - A job that is running when its release is rolled back or paused keeps running on its host to its end. Nothing waits for it.
 - Rolling back a first version sends its target an empty split, so the target stops being told to run it. A target that answers `*driver.Kept` keeps the version, and the ledger says so.
 - `Tick` holds the lock across `Apply`, `Sample` and the upload at a stage's start. A slow target delays every command and read for up to its timeout.
-- `latest`, `trouble`, `failures`, `applying`, `judged`, `trend` and `health` live in memory and are not replayed. After a restart `health` is empty until the first `Observe`.
+- `latest`, `trouble`, `failures`, `applying`, `judged`, `trend` and `health` live in memory and are not replayed. Each tick forgets them for releases that have ended, except the `trend` of the last 50, which their pages draw. After a restart `health` is empty until the first `Observe`.
 - `Tick` has nobody to return an error to. When `emit` can't write the ledger, the release's sentence says so, and nothing moves until it can.
 - `StartRelease`, `PushVersion` and `Drill` return a copy of the release as it started; read `Snapshot` for where it is now. A step with checks needs a hold: `New` refuses `holdSeconds: 0` there, because there would be nothing to measure.

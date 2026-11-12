@@ -11,7 +11,7 @@ Keeps the builds handed to RAS in a directory, each in a file named by the SHA-2
 
 ## Rules
 - A build's name is the lowercase hex SHA-256 of its bytes. The same bytes stored twice keep one file.
-- `Put` writes to a temporary `incoming-` file and renames it into place, so a reader never sees half a build and concurrent calls are safe.
+- `Put` writes to a temporary `incoming-` file, syncs it and renames it into place, so a reader never sees half a build, a crash never leaves a cut-short file under the whole one's hash, and concurrent calls are safe. A build over the limit is an error that says `TooLarge()`, the sender's to fix.
 - `Put` refuses a build larger than `limit` and keeps nothing of it.
 - `Has` and `Store.Open` accept only a name that decodes as 32 bytes of hex, so a name can never be a path.
 - The directory is created with mode 0700.

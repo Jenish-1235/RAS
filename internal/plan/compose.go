@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -15,8 +16,65 @@ import (
 	"github.com/Jenish-1235/ras/internal/manifest"
 )
 
-// composeFiles are where a repository's Compose file is looked for, in order.
-var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
+// composeName is what a Compose file is called: compose.yaml or
+// docker-compose.yml, with a word in the middle or not (compose.prod.yaml).
+// An override is merged into the file beside it by Compose, and is not a
+// file of its own.
+var composeFile = regexp.MustCompile(`^(docker-)?compose(\.([A-Za-z0-9_-]+))?\.ya?ml$`)
+
+// findCompose returns the Compose file that says best how the repository
+// runs, and every other one it has. It looks through the whole
+// repository, past what isn't its own code, and keeps only files with
+// services. It prefers, in order: one named or kept for production, one
+// with a plain name, one for a developer's machine, and last one for
+// tests, CI or an example; the nearer the root, the better.
+func findCompose(repo fs.FS) (string, []string) {
+	var found []string
+	_ = fs.WalkDir(repo, ".", func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil // what can't be read counts as absent
+		case entry.IsDir():
+			if base := entry.Name(); name != "." && (strings.HasPrefix(base, ".") || slices.Contains(notCode, base) || strings.Count(name, "/") >= maxDepth+3) {
+				return fs.SkipDir
+			}
+		case composeFile.MatchString(entry.Name()) && !strings.Contains(entry.Name(), "override"):
+			var file compose
+			if yaml.Unmarshal([]byte(read(repo, name)), &file) == nil && len(file.Services) > 0 {
+				found = append(found, name)
+			}
+		}
+		return nil
+	})
+	if len(found) == 0 {
+		return "", nil
+	}
+	slices.SortStableFunc(found, func(a, b string) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(strings.Count(a, "/"), strings.Count(b, "/")), cmp.Compare(a, b))
+	})
+	return found[0], found[1:]
+}
+
+// rank orders Compose files by how surely they say how the service runs:
+// 0 for production, 1 for a plain one, 2 for one that runs it on a
+// developer's machine, 3 for tests, CI or an example.
+func rank(file string) int {
+	words := strings.Split(strings.ToLower(file), "/")
+	middle := composeFile.FindStringSubmatch(words[len(words)-1])[3]
+	words = append(words[:len(words)-1], middle)
+	named := func(of ...string) bool {
+		return slices.ContainsFunc(words, func(w string) bool { return slices.Contains(of, w) })
+	}
+	switch {
+	case named("prod", "production"):
+		return 0
+	case named("test", "tests", "ci", "e2e", "example", "examples"):
+		return 3
+	case middle == "" && !named("dev", "development", "local"):
+		return 1
+	}
+	return 2
+}
 
 // apart is the folder that holds the manifests of the services with no
 // folder of their own: one that is only an image, or one built from a
@@ -74,11 +132,16 @@ func (b composeBuild) home(shares map[string]int) (dir string, own bool) {
 	switch beside := path.Dir(b.file()); {
 	case shares[b.Context] == 1:
 		return b.Context, true
-	case shares[b.file()] == 1 && beside != b.Context:
+	case shares[b.file()] == 1 && beside != b.Context && shares[dockerfilesIn+beside] == 1:
 		return beside, true
 	}
 	return "", false
 }
+
+// dockerfilesIn is how shares counts the services whose Dockerfile is in
+// a folder: two whose Dockerfiles sit side by side can't both keep their
+// manifest there.
+const dockerfilesIn = "dockerfiles in "
 
 // words is a command, written as a list or as one line for a shell.
 type words struct {
@@ -156,17 +219,18 @@ func (n *names) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // composeMount is something mounted into a service's container: a volume
-// Compose keeps, or a folder of the machine it runs on.
-type composeMount struct{ source, target string }
+// Compose keeps, a folder of the machine it runs on, or scratch space.
+type composeMount struct{ source, target, kind string }
 
 func (m *composeMount) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.MappingNode {
 		var long struct {
+			Type   string `yaml:"type"`
 			Source string `yaml:"source"`
 			Target string `yaml:"target"`
 		}
 		err := node.Decode(&long)
-		m.source, m.target = long.Source, long.Target
+		m.source, m.target, m.kind = long.Source, long.Target, long.Type
 		return err
 	}
 	if parts := strings.Split(node.Value, ":"); len(parts) > 1 {
@@ -181,17 +245,31 @@ func (m *composeMount) UnmarshalYAML(node *yaml.Node) error {
 // of the machine: such a volume is the service's data.
 func (m composeMount) kept() bool { return !strings.ContainsAny(m.source, "./~$") }
 
+// scratch reports whether the mount is space that ends with its container:
+// in memory, or a volume with no name.
+func (m composeMount) scratch() bool { return m.kind == "tmpfs" || m.source == "" }
+
 var (
 	// variable is a value Compose fills in from where it runs: ${NAME},
 	// ${NAME:-default}, ${NAME-default}, ${NAME:?message}.
 	// A default may hold another variable, so the innermost is matched first.
 	variable = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?])([^${}]*))?\}`)
+	// composeName is what Compose lets a service be called. It refuses a
+	// file with any other, so RAS drafts nothing from one: a name such as
+	// "../x" would otherwise put a draft outside the repository.
+	composeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	// named finds every variable a value names, those inside another's
+	// default as well.
+	named = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)`)
+	// reference is what is between ${ and its }: a name, and what to do
+	// when it isn't set.
+	reference = regexp.MustCompile(`(?s)^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?])(.*))?$`)
 	// lone is how a value that is nothing but one variable starts.
 	lone = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)`)
 	// looksSecret is how a setting that holds a secret is usually named.
 	looksSecret = regexp.MustCompile(`(?i)SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE|CREDENTIAL|API_?KEY|_KEY$`)
 	// probed is the address a health check asks inside the container.
-	probed = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::[0-9]+)?(/[A-Za-z0-9._~/-]*)?`)
+	probed = regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::([0-9]+))?(/[A-Za-z0-9._~/-]*)?`)
 	// shell marks a command line that only a shell can run.
 	shell = regexp.MustCompile("[\"'`$|&;<>(){}*?\\\\]")
 	// unnamed is what a name may not hold.
@@ -211,25 +289,63 @@ var wellKnown = map[string]int{
 // it has no value for. What is filled in may itself hold a variable, so it
 // is filled until nothing changes, a few times at most.
 func filled(value string, env map[string]string) (string, []string) {
+	return fill(value, env, 8)
+}
+
+// fill is filled, reading each ${...} as Compose does: a default is read
+// only when it is needed, so a variable inside one that isn't is never
+// missing, and with ":-" a variable set to nothing counts as unset. What
+// a value gives may hold variables of its own, read up to depth deep.
+func fill(value string, env map[string]string, depth int) (string, []string) {
+	var out strings.Builder
 	var missing []string
-	for range 8 {
-		before := value
-		value = variable.ReplaceAllStringFunc(value, func(found string) string {
-			m := variable.FindStringSubmatch(found)
-			switch given, known := env[m[1]]; {
-			case known:
-				return given
-			case strings.HasSuffix(m[2], "-"):
-				return m[3]
+	for {
+		start := strings.Index(value, "${")
+		end := closing(value, start)
+		if start < 0 || end < 0 || depth == 0 {
+			out.WriteString(value)
+			return out.String(), missing
+		}
+		out.WriteString(value[:start])
+		if m := reference.FindStringSubmatch(value[start+2 : end]); m == nil {
+			out.WriteString(value[start : end+1])
+		} else {
+			given, known := env[m[1]]
+			var more []string
+			switch op := m[2]; {
+			case known && (given != "" || !strings.HasPrefix(op, ":")):
+				given, more = fill(given, env, depth-1)
+			case strings.HasSuffix(op, "-"):
+				given, more = fill(m[3], env, depth-1)
+			default:
+				given, more = "", []string{m[1]}
 			}
-			missing = append(missing, m[1])
-			return ""
-		})
-		if value == before {
-			break
+			out.WriteString(given)
+			missing = append(missing, more...)
+		}
+		value = value[end+1:]
+	}
+}
+
+// closing returns where the ${ at start ends, counting those inside it, or
+// -1 when it doesn't.
+func closing(value string, start int) int {
+	if start < 0 {
+		return -1
+	}
+	depth := 0
+	for i := start; i < len(value); i++ {
+		switch {
+		case strings.HasPrefix(value[i:], "${"):
+			depth++
+			i++
+		case value[i] == '}':
+			if depth--; depth == 0 {
+				return i
+			}
 		}
 	}
-	return value, missing
+	return -1
 }
 
 // alone returns the name of the variable a value is nothing but, such as
@@ -255,9 +371,9 @@ func alone(value string) string {
 
 // dotenv reads the NAME=value lines of the .env file at the root, which
 // Compose reads beside its file.
-func dotenv(repo fs.FS) map[string]string {
+func dotenv(repo fs.FS, dir string) map[string]string {
 	env := map[string]string{}
-	for _, line := range strings.Split(read(repo, ".env"), "\n") {
+	for _, line := range strings.Split(read(repo, path.Join(dir, ".env")), "\n") {
 		name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if ok && !strings.HasPrefix(name, "#") {
 			env[strings.TrimSpace(name)] = strings.Trim(strings.TrimSpace(value), `"'`)
@@ -281,7 +397,10 @@ type composed struct {
 // which image it is, how it is started, what it needs and what it keeps.
 // A service that runs only under a profile is a tool and is left out.
 func composeDrafts(repo fs.FS, name string) []Draft {
-	c := composed{file: first(repo, composeFiles...), env: dotenv(repo), called: map[string]string{}, shares: map[string]int{}}
+	chosen, others := findCompose(repo)
+	// Compose reads .env, and every path in its file, from the file's folder.
+	dir := path.Dir(chosen)
+	c := composed{file: chosen, env: dotenv(repo, dir), called: map[string]string{}, shares: map[string]int{}}
 	var file compose
 	if c.file == "" || yaml.Unmarshal([]byte(read(repo, c.file)), &file) != nil {
 		return nil // one that can't be read counts as absent
@@ -294,17 +413,18 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 		if b := s.Build; b != nil && len(s.Profiles) == 0 {
 			b.Context, _ = filled(b.Context, c.env)
 			b.Dockerfile, _ = filled(b.Dockerfile, c.env)
-			b.Context, b.Dockerfile = path.Clean(b.Context), path.Clean(b.Dockerfile)
+			b.Context, b.Dockerfile = path.Join(dir, b.Context), path.Clean(b.Dockerfile)
 			if b.Dockerfile == "." {
 				b.Dockerfile = "Dockerfile"
 			}
 			c.shares[b.Context]++
 			c.shares[b.file()]++
+			c.shares[dockerfilesIn+path.Dir(b.file())]++
 		}
 	}
 	for local, s := range file.Services {
 		switch {
-		case len(s.Profiles) > 0:
+		case len(s.Profiles) > 0, !composeName.MatchString(local):
 		case s.Build != nil && s.Build.Context == "." && c.shares["."] == 1:
 			c.called[local] = name // the one built from the root is what the repository is
 		default:
@@ -313,7 +433,11 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 	}
 	var drafts []Draft
 	for _, local := range slices.Sorted(maps.Keys(c.called)) {
-		drafts = append(drafts, c.draft(repo, local, file.Services[local]))
+		d := c.draft(repo, local, file.Services[local])
+		if len(others) > 0 {
+			d.Asks = append(d.Asks, fmt.Sprintf("compose: RAS read %s. %s %s Compose too: say if one of them says better how this runs where it is released.", c.file, strings.Join(others, ", "), map[bool]string{true: "is", false: "are"}[len(others) == 1]))
+		}
+		drafts = append(drafts, d)
 	}
 	return drafts
 }
@@ -381,9 +505,11 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 	switch d.Manifest.Listens.Port = port; {
 	case port != 0:
 		because("listens.port: %s", why)
-		if at := probed.FindStringSubmatch(s.Healthcheck.Test.String()); at != nil {
-			d.Manifest.Listens.Health = max(at[1], "/")
+		if at := probed.FindStringSubmatch(s.Healthcheck.Test.String()); at != nil && (at[1] == "" || at[1] == strconv.Itoa(port)) {
+			d.Manifest.Listens.Health = max(at[2], "/")
 			because("listens.health: its health check in %s asks %s", c.file, d.Manifest.Listens.Health)
+		} else if at != nil {
+			because("listens.health: its health check in %s asks port %s, not the one it listens on, so RAS doesn't take its path", c.file, at[1])
 		}
 	case s.Build == nil:
 		ask("listens.port: nothing in %s says which port it answers on, and RAS can't read its image. Say the port the other services call it on, or leave listens out if nothing calls it.", c.file)
@@ -393,7 +519,22 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 
 	switch line := s.Command.line; {
 	case len(s.Command.list) > 0:
-		d.Manifest.Command = s.Command.list
+		// No shell fills a list in, so RAS does, from what the file says.
+		// What only .env, or nothing, could give is asked for.
+		for _, word := range s.Command.list {
+			given, missing := fill(word, nil, 8)
+			for _, m := range named.FindAllStringSubmatch(word, -1) {
+				if _, set := c.env[m[1]]; set {
+					missing = append(missing, m[1])
+				}
+			}
+			if len(missing) > 0 {
+				ask("command: %s starts it with %s, which takes %s from where Compose runs. Write the word out.", c.file, word, strings.Join(slices.Compact(slices.Sorted(slices.Values(missing))), ", "))
+				d.Manifest.Command = nil
+				break
+			}
+			d.Manifest.Command = append(d.Manifest.Command, given)
+		}
 	case line != "" && !shell.MatchString(line):
 		d.Manifest.Command = strings.Fields(line)
 	case line != "":
@@ -435,12 +576,14 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 
 	for _, mount := range s.Volumes {
 		switch {
-		case s.Build != nil && path.Clean(mount.source) == s.Build.Context:
+		case mount.scratch():
+			because("%s gives it %s as scratch space that ends with its container; a release's container has its own", c.file, mount.target)
+		case s.Build != nil && path.Join(path.Dir(c.file), mount.source) == s.Build.Context:
 			because("%s mounts its code from %s for a developer's machine; its image already holds it", c.file, mount.source)
 		case !mount.kept():
 			ask("%s mounts %s from where Compose runs into its container. A release can't rely on that: build what it needs into the image.", c.file, mount.source)
 		case d.Manifest.Data == "":
-			d.Manifest.Data = mount.target
+			d.Manifest.Data = path.Clean(mount.target)
 			because("data: %s keeps %s in a volume, so it must outlive every release", c.file, mount.target)
 		default:
 			ask("data: %s keeps %s as well as %s. A service keeps one folder: say which, or keep both under one.", c.file, mount.target, d.Manifest.Data)
@@ -501,10 +644,18 @@ func (c composed) port(local string, s composeService, dockerfile, image string)
 
 // setting turns one value of a service's environment into a setting. It
 // says why when the setting became a secret, and asks when a person has
-// to give the value.
+// to give the value. A value the .env file gives is never written into the
+// draft: the file is usually kept out of the repository because it holds a
+// developer's own passwords, and the draft is committed.
 func (c composed) setting(value string) (setting manifest.Setting, why, question string) {
 	resolved, missing := filled(value, c.env)
 	name := alone(value)
+	var local []string
+	for _, m := range named.FindAllStringSubmatch(value, -1) {
+		if _, set := c.env[m[1]]; set && !slices.Contains(local, m[1]) {
+			local = append(local, m[1])
+		}
+	}
 	// A secret may be only a part of the value, as a password is of a
 	// database's address. The machine that keeps it writes it in.
 	if inside := variable.FindAllStringSubmatch(value, -1); name == "" && len(inside) == 1 && looksSecret.MatchString(inside[0][1]) {
@@ -519,6 +670,8 @@ func (c composed) setting(value string) (setting manifest.Setting, why, question
 		return manifest.Setting{Secret: secretName(name)}, "Compose takes it from where it runs and its name says it is a secret, so a person puts it on the machine", ""
 	case looksSecret.MatchString(name):
 		return manifest.Setting{Secret: secretName(name), Generate: true}, "its name says it is a secret, and the value Compose falls back to is for a developer's machine, so each machine makes its own", ""
+	case len(local) > 0:
+		return manifest.Setting{}, "", fmt.Sprintf("%s takes %s from the .env file, which RAS doesn't copy into a file that is committed. Give the value here, or name it as a secret.", c.file, strings.Join(local, ", "))
 	case len(missing) > 0:
 		return manifest.Setting{}, "", fmt.Sprintf("%s takes %s from where Compose runs and gives no value. Give the value, or name it as a secret.", c.file, strings.Join(missing, ", "))
 	}

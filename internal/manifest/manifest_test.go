@@ -1,6 +1,8 @@
 package manifest
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -115,6 +117,13 @@ func TestEveryFolderWithAManifestIsAServiceWhereverItsDockerfileIs(t *testing.T)
 	}
 	if !cart.TouchedBy(nil) || cart.TouchedBy([]string{}) {
 		t.Error("a change that can't be told must touch every service, and one of no files none")
+	}
+	// A Dockerfile kept outside the folders a service is built from is
+	// still what it is built with.
+	apart := Located{Dir: "services/api", Manifest: Manifest{Service: "api", Build: Build{Dockerfile: "../../docker/api.Dockerfile"},
+		Jobs: map[string]Job{"migrate": {Dockerfile: "../../docker/migrate.Dockerfile", When: "before"}}}}
+	if !apart.TouchedBy([]string{"docker/api.Dockerfile"}) || !apart.TouchedBy([]string{"docker/migrate.Dockerfile"}) || apart.TouchedBy([]string{"docker/other.Dockerfile"}) {
+		t.Error("a change to a Dockerfile kept apart didn't touch the service built with it, or touched one that isn't")
 	}
 }
 
@@ -295,5 +304,15 @@ func TestALoadTestThatAllowsNoFailureMeansNone(t *testing.T) {
 	left, err := Parse([]byte("service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\ntrial: {on: [staging]}\n"))
 	if err != nil || left.Trial.Errors != nil || left.Trial.Slower != nil {
 		t.Fatalf("trial %+v, %v; want what is left out left to the defaults", left.Trial, err)
+	}
+}
+
+func TestAManifestThatIsNotAFileIsRefusedWithoutReadingIt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("/dev/zero", filepath.Join(dir, File)); err != nil {
+		t.Skip("no /dev/zero to link to:", err)
+	}
+	if _, err := Find(os.DirFS(dir)); err == nil || !strings.Contains(err.Error(), "isn't a file") {
+		t.Fatalf("got %v, want a link to /dev/zero refused", err)
 	}
 }

@@ -50,7 +50,8 @@ func Drafts(repo fs.FS, name string) []Draft {
 func (d *Draft) check(p Plan) {
 	d.Asks = append(d.Asks, p.Unknown...)
 	for _, step := range p.Steps {
-		name := strings.ReplaceAll(step.Name, " ", "-")
+		// ".NET test" is a name only once it is letters, digits and dashes.
+		name := strings.Trim(unnamed.ReplaceAllString(strings.ToLower(step.Name), "-"), "-")
 		if d.Manifest.Checks == nil {
 			d.Manifest.Checks = map[string]manifest.Check{}
 		}

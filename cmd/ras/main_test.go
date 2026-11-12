@@ -635,3 +635,17 @@ func TestWaitingForAReleaseEndsWhenItWaitsForAPerson(t *testing.T) {
 		t.Fatalf("said %q", out.String())
 	}
 }
+
+func TestPlanWritesADraftIntoAFolderItMakes(t *testing.T) {
+	dir := t.TempDir()
+	compose := "services:\n  cache:\n    image: redis:7.4-alpine\n"
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := say(t, "plan", "-write", "-dir", dir); err != nil {
+		t.Fatalf("ras plan -write said %q, %v", said, err)
+	}
+	if written, err := os.ReadFile(filepath.Join(dir, "ras", "cache", "ras.yaml")); err != nil || !strings.Contains(string(written), "image: redis:7.4-alpine") {
+		t.Fatalf("the draft of a service run from an image is %q, %v", written, err)
+	}
+}

@@ -183,19 +183,30 @@ func propose(out io.Writer, drafts []plan.Draft) error {
 	return nil
 }
 
-// writeDrafts writes each draft's manifest into the checkout. It never
-// replaces a file that is there.
+// writeDrafts writes each draft's manifest into the checkout, making the
+// folder it goes in. It never replaces a file that is there, and never
+// writes outside the checkout, through a link or otherwise.
 func writeDrafts(out io.Writer, dir string, drafts []plan.Draft) error {
 	if len(drafts) == 0 {
 		fmt.Fprintf(out, "Nothing to write: RAS found no service without a %s.\n", manifest.File)
 		return nil
 	}
+	checkout, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer checkout.Close()
 	for _, d := range drafts {
 		content, err := d.Manifest.Write()
 		if err != nil {
 			return err
 		}
-		file, err := os.OpenFile(filepath.Join(dir, d.File()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if d.Dir != "" {
+			if err := checkout.MkdirAll(filepath.FromSlash(d.Dir), 0o755); err != nil {
+				return fmt.Errorf("write %s: %w", d.File(), err)
+			}
+		}
+		file, err := checkout.OpenFile(filepath.FromSlash(d.File()), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
 			return fmt.Errorf("write %s: %w", d.File(), err)
 		}

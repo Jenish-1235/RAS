@@ -165,6 +165,13 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		// What a machine runs to join. It holds nothing secret: the code
 		// that lets one machine in is given to it by a person.
 		script := hosts.JoinScript(settings.PublicURL)
+		// What a cluster is given to join. It holds nothing secret either.
+		manifest := hosts.ClusterManifest(settings.PublicURL)
+		mux.HandleFunc("GET /cluster.yaml", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/yaml")
+			// The reader has gone if this fails; it asks again.
+			_, _ = w.Write(manifest)
+		})
 		mux.HandleFunc("GET /join.sh", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/x-shellscript")
 			// The machine has gone if this fails; it asks again.
@@ -247,8 +254,12 @@ func runAgent(ctx context.Context, args []string, out io.Writer) error {
 	dir := flags.String("dir", "/var/lib/ras", "where releases are kept")
 	how := flags.String("runner", "systemd", "systemd restarts the service's unit; process runs its command directly")
 	port := flags.Int("port", 8080, "replaces {port} in health URLs, and is PORT for the process runner")
+	cluster := flags.Bool("cluster", false, "run inside a Kubernetes cluster and release to it: the cluster is one machine to RAS")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *cluster {
+		return runClusterAgent(ctx, *dir, out)
 	}
 	host, err := config.HostFromEnv()
 	if err != nil {
@@ -267,6 +278,47 @@ func runAgent(ctx context.Context, args []string, out io.Writer) error {
 	logger.Info("agent started", "ras", host.URL, "dir", *dir, "runner", *how)
 	a := agent.New(host.URL, host.Token, *dir, *port, runner, logger)
 	a.Containers = agent.Docker{}
+	return a.Run(ctx)
+}
+
+// runClusterAgent is `ras agent -cluster`: the agent as a pod of the
+// cluster it releases to. The first time, it joins RAS with the one-time
+// code a person gave it, making its own token and keeping it in a Secret
+// beside itself; RAS only ever sees the token's hash. From then on it is
+// the same machine to RAS, whichever pod it is.
+func runClusterAgent(ctx context.Context, dir string, out io.Writer) error {
+	where, err := config.ClusterFromEnv()
+	if err != nil {
+		return err
+	}
+	k := &agent.Kubernetes{API: where.API}
+	token, err := k.Token(ctx)
+	if err != nil {
+		return err
+	}
+	logger := slog.New(slog.NewTextHandler(out, nil))
+	if token == "" {
+		if where.JoinCode == "" {
+			return errors.New("this cluster has not joined RAS yet: make the one-time code with `ras host add -target NAME` and give it to the agent as the Secret ras-join, under code")
+		}
+		fresh, sum, err := newToken()
+		if err != nil {
+			return err
+		}
+		var joined struct{ ID, Target string }
+		in := map[string]string{"code": where.JoinCode, "tokenSha256": sum}
+		if err := (client{config.Client{URL: where.RAS}, out}).call(ctx, http.MethodPost, "/agent/join", in, &joined); err != nil {
+			return err
+		}
+		if err := k.Keep(ctx, fresh); err != nil {
+			return fmt.Errorf("%s joined %s, but its token couldn't be kept in the cluster, so the next pod couldn't call in. Fix this and join again with a new code: %w", joined.ID, joined.Target, err)
+		}
+		token = fresh
+		logger.Info("joined", "as", joined.ID, "target", joined.Target)
+	}
+	logger.Info("agent started", "ras", where.RAS, "cluster", where.API)
+	a := agent.New(where.RAS, token, dir, 0, agent.Systemd{}, logger)
+	a.Containers = k
 	return a.Run(ctx)
 }
 

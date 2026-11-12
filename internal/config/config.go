@@ -6,6 +6,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -180,5 +181,27 @@ func ClientFromEnv() (Client, error) {
 	if c.Token == "" {
 		return Client{}, fmt.Errorf("set RAS_TOKEN to your token (`ras token` makes one), or in a pipeline give the job an ID token named RAS_ID_TOKEN")
 	}
+	return c, nil
+}
+
+// Cluster is what the agent that runs inside a Kubernetes cluster is
+// started with: where the cluster's API answers, where RAS is, and the
+// one-time code a person gave it to join with.
+type Cluster struct {
+	API      string
+	RAS      string
+	JoinCode string
+}
+
+// ClusterFromEnv reads what a cluster gives every pod
+// (KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT), RAS_URL, and
+// RAS_JOIN_CODE, which is needed only the first time.
+func ClusterFromEnv() (Cluster, error) {
+	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
+	c := Cluster{RAS: os.Getenv("RAS_URL"), JoinCode: os.Getenv("RAS_JOIN_CODE")}
+	if host == "" || port == "" || c.RAS == "" {
+		return Cluster{}, fmt.Errorf("this agent runs as a pod of a cluster, with RAS_URL set to where RAS listens")
+	}
+	c.API = "https://" + net.JoinHostPort(host, port)
 	return c, nil
 }

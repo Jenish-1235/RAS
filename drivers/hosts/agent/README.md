@@ -38,6 +38,8 @@ The program on each host of a hosts target. It syncs with RAS once a second and 
 - Used by: `cmd/ras`, which runs it as `ras agent`.
 
 ## Gotchas
+- `Kubernetes` is a second `Containers`, for an agent that runs as a pod of a cluster (`ras agent -cluster`): the cluster is one machine to RAS. It uses the cluster's API with the pod's own service account, so RAS holds no credential for the cluster. A service is a Deployment and a Service (on the platform's port) in the namespace of its owner (`ras-<owner>`); a name its neighbours use is one more Service; secrets are the namespace's Secret `ras-secrets`; data is a claim that is never removed; a job is a Job. The address RAS writes for a machine (`ras-host:<port>`) becomes the peer's name in the cluster, and `Reach` says where a service's health and load test are asked. Kubernetes swaps pods one for one, so a switch has no gap; a service with data is stopped first.
+- A pull secret named `ras-registry` put beside the agent is copied into every namespace it makes. A service's name must start with a letter on a cluster.
 - What runs is kept in memory. A restarted agent takes its orders again; when `current` already points at the ordered release and the health URL answers, it takes the service as running and does not restart it.
 - A version that failed to switch is not tried again while RAS keeps ordering it, and a failed download counts. It is tried again only after another version has switched or the agent has restarted.
 - When the restart or the health check fails, `current` already points at the new release. The service is reported with no version and state `failed`.

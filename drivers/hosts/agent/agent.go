@@ -53,6 +53,13 @@ type Runner interface {
 	Stop(ctx context.Context, service string, run hosts.Run) error
 }
 
+// Elsewhere is implemented by a Containers whose services are not reached
+// on this machine's own address, such as a cluster: it says where a
+// service is asked instead.
+type Elsewhere interface {
+	Reach(ctx context.Context, service, address string) string
+}
+
 // Containers runs the services that ship as images. Docker is the real one.
 type Containers interface {
 	// Running returns the version a service's container was started from, or
@@ -237,6 +244,7 @@ func (a *Agent) move(ctx context.Context, name string, order hosts.Order) {
 func (a *Agent) finish(ctx context.Context, id string, order hosts.JobOrder) {
 	status := hosts.JobStatus{State: hosts.Done}
 	if order.Trial != nil {
+		order.Trial.URL = a.reach(ctx, order.Service, order.Trial.URL)
 		measure := a.try(ctx, *order.Trial)
 		status.Measure = &measure
 		a.log.Info("load test finished", "service", order.Service, "requests", measure.Requests, "p95", measure.P95, "errors", measure.ErrorRate)
@@ -513,6 +521,15 @@ func (a *Agent) health(run hosts.Run) string {
 	return strings.ReplaceAll(run.Health, "{port}", strconv.Itoa(a.port))
 }
 
+// reach returns where a service is asked from here: the address as RAS
+// wrote it, or where the agent's way of running containers says it is.
+func (a *Agent) reach(ctx context.Context, service, address string) string {
+	if far, ok := a.Containers.(Elsewhere); ok {
+		return far.Reach(ctx, service, address)
+	}
+	return address
+}
+
 // maxPage is how much of a health page is read to look for the text a
 // service must show.
 const maxPage = 256 << 10
@@ -530,7 +547,7 @@ func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 		up, err := a.Containers.Up(ctx, name)
 		return probe{ok: err == nil && up, ms: float64(time.Since(start).Microseconds()) / 1000}
 	}
-	target := a.health(run)
+	target := a.reach(ctx, name, a.health(run))
 	if address, plain := strings.CutPrefix(target, "tcp://"); plain {
 		// A service that doesn't speak HTTP is healthy when it takes a
 		// connection: that it listens is all RAS can ask of it.

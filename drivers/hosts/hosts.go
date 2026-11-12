@@ -629,6 +629,105 @@ mv /usr/local/bin/ras.new /usr/local/bin/ras
 exec /usr/local/bin/ras join "{ras}" "$1"
 `
 
+// ClusterManifest is what a person applies to a Kubernetes cluster to make
+// it one that RAS releases to: an agent that runs in the cluster, fetches
+// the ras program from RAS, checks it, and calls in. It holds nothing
+// secret. The one-time code that lets the cluster join is given to the
+// agent afterwards, as the Secret ras-join.
+//
+// The agent may make namespaces and, in any namespace, the kinds of
+// object a service is made of. It touches only what it made.
+func ClusterManifest(ras string) []byte {
+	return []byte(strings.ReplaceAll(clusterManifest, "{ras}", strings.TrimSuffix(ras, "/")))
+}
+
+const clusterManifest = `# Served by RAS. Makes this cluster one that RAS releases to:
+#   kubectl apply -f {ras}/cluster.yaml
+#   kubectl -n ras-system create secret generic ras-join --from-literal=code=CODE
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ras-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ras-agent
+  namespace: ras-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ras-agent
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, create, patch]
+  - apiGroups: [""]
+    resources: [secrets, services, persistentvolumeclaims]
+    verbs: [get, list, create, patch, delete]
+  - apiGroups: [""]
+    resources: [pods, pods/log]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, create, patch, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ras-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ras-agent
+subjects:
+  - kind: ServiceAccount
+    name: ras-agent
+    namespace: ras-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ras-agent
+  namespace: ras-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: ras-agent}
+  template:
+    metadata:
+      labels: {app: ras-agent}
+    spec:
+      serviceAccountName: ras-agent
+      containers:
+        - name: agent
+          image: alpine:3.20
+          env:
+            - {name: RAS_URL, value: "{ras}"}
+            - name: RAS_JOIN_CODE
+              valueFrom:
+                secretKeyRef: {name: ras-join, key: code, optional: true}
+          command:
+            - sh
+            - -ec
+            - |
+              case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+              wget -q -O /tmp/ras "$RAS_URL/cli/ras-linux-$arch"
+              want=$(wget -q -O - "$RAS_URL/cli/SHA256SUMS" | awk -v file="ras-linux-$arch" '$2 == file { print $1 }')
+              [ -n "$want" ] && [ "$(sha256sum < /tmp/ras | cut -d' ' -f1)" = "$want" ] || { echo "the ras program that was fetched does not match its checksum" >&2; exit 1; }
+              chmod 755 /tmp/ras
+              exec /tmp/ras agent -cluster -dir /tmp/ras-agent
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 256Mi}
+`
+
 // Builds is the endpoint hosts fetch builds from. It answers only hosts: a
 // build is a company's code.
 func Builds(open func(sha256 string) (io.ReadCloser, error), identify func(*http.Request) (hostID, target string, ok bool)) http.Handler {

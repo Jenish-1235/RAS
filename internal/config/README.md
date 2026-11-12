@@ -12,6 +12,7 @@ Reads RAS's settings: the settings file, and the environment variables the serve
 - `Chat`: the channel RAS tells what happens to releases. The file names the variable that holds its incoming webhook (`webhookEnv`); `Load` reads it into `Chat.Webhook`, tagged `json:"-"`, and fails when it isn't an address.
 - `Client` and `ClientFromEnv`: where the CLI finds RAS and who it calls as (`RAS_URL`, `RAS_TOKEN` or the job's `RAS_ID_TOKEN`, `CI_COMMIT_SHA`).
 - `Host` and `HostFromEnv`: where a host's agent finds RAS and its token (`RAS_URL`, `RAS_AGENT_TOKEN`).
+- `Cluster` and `ClusterFromEnv`: what the agent inside a Kubernetes cluster starts with (`KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT`, `RAS_URL`, and `RAS_JOIN_CODE` the first time).
 
 ## Rules
 - This package reads the environment so that no other package has to. It imports nothing internal.

@@ -300,6 +300,7 @@ func (c client) addHost(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("host add", flag.ContinueOnError)
 	target := flags.String("target", "", "the stage's group of machines the new one joins")
 	name := flags.String("name", "", "what to call the machine; RAS picks when left out")
+	cluster := flags.Bool("cluster", false, "what joins is a Kubernetes cluster, which is one machine to RAS")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -313,6 +314,13 @@ func (c client) addHost(ctx context.Context, args []string) error {
 	in := map[string]string{"target": *target, "name": *name}
 	if err := c.call(ctx, http.MethodPost, "/api/hosts", in, &invite); err != nil {
 		return err
+	}
+	if *cluster {
+		fmt.Fprintf(c.out, "Run these against the cluster, within %d minutes. The code works once:\n\n", int(time.Until(invite.Expires).Round(time.Minute).Minutes()))
+		fmt.Fprintf(c.out, "  kubectl apply -f %s/cluster.yaml\n", strings.TrimSuffix(c.URL, "/"))
+		fmt.Fprintf(c.out, "  kubectl -n ras-system create secret generic ras-join --from-literal=code=%s\n\n", invite.Code)
+		fmt.Fprintf(c.out, "An agent starts in the cluster, makes its own token there, and calls in as part of %s. RAS holds no credential for the cluster.\n", *target)
+		return nil
 	}
 	fmt.Fprintf(c.out, "Run this on the machine, within %d minutes. It works once:\n\n", int(time.Until(invite.Expires).Round(time.Minute).Minutes()))
 	fmt.Fprintf(c.out, "  curl -fsSL %s/join.sh | sudo sh -s -- %s\n\n", strings.TrimSuffix(c.URL, "/"), invite.Code)

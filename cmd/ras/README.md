@@ -8,6 +8,7 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - `serve`: runs the HTTP server, the `Tick` loop (every second) and the `Observe` loop (every two minutes) until the context ends.
 - `tell` and `announce`: with a `chat` in the settings, a third loop hands the engine's `News` to `chats/slack` every two seconds, in order. A message that can't be sent is tried again; news older than an hour, or recorded before this start, is not sent.
 - `client`: the CLI against a running RAS over its HTTP API (`status`, `release`, `drill`, `retire`, `version push`, `adopt`, `rehearse`).
+- `runClusterAgent`: `ras agent -cluster`, the agent as a pod. The first time it joins with the code in `RAS_JOIN_CODE`, makes its own token and keeps it in a Secret beside itself.
 - `runAgent`: `ras agent`. It picks a `Runner`, gives the agent `agent.Docker` for container services and runs `agent.Agent`.
 - `runPlan`: `ras plan`. It lists the services the repository describes (`manifest.Find`) and, for a service with no manifest, shows the one RAS would write (`plan.Drafts`). `-write` writes those drafts and never replaces a file. `-pipeline gitlab` writes the pipeline the manifests describe with `gitlab.Render`.
 - `runAttach`: `ras attach`. In a checkout, it reads the manifests, finds the project on GitLab with the person's own token, names the services to RAS at `POST /api/attachments` (with `-reason` when an agent attaches under a grant) and points the project's pipeline at RAS with `gitlab.Projects`.

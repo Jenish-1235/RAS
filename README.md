@@ -232,6 +232,18 @@ release:
 
 GitLab signs a short-lived statement of which project and branch the job runs for, and RAS checks the signature against the keys GitLab publishes. A project is known by its ID, never by its path: a path can be freed and taken by another project. A job on a branch GitLab doesn't protect is refused, and so is a project releasing a service that isn't its own. Nothing is copied into GitLab's variables, so there is nothing there to leak or rotate.
 
+### Kubernetes
+
+A cluster joins the way a machine does, so k3s, EKS, GKE and AKS are the same, and RAS holds no credential for any of them. Name a group of machines for it in the settings (`{"name": "cluster", "kind": "hosts"}`) and a stage that uses it, then:
+
+```
+ras host add -target cluster -cluster
+kubectl apply -f https://ras.example.com/cluster.yaml
+kubectl -n ras-system create secret generic ras-join --from-literal=code=CODE
+```
+
+An agent starts in the cluster, makes its own token there and calls in. Each repository's services get a namespace of their own. A service is a Deployment and a Service on the port the platform gave it, its secrets are a Secret of that namespace, its data is a claim that no release removes, and its jobs are Jobs. Pods are swapped one for one, so a switch has no gap. Put a pull secret named `ras-registry` in `ras-system` for a private registry.
+
 ### Telling your team's chat
 
 RAS tells one channel what happens to releases: one that starts, stands ready and waits for approval, is paused, is rolled back and why, or goes live. Make an incoming webhook for the channel (Slack's, or Mattermost's, which takes the same), put its address in an environment variable of the server, and name that variable:

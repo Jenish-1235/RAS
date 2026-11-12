@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -173,5 +174,20 @@ func TestHostAddPrintsTheOneLineToRunOnTheMachine(t *testing.T) {
 	}
 	if _, err := say(t, "host", "add"); err == nil || !strings.Contains(err.Error(), "-target") {
 		t.Fatalf("got %v, want to be asked which group of machines", err)
+	}
+}
+
+func TestInitThatFailsLeavesNoSettingsBehind(t *testing.T) {
+	machine, _ := pretendMachine(t)
+	machine.systemctl = func(context.Context, ...string) error { return errors.New("the port is taken") }
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", io.Discard); err == nil {
+		t.Fatal("init said it worked though RAS never started")
+	}
+	if _, err := os.Stat(filepath.Join(machine.root, "etc/ras/ras.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the settings, with the hash of a token nobody was shown, were left: %v", err)
+	}
+	machine.systemctl = func(context.Context, ...string) error { return nil }
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", io.Discard); err != nil {
+		t.Fatalf("init didn't work the second time: %v", err)
 	}
 }

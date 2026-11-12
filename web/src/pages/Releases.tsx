@@ -133,7 +133,8 @@ export function ReleasePage({ state, id, refresh }: { state: State; id: string; 
     const points = (r.trend || []).flatMap((reading) => reading.results.filter((x) => x.metric === metric).map((x) => ({ t: Date.parse(reading.at), ...x })));
     const series: Series[] = [{ name: "new version", color: "#fff", points: points.map((p) => [p.t, p.candidate]) }];
     if (points.some((p) => p.stable != null)) series.push({ name: "version before", color: "#6a6a69", dashed: true, points: points.filter((p) => p.stable != null).map((p) => [p.t, p.stable as number]) });
-    return { metric, points, series, limit: points.at(-1)?.limit };
+    const last = points.at(-1);
+    return { metric, points, series, limit: last && !last.noLimit ? last.limit : undefined };
   }).filter((c) => c.points.length > 0);
   return (
     <div className="grid gap-5">

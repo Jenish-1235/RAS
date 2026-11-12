@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, GitBranch, Search } from "lucide-react";
-import { call, type Service, type State } from "../lib/api";
+import { type Check, type Service, type State } from "../lib/api";
 import { ago, list, plural, short, span, took } from "../lib/format";
-import { Button, cx, Empty, Field, Figure, Light, Panel, PanelHead, Tip } from "../components/ui";
+import { cx, Empty, Field, Figure, Light, Panel, PanelHead, Tip } from "../components/ui";
 import { Bars, Lines, Ring, type Series } from "../components/charts";
-import { ReleaseRow } from "../components/flight";
+import { ReleaseIt, ReleaseRow } from "../components/flight";
 
 const healthMood = (s: Service) => (!s.health || s.health.state === "quiet" ? "past" : s.health.state === "healthy" ? "live" : s.health.state === "burning" ? "waiting" : "stopped");
 
@@ -134,6 +134,14 @@ function Tile({ service: s, stage }: { service: Service; stage: string }) {
 
 const stepWords = (s: { run?: string; weight?: number; holdSeconds?: number }) => (s.run ? `run ${s.run}` : `${s.weight}%${s.holdSeconds ? ` for ${span(s.holdSeconds)}` : ""}`);
 
+// checkWords says when a check takes a version back: past a limit, or
+// worse than the version before by a share, whichever the check says.
+const checkWords = (c: Check) => {
+  const what = c.metric === "error-rate" ? "errors" : "p95";
+  const limits = [c.max ? (c.metric === "error-rate" ? `pass ${c.max}%` : `pass ${c.max} ms`) : "", c.maxIncreasePercent ? `worsen ${c.maxIncreasePercent}%` : ""].filter(Boolean);
+  return `${what} ${limits.join(" or ")}`;
+};
+
 export function ServicePage({ state, name, refresh }: { state: State; name: string; refresh: () => void }) {
   const s = state.services.find((x) => x.name === name);
   if (!s) return <Empty>RAS has no service called {name}.</Empty>;
@@ -148,7 +156,7 @@ export function ServicePage({ state, name, refresh }: { state: State; name: stri
           <div className="flex items-center gap-3"><Light mood={healthMood(s)} pulse={Boolean(s.active)} size={10} /><h1 className="text-[40px] leading-none font-medium tracking-[-0.035em]">{s.name}</h1></div>
           <p className="mt-3 text-ash flex items-center gap-2">{s.origin && <><GitBranch size={13} />{s.origin.path}</>}{s.commit && <span className="tag">{s.commit.slice(0, 8)}</span>}{s.port && <span>reached on port <span className="num text-chalk">{s.port}</span> of each machine</span>}</p>
         </div>
-        {s.waiting && <div className="ml-auto flex items-center gap-3"><span className="text-wait text-[13px]"><span className="font-mono">{short(s.waiting)}</span> is built and waits</span><Button kind="solid" onClick={() => call("POST", "/api/releases", { service: s.name, version: s.waiting }).then(refresh).catch(() => {})}>Release it</Button></div>}
+        {s.waiting && <div className="ml-auto flex items-center gap-3"><span className="text-wait text-[13px]"><span className="font-mono">{short(s.waiting)}</span> is built and waits</span><ReleaseIt service={s.name} version={s.waiting} refresh={refresh}>Release it</ReleaseIt></div>}
       </header>
 
       <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${s.path.length}, minmax(0, 1fr))` }}>
@@ -160,7 +168,7 @@ export function ServicePage({ state, name, refresh }: { state: State; name: stri
               <div className="mt-4 font-mono text-[15px] truncate" style={{ color: tag ? (newest ? "#fff" : "var(--color-ash)") : "var(--color-dust)" }}>{tag ? short(tag) : "nothing runs here"}</div>
               <div className="label mt-1">{tag ? (newest ? "the newest version" : "behind the newest") : " "}</div>
               <div className="mt-4 pt-3 border-t border-edge text-[12.5px] text-ash">{list(st.steps.map(stepWords))}</div>
-              {st.checks && st.checks.length > 0 && <div className="mt-1 text-[12.5px] text-smoke">goes back if {st.checks.map((c) => (c.metric === "error-rate" ? `errors pass ${c.max}%` : c.maxIncreasePercent ? `p95 worsens ${c.maxIncreasePercent}%` : `p95 passes ${c.max} ms`)).join(" or ")}</div>}
+              {st.checks && st.checks.length > 0 && <div className="mt-1 text-[12.5px] text-smoke">goes back if {st.checks.map(checkWords).join(" or ")}</div>}
             </Panel>
           );
         })}

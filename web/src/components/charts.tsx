@@ -81,7 +81,9 @@ export function Lines({ series, limit, unit = "", height = 180, ticks }: { serie
   const pad = { l: 52, r: 14, t: 14, b: 22 };
   const all = series.flatMap((s) => s.points);
   const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const x0 = Math.min(...xs, 0), x1 = Math.max(...xs, 0), y1 = Math.max(...ys, limit ?? 0, 0) * 1.25 || 1;
+  // The axis spans the readings: times in milliseconds since 1970 or a
+  // count from 0, whichever the series holds.
+  const x0 = xs.length ? Math.min(...xs) : 0, x1 = xs.length ? Math.max(...xs) : 0, y1 = Math.max(...ys, limit ?? 0, 0) * 1.25 || 1;
   const X = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (width - pad.l - pad.r);
   const Y = (y: number) => height - pad.b - (y / y1) * (height - pad.t - pad.b);
   const marks = x0 === x1 ? [x0] : [x0, (x0 + x1) / 2, x1];

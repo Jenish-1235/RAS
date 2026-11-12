@@ -234,11 +234,14 @@ function GrantForm({ state, agent, open, onClose, refresh }: { state: State; age
   const flip = (set: string[], put: (next: string[]) => void, value: string) => put(set.includes(value) ? set.filter((x) => x !== value) : [...set, value]);
   const chip = (on: boolean) => cx("h-7 px-2.5 rounded-md border text-[12.5px] transition", on ? "border-white/70 bg-white text-ink" : "border-edge text-ash hover:border-white/30 hover:text-chalk");
   const attaches = actions.includes("service.attach");
+  const [busy, setBusy] = useState(false);
   const send = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       await call("POST", "/api/grants", { agent: agent.id, actions, services: [...services, ...(attaches ? fresh.split(/[\s,]+/).filter(Boolean) : [])], ...(hours ? { hours } : { permanent: true }) });
       setActions([]); setServices([]); setFresh(""); setProblem(""); onClose(); refresh();
-    } catch (err) { setProblem((err as Error).message); }
+    } catch (err) { setProblem((err as Error).message); } finally { setBusy(false); }
   };
   return (
     <Modal open={open} onClose={onClose} title={`Let ${agent.name}`}>
@@ -255,7 +258,7 @@ function GrantForm({ state, agent, open, onClose, refresh }: { state: State; age
           {hours === 0 && <p className="mt-2 text-[12.5px] text-wait">It will hold until a person takes it back. It still gives only what is named here.</p>}
         </div>
         {problem && <p className="text-stop text-[13px]">{problem}</p>}
-        <div className="flex justify-end gap-2"><Button kind="ghost" onClick={onClose}>Never mind</Button><Button kind="solid" onClick={send}>Grant it</Button></div>
+        <div className="flex justify-end gap-2"><Button kind="ghost" onClick={onClose}>Never mind</Button><Button kind="solid" disabled={busy} onClick={send}>Grant it</Button></div>
       </div>
     </Modal>
   );
@@ -313,7 +316,8 @@ export function Ledger({ state, by }: { state: State; by: string }) {
   const check = useVerified();
   const tail = useEvents("", 8, 5000);
   const [find, setFind] = useState("");
-  const record = useEvents("", by === everyone ? 400 : 200, 5000, by && by !== everyone ? by : "");
+  // The first view shows no record, so it asks for none.
+  const record = useEvents("", by === everyone ? 400 : 200, 5000, by && by !== everyone ? by : "", Boolean(by));
   const broken = check && !check.intact;
   const writers = [...new Set([...Object.keys(state.acted || {}), ...Object.keys(state.denied || {})])].sort((a, b) => (state.acted[b] || 0) - (state.acted[a] || 0));
   if (by) {

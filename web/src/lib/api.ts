@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Step = { weight?: number; run?: string; holdSeconds?: number };
 export type StepView = { weight?: number; run?: string; state: "done" | "now" | "next" | "failed" | "stopped" | "skipped"; endedAt?: string; seconds?: number };
-export type Result = { metric: string; stable: number | null; candidate: number; limit: number; pass: boolean };
+// noLimit: the check only compares, and there was nothing to compare with.
+export type Result = { metric: string; stable: number | null; candidate: number; limit: number; noLimit?: boolean; pass: boolean };
 export type Check = { metric: string; max?: number; maxIncreasePercent?: number };
 export type StageSpec = { name: string; target: string; steps: Step[]; checks?: Check[]; approval?: boolean; soakSeconds?: number };
 export type Stage = StageSpec & { status: "pending" | "progressing" | "completed" | "rolled-back" | "halted"; step: number; since?: string; startedAt?: string; completedAt?: string; approvedBy?: string; results?: Result[]; trial?: TrialRun };
@@ -40,7 +41,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res: Response;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(15000) });
   } catch {
     throw new Error("RAS can't be reached right now.");
   }
@@ -56,13 +57,21 @@ export function useRas(onRefused: (why: string) => void) {
   const [problem, setProblem] = useState("");
   const refused = useRef(onRefused);
   refused.current = onRefused;
-  const refresh = useCallback(async () => {
+  // One question at a time, and only the newest answer is shown: an older
+  // one arriving late must never take a finished release back to moving.
+  const asking = useRef(false), asked = useRef(0), shown = useRef(0);
+  const refresh = useCallback(async (force?: unknown) => {
+    if (asking.current && force !== true) return;
+    asking.current = true;
+    const mine = ++asked.current;
     try {
-      setState(await call<State>("GET", "/api/state"));
-      setProblem("");
+      const fresh = await call<State>("GET", "/api/state");
+      if (mine > shown.current) { shown.current = mine; setState(fresh); setProblem(""); }
     } catch (err) {
       if (err instanceof Refused) refused.current(err.message);
       else setProblem((err as Error).message);
+    } finally {
+      asking.current = false;
     }
   }, []);
   useEffect(() => {
@@ -70,21 +79,23 @@ export function useRas(onRefused: (why: string) => void) {
     const timer = setInterval(() => document.visibilityState === "visible" && refresh(), 2000);
     return () => clearInterval(timer);
   }, [refresh]);
-  return { state, problem, refresh };
+  // What a page calls after it acted is asked at once; the clock's own asks wait their turn.
+  return { state, problem, refresh: useCallback(() => refresh(true), [refresh]) };
 }
 
 // useEvents reads the ledger, oldest first: all of it, one release's
 // part, or what one actor did.
-export function useEvents(release: string, limit: number, every = 4000, actor = "") {
+export function useEvents(release: string, limit: number, every = 4000, actor = "", wanted = true) {
   const [events, setEvents] = useState<Event[] | null>(null);
   useEffect(() => {
+    if (!wanted) return;
     let alive = true;
     const read = () => call<Event[]>("GET", `/api/events?limit=${limit}${release ? `&release=${encodeURIComponent(release)}` : ""}${actor ? `&actor=${encodeURIComponent(actor)}` : ""}`)
       .then((found) => alive && setEvents(found.reverse())).catch(() => {});
     read();
     const timer = setInterval(() => document.visibilityState === "visible" && read(), every);
     return () => { alive = false; clearInterval(timer); };
-  }, [release, limit, every, actor]);
+  }, [release, limit, every, actor, wanted]);
   return events;
 }
 
@@ -99,13 +110,19 @@ export function useVerified() {
   return check;
 }
 
+// decoded is a part of the address as it was meant, or as written when it
+// can't be read: a stray % must not blank the screen.
+export function decoded(part: string): string {
+  try { return decodeURIComponent(part); } catch { return part; }
+}
+
 // useRoute is the page the address names, and what it narrows the page
 // to: #/releases/r-0042, #/services?on=canary.
 export function useRoute(): [string, string | undefined, URLSearchParams] {
   const read = () => {
     const [path, query = ""] = location.hash.split("?");
     const [, page = "overview", id] = path.split("/");
-    return [page, id && decodeURIComponent(id), new URLSearchParams(query)] as [string, string | undefined, URLSearchParams];
+    return [page, id && decoded(id), new URLSearchParams(query)] as [string, string | undefined, URLSearchParams];
   };
   const [route, setRoute] = useState(read);
   useEffect(() => {

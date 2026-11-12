@@ -40,3 +40,23 @@ func TestThePageHoldsNoInlineScriptOrStyle(t *testing.T) {
 		t.Fatal("the page has inline script or style, which its own policy forbids")
 	}
 }
+
+// A style the page writes itself carries the nonce its response gave it,
+// and every response gives another, so none can be guessed.
+func TestEachResponseGivesThePageANonceOfItsOwn(t *testing.T) {
+	nonce := func() (inPolicy, inPage string) {
+		res := httptest.NewRecorder()
+		Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/", nil))
+		policy := res.Header().Get("Content-Security-Policy")
+		_, after, _ := strings.Cut(policy, "'nonce-")
+		inPolicy, _, _ = strings.Cut(after, "'")
+		_, after, _ = strings.Cut(res.Body.String(), `name="csp-nonce" content="`)
+		inPage, _, _ = strings.Cut(after, `"`)
+		return inPolicy, inPage
+	}
+	first, page := nonce()
+	second, _ := nonce()
+	if len(first) < 20 || first != page || first == second {
+		t.Fatalf("the policy's nonce is %q and the page's %q, then %q; want one of its own each time, the same in both", first, page, second)
+	}
+}

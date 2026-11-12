@@ -73,3 +73,13 @@ func TestOnlyTheEndOfWhatACommandPrintsIsKept(t *testing.T) {
 		t.Fatalf("kept %q, want the last 8 bytes", out.kept)
 	}
 }
+
+func TestAJobOfTheServicesOwnImageRunsWithItsCommand(t *testing.T) {
+	calls := fakeDocker(t, false)
+	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "migrate", jobImage, hosts.Container{Command: []string{"api", "migrate"}}); err != nil {
+		t.Fatal(err)
+	}
+	if run := calls()[len(calls())-1]; !strings.HasSuffix(run, jobImage+" api migrate") {
+		t.Fatalf("the job ran as %q, want its image started with its command", run)
+	}
+}

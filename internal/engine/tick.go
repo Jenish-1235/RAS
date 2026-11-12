@@ -100,7 +100,7 @@ func (e *Engine) schedule(ctx context.Context, now time.Time) {
 				}
 				err := runner.Run(ctx, workload, driver.Job{
 					ID: fmt.Sprintf("%s/%s/%s/%d", name, job.Name, st.Name, slot), Name: job.Name,
-					Image: v.Parts[job.Name], Spec: e.spec(name, v.Tag, st.Target),
+					Image: v.Parts[job.Name], Spec: e.spec(name, v.Tag, st.Target), Command: job.Command,
 				})
 				var rejected *driver.Rejected
 				ended := payload{Target: st.Target, Job: job.Name, Slot: slot}
@@ -255,7 +255,7 @@ func goingBack(r *Release, st *Stage, err error) string {
 func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now time.Time) bool {
 	name := st.Steps[st.Step].Run
 	v, _ := e.state.version(r.Service, r.Version.Tag)
-	job := driver.Job{ID: fmt.Sprintf("%s/%s/%d", r.ID, st.Name, st.Step), Name: name, Image: v.Parts[name], Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
+	job := driver.Job{ID: fmt.Sprintf("%s/%s/%d", r.ID, st.Name, st.Step), Name: name, Image: v.Parts[name], Spec: e.spec(r.Service, r.Version.Tag, st.Target), Command: v.command(name)}
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 
 	// The settings may have changed under a release that is under way.

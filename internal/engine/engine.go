@@ -126,9 +126,23 @@ type Version struct {
 	PushedBy  string            `json:"pushedBy"`
 }
 
+// command is what the version's job of that name is started with, or nil
+// for one that runs as its image says.
+func (v Version) command(job string) []string {
+	for _, j := range v.Jobs {
+		if j.Name == job {
+			return j.Command
+		}
+	}
+	return nil
+}
+
 // Job is one of a version's parts that a stage runs to its end.
 type Job struct {
 	Name string `json:"name"`
+	// Command is what the job's image is started with, when not its own
+	// command: a job that is the service's own image, run another way.
+	Command []string `json:"command,omitempty"`
 	// After runs it once the stage has moved all its traffic: a test of
 	// the new version. Otherwise it runs before any traffic moves: a
 	// migration.

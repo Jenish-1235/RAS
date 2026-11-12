@@ -222,7 +222,14 @@ func asManifestSays(v *engine.Version, dir string) error {
 		}
 		for _, name := range slices.Sorted(maps.Keys(s.Jobs)) {
 			job := s.Jobs[name]
-			v.Jobs = append(v.Jobs, engine.Job{Name: name, After: job.When == manifest.After, On: job.On, Every: int(job.Interval() / time.Second)})
+			v.Jobs = append(v.Jobs, engine.Job{Name: name, Command: job.Command, After: job.When == manifest.After, On: job.On, Every: int(job.Interval() / time.Second)})
+			// A job that runs the service's own image takes that image.
+			if len(job.Command) > 0 {
+				if v.Parts == nil {
+					v.Parts = map[string]string{}
+				}
+				v.Parts[name] = v.Ref
+			}
 		}
 	}
 	return nil

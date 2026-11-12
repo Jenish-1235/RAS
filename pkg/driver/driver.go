@@ -167,6 +167,9 @@ type Job struct {
 	Name  string // what the service calls it, such as "migrate"
 	Image string // what to run: the version's part of that name
 	Spec  Spec   // how the version it belongs to runs; the job runs with the same settings
+	// Command is what Image is started with, when not its own command: a
+	// job that is the service's own image, run another way.
+	Command []string
 }
 
 // Jobs is implemented by targets that can run a job beside a workload.

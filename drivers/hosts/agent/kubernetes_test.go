@@ -255,3 +255,23 @@ func TestTheClusterAgentMayNotListSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestOnAClusterAJobOfTheServicesOwnImageRunsWithItsCommand(t *testing.T) {
+	fake := &cluster{stated: map[string]map[string]any{}, jobEnds: "succeeded"}
+	api := httptest.NewServer(fake)
+	defer api.Close()
+	k := &Kubernetes{API: api.URL}
+	image := "registry.example.com/shop@sha256:" + strings.Repeat("e", 64)
+	if err := k.Finish(context.Background(), "r-0003/cluster/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7", Command: []string{"shop", "migrate"}}); err != nil {
+		t.Fatal(err)
+	}
+	for request, body := range fake.stated {
+		if strings.Contains(request, "/jobs/") {
+			if stated, _ := json.Marshal(body); !strings.Contains(string(stated), `"args":["shop","migrate"]`) {
+				t.Fatalf("the Job was stated as %s, want its container started with the job's command", stated)
+			}
+			return
+		}
+	}
+	t.Fatal("no Job was stated")
+}

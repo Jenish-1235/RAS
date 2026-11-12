@@ -485,7 +485,8 @@ func (f *Fleet) Run(_ context.Context, w driver.Workload, job driver.Job) error 
 	}
 	// It gets no port, and neither the service's command nor its data: a
 	// job is its own program, and it must not write beside a running store.
-	beside.Publish, beside.Command, beside.Data, beside.Aliases = nil, nil, "", nil
+	// A job that is the service's own image run another way says how.
+	beside.Publish, beside.Command, beside.Data, beside.Aliases = nil, job.Command, "", nil
 	if !IsImage(job.Image) {
 		return fmt.Errorf("the %s job's image must be pinned by its digest", job.Name)
 	}

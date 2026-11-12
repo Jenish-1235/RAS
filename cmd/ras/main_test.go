@@ -649,3 +649,18 @@ func TestPlanWritesADraftIntoAFolderItMakes(t *testing.T) {
 		t.Fatalf("the draft of a service run from an image is %q, %v", written, err)
 	}
 }
+
+func TestAJobOfTheServicesOwnImageIsHandedOverAsThatImage(t *testing.T) {
+	server := newRAS(t)
+	dir := reviewed(t)
+	if err := os.WriteFile(filepath.Join(dir, "ras.yaml"), []byte("service: api\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 8080}\njobs: {migrate: {command: [api, migrate], when: before}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := say(t, "release", "-service", "api", "-image", pinned, "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	v := server.versions[0]
+	if v.Parts["migrate"] != pinned || len(v.Jobs) != 1 || strings.Join(v.Jobs[0].Command, " ") != "api migrate" {
+		t.Fatalf("version = %+v, want the migration as the service's own image with its command", v)
+	}
+}

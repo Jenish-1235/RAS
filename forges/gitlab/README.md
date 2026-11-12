@@ -32,7 +32,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - A service that is a ready-made image gets a `pin` job in place of a build: it fetches the image and keeps its digest, which is what the release job hands over. A tag is never released, because it can point at something else tomorrow.
 - Only a run that may release logs in to the registry, pushes the image and gets a `release` job. Every other run builds the image and pushes nothing, so a broken Dockerfile is found before the merge.
 - What is released is the image's digest, read back after the push. A tag is never handed to RAS.
-- The image of each of the service's jobs is built in the same job, pushed as `<project image>/<service>/<job>`, and handed over with the service as `-part <job>=<digest>`.
+- The image of each of the service's jobs is built in the same job, pushed as `<project image>/<service>/<job>`, and handed over with the service as `-part <job>=<digest>`. A job with a `command` runs the service's own image, so nothing more is built for it and `ras release` hands over that image.
 - A check's `Beside` becomes the job's `services` and its `Env` the job's `variables`.
 - The `release` job carries an ID token made out to RAS and no other credential.
 

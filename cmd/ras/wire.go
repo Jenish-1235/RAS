@@ -183,6 +183,9 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		// same program anyone can build, so it needs no token.
 		mux.Handle("GET /cli/", http.StripPrefix("/cli/", http.FileServer(http.Dir(settings.CLI))))
 	}
+	if mended := log.Mended(); mended != "" {
+		fmt.Fprintf(out, "The ledger %s was put right: %s.\n", settings.Ledger, mended)
+	}
 	fmt.Fprintf(out, "RAS is listening on http://%s with %d events in %s.\n", settings.Listen, len(log.Events()), settings.Ledger)
 	var told func(context.Context)
 	if chat := settings.Chat; chat != nil {

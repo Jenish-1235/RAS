@@ -296,6 +296,13 @@ const kindOf = (state: State, id: string) => {
   return known === "ci" || id.startsWith("gitlab:") ? "pipeline" : known || (id === "ras" ? "RAS itself" : "machine");
 };
 
+// called is what an actor is called for a reader: a pipeline by the
+// project it belongs to, when RAS knows it, and anyone else by their name.
+const called = (state: State, id: string) => {
+  const project = id.startsWith("gitlab:project-") && state.services.find((x) => x.origin?.id === id.slice("gitlab:project-".length))?.origin?.path;
+  return project || state.names[id] || id.replace(/^gitlab:/, "");
+};
+
 // Ledger answers two questions: can the record be trusted, and who wrote
 // it. The first view proves the chain and names everyone who ever acted;
 // one of them picked, their record is one step in.
@@ -307,7 +314,7 @@ export function Ledger({ state, by }: { state: State; by: string }) {
   const broken = check && !check.intact;
   const writers = [...new Set([...Object.keys(state.acted || {}), ...Object.keys(state.denied || {})])].sort((a, b) => (state.acted[b] || 0) - (state.acted[a] || 0));
   if (by) {
-    const name = by === everyone ? "Every event, in order" : state.names[by] || by;
+    const name = by === everyone ? "Every event, in order" : called(state, by);
     return (
       <div className="grid gap-9">
         <a href="#/ledger" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Ledger</a>
@@ -356,7 +363,7 @@ export function Ledger({ state, by }: { state: State; by: string }) {
         {writers.map((id) => (
           <a key={id} href={`#/ledger?by=${encodeURIComponent(id)}`} className="group panel p-5 transition duration-300 hover:border-white/25 hover:-translate-y-0.5">
             <div className="flex items-center text-ash text-[12.5px]">{kindOf(state, id)}<ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition" /></div>
-            <div className="mt-3 text-[20px] font-medium tracking-[-0.02em] truncate">{state.names[id] || id}</div>
+            <div className="mt-3 text-[20px] font-medium tracking-[-0.02em] truncate">{called(state, id)}</div>
             <div className="mt-4 flex items-end gap-2">
               <span className="text-[34px] leading-none font-medium tracking-[-0.04em]"><Figure value={state.acted[id] || 0} /></span>
               <span className="pb-0.5 text-[12.5px] text-smoke">{(state.acted[id] || 0) === 1 ? "change" : "changes"}{state.denied[id] ? <span className="text-stop">, {state.denied[id]} refused</span> : null}</span>

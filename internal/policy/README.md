@@ -15,7 +15,7 @@ Decides who may do what. A missing rule means no. Layer: core.
 - A pipeline may only `VersionPush`.
 - `Retire`, which takes a service down, is for people only: it can't be put in a grant.
 - `Attach`, which puts a service under RAS, can be granted to an agent, and only by name: a grant for every service (`*`) doesn't reach a service that doesn't exist yet. Like everything an agent does, it needs a reason.
-- A grant ends at a moment, or has no end and lasts until a person takes it back (`Grant.Live`). The API makes one permanent only when asked to in so many words; a grant with no length is refused.
+- A grant ends between an hour and 90 days from when it is made, or says it is `Permanent` and lasts until a person takes it back; one with no end that doesn't say so is refused (`Grant.Validate`, which also holds it to 100 services and 20 actions). A grant recorded with no end before `Permanent` existed still has none (`Grant.Live`).
 - `HostInvite`, which lets a machine join, is for people only as well.
 - An actor with `Services` set may act on those services and no other, whatever its kind. A project's pipeline is tied this way to the services built from that project.
 - An agent can never `Approve`, `SkipWait`, `GrantCreate` or `GrantRevoke`, whatever its grants say.

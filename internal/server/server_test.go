@@ -268,3 +268,10 @@ func TestAGrantIsPermanentOnlyWhenItSaysSo(t *testing.T) {
 		t.Fatalf("the ledger says %s, want that it lasts until taken back", events)
 	}
 }
+
+func TestAReviewMustSayGoOrNoGo(t *testing.T) {
+	api := newAPI(t)
+	if code, body := do(api, http.MethodPost, "/api/releases/r-0001/review", "person-token", `{"note": "looked fine"}`); code != http.StatusBadRequest || !strings.Contains(body, "go (true) or no-go (false)") {
+		t.Fatalf("a review that said neither got %d %s, want it refused, not taken as an objection", code, body)
+	}
+}

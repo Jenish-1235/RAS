@@ -36,6 +36,9 @@ func (c Check) Validate() error {
 	if c.Max <= 0 && c.MaxIncreasePercent <= 0 {
 		return fmt.Errorf("check on %s needs max or maxIncreasePercent", c.Metric)
 	}
+	if c.MaxIncreasePercent > 0 && c.IgnoreBelow <= 0 {
+		return fmt.Errorf("check on %s compares with the version before, so it needs ignoreBelow: against a version with none, a single one would end the release", c.Metric)
+	}
 	return nil
 }
 

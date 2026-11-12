@@ -48,3 +48,12 @@ func TestFailureNamesEveryFailedCheck(t *testing.T) {
 		t.Fatalf("Failure = %q, want %q", got, want)
 	}
 }
+
+func TestARelativeCheckNeedsAFloor(t *testing.T) {
+	if (Check{Metric: ErrorRate, MaxIncreasePercent: 50}).Validate() == nil {
+		t.Fatal("a check that compares with no floor was accepted: one error against a version with none would end a release")
+	}
+	if err := (Check{Metric: ErrorRate, MaxIncreasePercent: 50, IgnoreBelow: 1}).Validate(); err != nil {
+		t.Fatalf("a check with a floor was refused: %v", err)
+	}
+}

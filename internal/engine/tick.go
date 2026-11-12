@@ -295,12 +295,12 @@ func (e *Engine) runTrial(ctx context.Context, r *Release, st *Stage, i int, now
 			run.Before = &was.Measure
 		}
 	}
-	slower, failing := t.Slower, t.Errors
-	if slower == 0 {
-		slower = defaultSlower
+	slower, failing := defaultSlower, defaultErrors
+	if t.Slower != nil {
+		slower = *t.Slower
 	}
-	if failing == 0 {
-		failing = defaultErrors
+	if t.Errors != nil {
+		failing = *t.Errors
 	}
 	said := fmt.Sprintf("%d requests, %.2f%% failed, p95 %.1f ms", measure.Requests, measure.ErrorRate, measure.P95)
 	cause := ""

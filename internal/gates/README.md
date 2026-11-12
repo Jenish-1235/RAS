@@ -13,7 +13,7 @@ Judges a new version's numbers against a stage's checks. Layer: core.
 ## Rules
 - Every function is pure: no state, no clock, no I/O.
 - With both limits set and a stable sample, the lower limit applies.
-- A relative limit is never below `IgnoreBelow`, so a stable value of zero can't make the limit zero.
+- A relative limit is never below `IgnoreBelow`, so a stable value of zero can't make the limit zero. A check with `MaxIncreasePercent` must have an `IgnoreBelow` (`Validate`): without one, a single error against a version with none would end a release.
 - A candidate value below `IgnoreBelow` passes, whatever the limits.
 - A check with only `MaxIncreasePercent` and no stable sample has `NoLimit` set and passes.
 - `Result.Limit` is the limit that was applied, so a surface shows the number that decided.

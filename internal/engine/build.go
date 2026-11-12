@@ -123,7 +123,7 @@ func (e *Engine) triable(v Version, svc Service) error {
 		return invalid("A load test asks the service on its port, and this version answers on none.")
 	case !strings.HasPrefix(t.Path, "/") || len(t.Path) > maxHealth || t.Rate < 1 || t.Rate > maxTrialRate || t.Seconds < minTrialSeconds || t.Seconds > maxTrialSeconds:
 		return invalid("A load test asks a path such as /healthz, between 1 and %d times a second, for between %d seconds and %d minutes.", maxTrialRate, minTrialSeconds, maxTrialSeconds/60)
-	case len(t.On) == 0 || t.Slower < 0 || t.Slower > 1000 || t.Errors < 0 || t.Errors > 100:
+	case len(t.On) == 0, t.Slower != nil && (*t.Slower < 0 || *t.Slower > 1000), t.Errors != nil && (*t.Errors < 0 || *t.Errors > 100):
 		return invalid("A load test names the stages that run it, how many percent slower the new version may be, and how many percent of requests may fail.")
 	}
 	for _, stage := range t.On {

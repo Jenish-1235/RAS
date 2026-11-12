@@ -44,7 +44,7 @@ func (s Step) isTrial() bool { return s.Run == loadTest }
 // shortName is what a job or an attached service may be called. A job's
 // name is also the name of a version's part, and a service's becomes part
 // of an image's and a container's name.
-var shortName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+var shortName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$`)
 
 // StageSpec is one stop on a service's path: a target, how traffic moves
 // there, what must stay healthy, and what has to happen before it starts.
@@ -151,8 +151,8 @@ type Trial struct {
 	Rate    int      `json:"rate"`
 	Seconds int      `json:"seconds"`
 	On      []string `json:"on"`               // the stages that run it: load belongs where it can do no harm
-	Slower  int      `json:"slower,omitempty"` // percent the p95 may worsen against the version before; 50 when left out
-	Errors  float64  `json:"errors,omitempty"` // percent of requests that may fail; 1 when left out
+	Slower  *int     `json:"slower,omitempty"` // percent the p95 may worsen against the version before; 50 when left out, and 0 means not at all
+	Errors  *float64 `json:"errors,omitempty"` // percent of requests that may fail; 1 when left out, and 0 means none
 }
 
 // TrialRun is one load test of one version on one stage, and how it went.

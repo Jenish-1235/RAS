@@ -1,28 +1,29 @@
 {
-  "name": "@ras/web",
+  "name": "ras-screen",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
-    "lint:tokens": "node scripts/check-tokens.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.0",
-    "@fontsource-variable/geist-mono": "^5.3.0",
-    "@tanstack/react-query": "^5.105.3",
+    "@fontsource-variable/geist": "^5.2.6",
+    "@fontsource-variable/geist-mono": "^5.2.6",
+    "cmdk": "^1.1.1",
     "lucide-react": "^1.67.0",
+    "motion": "^14.12.0",
     "radix-ui": "^1.8.1",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "react-router": "^8.5.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",
+    "tailwindcss": "^4.3.5",
     "typescript": "~5.8.3",
-    "vite": "^6.3.5"
+    "vite": "^6.4.5"
   }
 }

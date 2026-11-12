@@ -1,0 +1,542 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Jenish-1235/ras/internal/gates"
+	"github.com/Jenish-1235/ras/pkg/driver"
+)
+
+// Tick moves every release as far as it can go right now. The caller runs it
+// on a timer. Because each move is "make the target look like this" followed
+// by an event, a tick that dies halfway is simply repeated by the next one.
+//
+// The lock is held across driver calls, so a slow target delays reads for up
+// to its timeout. Fine for one binary and a handful of targets.
+func (e *Engine) Tick(ctx context.Context, now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	defer e.schedule(ctx, now)
+	// A release takes several moves in a row when nothing makes it wait.
+	for range 64 {
+		moved := false
+		for _, r := range e.state.releases {
+			switch r.Status {
+			case Progressing:
+				moved = e.progress(ctx, r, now) || moved
+			case RollingBack:
+				moved = e.revert(ctx, r, now) || moved
+			}
+		}
+		if !moved {
+			return
+		}
+	}
+}
+
+// schedule runs the jobs that live versions want run every so often. A
+// job's runs start on the clock: run n is due n intervals after the epoch,
+// so one for every 24 hours starts at midnight UTC. Each run is asked for
+// under one name until it ends, so it happens once, and a run that is
+// still going when the next is due is finished first: runs never overlap.
+// How a run ended is recorded; a failed one is not tried again before the
+// next is due.
+func (e *Engine) schedule(ctx context.Context, now time.Time) {
+	for _, name := range e.order {
+		svc := e.services[name]
+		for _, st := range svc.Path {
+			workload := driver.Workload{Target: st.Target, Service: name}
+			v, _ := e.state.version(name, e.state.live[workload])
+			for _, job := range v.Jobs {
+				runner, runs := e.cfg.Drivers[st.Target].(driver.Jobs)
+				if job.Every == 0 || !job.runsOn(st.Name) || !runs {
+					continue
+				}
+				key := due{workload, job.Name}
+				slot, started := e.running[key]
+				if !started {
+					slot = now.Unix() / int64(job.Every)
+				}
+				if e.state.ran[key] >= slot {
+					continue
+				}
+				e.running[key] = slot
+				err := runner.Run(ctx, workload, driver.Job{
+					ID: fmt.Sprintf("%s/%s/%s/%d", name, job.Name, st.Name, slot), Name: job.Name,
+					Image: v.Parts[job.Name], Spec: e.spec(name, v.Tag, st.Target),
+				})
+				var rejected *driver.Rejected
+				ended := payload{Target: st.Target, Job: job.Name, Slot: slot}
+				switch {
+				case err == nil:
+					summary := fmt.Sprintf("The %s job of %s ran on %s.", job.Name, name, st.Name)
+					err = e.emit(now, evJobRan, System, name, "", summary, ended)
+				case errors.As(err, &rejected):
+					ended.Said = rejected.Detail
+					summary := fmt.Sprintf("The %s job of %s failed on %s. %s", job.Name, name, st.Name, rejected.Detail)
+					err = e.emit(now, evJobFailed, System, name, "", summary, ended)
+				}
+				// Still running, or the target or the ledger couldn't be
+				// reached: the same run is asked for again on the next tick.
+				if err == nil {
+					delete(e.running, key)
+				}
+			}
+		}
+	}
+}
+
+// progress makes at most one move on a release and reports whether it did.
+func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
+	i := r.current()
+	if i < 0 {
+		return e.finish(r, now)
+	}
+	st := &r.Stages[i]
+	workload := driver.Workload{Target: st.Target, Service: r.Service}
+
+	if st.Status == StagePending {
+		if e.reverting(r.Service) || e.awaits(e.state, r, st.Target) != "" || soakLeft(r, i, now) > 0 {
+			return false
+		}
+		if st.Approval && st.ApprovedBy == "" {
+			// The moment it began to wait is recorded once, so people can be
+			// told and the wait can be measured.
+			if !st.AskedAt.IsZero() {
+				return false
+			}
+			summary := fmt.Sprintf("%s %s is ready for %s and waits for a person to approve.", r.Service, r.Version.Tag, st.Name)
+			return e.emit(now, evGateWaiting, System, r.Service, r.ID, summary, payload{Stage: i}) == nil
+		}
+		// A build this target hasn't seen is uploaded now. That is only ever a
+		// workload with nothing live, which is why it waited for the stage.
+		if v, _ := e.state.version(r.Service, r.Version.Tag); v.Artifact != "" && v.Ref == "" && v.Refs[st.Target] == "" {
+			if _, uploads := e.cfg.Drivers[st.Target].(driver.Preparer); uploads {
+				ref, err := e.prepare(ctx, v, st.Target)
+				if err != nil {
+					return e.stumble(r, fmt.Sprintf("Can't upload %s to %s", v.Tag, st.Target), err, now)
+				}
+				summary := fmt.Sprintf("RAS uploaded %s to %s.", v.Tag, st.Target)
+				return e.emit(now, evPrepared, System, r.Service, r.ID, summary, payload{Tag: v.Tag, Target: st.Target, Ref: ref}) == nil
+			}
+		}
+		previous := e.state.live[workload]
+		summary := fmt.Sprintf("%s started: %s replaces %s.", capitalize(st.Name), r.Version.Tag, previous)
+		if previous == "" {
+			summary = fmt.Sprintf("%s started. Nothing runs there yet, so %s goes straight to 100%%.", capitalize(st.Name), r.Version.Tag)
+		}
+		started := payload{Stage: i, Previous: previous}
+		if previous != "" && len(st.Checks) > 0 {
+			// Read the old version before touching it, so even a stage that goes
+			// straight to 100% has something to compare the new version with.
+			before, err := e.cfg.Meters[st.Target].Sample(ctx, workload, e.ref(r.Service, previous, st.Target), baselineWindow)
+			if err == nil && before.Requests > 0 {
+				started.Baseline = &before
+			}
+		}
+		return e.emit(now, evStageStarted, System, r.Service, r.ID, summary, started) == nil
+	}
+
+	step := st.Steps[st.Step]
+	if step.isTrial() {
+		return e.runTrial(ctx, r, st, i, now)
+	}
+	if step.isJob() {
+		return e.runJob(ctx, r, st, i, now)
+	}
+	if !st.Applied {
+		if err := e.cfg.Drivers[st.Target].Apply(ctx, workload, e.split(r, st, step.Weight)); err != nil {
+			return e.applyFailed(r, st, i, err, now)
+		}
+		delete(e.trouble, r.ID)
+		delete(e.applying, r.ID)
+		delete(e.latest, r.ID) // the last step's numbers don't describe this one
+		delete(e.judged, r.ID)
+		e.failures[r.ID] = 0
+		summary := fmt.Sprintf("%s is at %d%% on %s.", r.Version.Tag, step.Weight, st.Name)
+		return e.emit(now, evStepApplied, System, r.Service, r.ID, summary, payload{Stage: i}) == nil
+	}
+
+	// Look at a step only after a quarter of its hold, so one noisy second
+	// can't end a release.
+	elapsed := now.Sub(st.Since)
+	if elapsed < step.hold()/4 && !st.HoldSkipped {
+		return false
+	}
+	if now.Sub(e.judged[r.ID]) < min(judgeEvery, step.hold()/4) && !st.HoldSkipped {
+		return false
+	}
+	e.judged[r.ID] = now
+	results, baseline, enough := e.judge(ctx, r, st, min(elapsed, step.hold()))
+	e.latest[r.ID] = results
+	if len(results) > 0 {
+		e.trend[r.ID] = append(e.trend[r.ID], Reading{At: now, Stage: i, Weight: step.Weight, Results: results})
+		if n := len(e.trend[r.ID]); n > maxTrend {
+			e.trend[r.ID] = e.trend[r.ID][n-maxTrend:]
+		}
+	}
+	if enough && !gates.Passed(results) {
+		cause := fmt.Sprintf("At %d%% on %s, %s.", step.Weight, st.Name, gates.Failure(results))
+		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause, payload{Stage: i, Checks: results}) != nil {
+			return false
+		}
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, ByCheck: true}) == nil
+	}
+	if elapsed < step.hold() && !st.HoldSkipped {
+		return false
+	}
+	if !enough && !st.HoldSkipped {
+		return false // not enough traffic to trust the numbers; keep holding
+	}
+	summary := fmt.Sprintf("%s held healthy at %d%% on %s.", r.Version.Tag, step.Weight, st.Name)
+	if st.Step == len(st.Steps)-1 {
+		summary = fmt.Sprintf("%s is done: %s serves all traffic there.", capitalize(st.Name), r.Version.Tag)
+	}
+	return e.emit(now, evStepPassed, System, r.Service, r.ID, summary, payload{Stage: i, Checks: results, Baseline: baseline}) == nil
+}
+
+// goingBack says what a rollback that isn't done yet is waiting for.
+func goingBack(r *Release, st *Stage, err error) string {
+	var pending *driver.Pending
+	switch {
+	case !errors.As(err, &pending):
+		return fmt.Sprintf("Can't reach %s to roll back: %v. Trying again.", st.Target, err)
+	case st.Previous == "":
+		return fmt.Sprintf("Stopping %s on %s: %s.", r.Version.Tag, st.Name, pending.Detail)
+	}
+	return fmt.Sprintf("Rolling %s back to %s: %s.", st.Name, st.Previous, pending.Detail)
+}
+
+// runJob has the stage's target run the job of the step the stage is on,
+// and moves on once it has finished. It is asked again on every tick, and
+// the target runs it once: a job is a migration as often as it is a test.
+//
+// A job that fails ends the release, and what it changed stays: going back
+// restores the version, never the database. So a job must suit the version
+// it runs before as well as the one it runs for.
+func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now time.Time) bool {
+	name := st.Steps[st.Step].Run
+	v, _ := e.state.version(r.Service, r.Version.Tag)
+	job := driver.Job{ID: fmt.Sprintf("%s/%s/%d", r.ID, st.Name, st.Step), Name: name, Image: v.Parts[name], Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
+	workload := driver.Workload{Target: st.Target, Service: r.Service}
+
+	err := e.cfg.Drivers[st.Target].(driver.Jobs).Run(ctx, workload, job)
+	var pending *driver.Pending
+	var rejected *driver.Rejected
+	switch {
+	case err == nil:
+		delete(e.trouble, r.ID)
+		e.failures[r.ID] = 0
+		summary := fmt.Sprintf("The %s job finished on %s.", name, st.Name)
+		return e.emit(now, evStepPassed, System, r.Service, r.ID, summary, payload{Stage: i}) == nil
+	case errors.As(err, &pending):
+		e.trouble[r.ID] = fmt.Sprintf("Running the %s job on %s: %s.", name, st.Name, pending.Detail)
+		return false
+	case errors.As(err, &rejected):
+		cause := fmt.Sprintf("The %s job failed on %s.", name, st.Name)
+		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause+" "+rejected.Detail, payload{Stage: i}) != nil {
+			return false
+		}
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, Said: rejected.Detail, ByCheck: true}) == nil
+	}
+	return e.stumble(r, fmt.Sprintf("Can't run the %s job on %s", name, st.Target), err, now)
+}
+
+// runTrial has the stage's target put the new version under load, and
+// judges what it measured: too many failures, or a 95th percentile slower
+// than the version before by more than the version allows, ends the
+// release. It is asked on every tick under one name, so it runs once.
+func (e *Engine) runTrial(ctx context.Context, r *Release, st *Stage, i int, now time.Time) bool {
+	v, _ := e.state.version(r.Service, r.Version.Tag)
+	t := v.Trial
+	trial := driver.Trial{ID: fmt.Sprintf("%s/%s/trial", r.ID, st.Name), Path: t.Path, Rate: t.Rate, Seconds: t.Seconds, Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
+	measure, err := e.cfg.Drivers[st.Target].(driver.Trier).Try(ctx, driver.Workload{Target: st.Target, Service: r.Service}, trial)
+	var pending *driver.Pending
+	var rejected *driver.Rejected
+	switch {
+	case errors.As(err, &pending):
+		e.trouble[r.ID] = fmt.Sprintf("Load testing %s on %s: %d requests a second for %d seconds.", r.Version.Tag, st.Name, t.Rate, t.Seconds)
+		return false
+	case errors.As(err, &rejected):
+		cause := fmt.Sprintf("The load test couldn't run on %s.", st.Name)
+		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause+" "+rejected.Detail, payload{Stage: i}) != nil {
+			return false
+		}
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, Said: rejected.Detail, ByCheck: true}) == nil
+	case err != nil:
+		return e.stumble(r, fmt.Sprintf("Can't load test on %s", st.Target), err, now)
+	}
+	delete(e.trouble, r.ID)
+	e.failures[r.ID] = 0
+
+	run := TrialRun{Release: r.ID, Tag: r.Version.Tag, Stage: st.Name, At: now, Measure: measure}
+	// It is held against the last other version that passed on this stage.
+	history := e.state.trials[r.Service]
+	for j := len(history) - 1; j >= 0 && run.Before == nil; j-- {
+		if was := history[j]; was.Stage == st.Name && was.Passed && was.Tag != r.Version.Tag {
+			run.Before = &was.Measure
+		}
+	}
+	slower, failing := t.Slower, t.Errors
+	if slower == 0 {
+		slower = defaultSlower
+	}
+	if failing == 0 {
+		failing = defaultErrors
+	}
+	said := fmt.Sprintf("%d requests, %.2f%% failed, p95 %.1f ms", measure.Requests, measure.ErrorRate, measure.P95)
+	cause := ""
+	switch {
+	case measure.Requests == 0:
+		cause = fmt.Sprintf("The load test on %s got no request through.", st.Name)
+	case measure.ErrorRate > failing:
+		cause = fmt.Sprintf("Under load on %s, %.2f%% of requests failed, limit %.2f%%.", st.Name, measure.ErrorRate, failing)
+	case run.Before != nil && measure.P95 > run.Before.P95*(1+float64(slower)/100) && measure.P95-run.Before.P95 > trialNoise:
+		cause = fmt.Sprintf("Under load on %s, p95 was %.1f ms, and %.1f ms for the version before: more than %d%% slower.", st.Name, measure.P95, run.Before.P95, slower)
+	}
+	if cause != "" {
+		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause, payload{Stage: i, Trial: &run}) != nil {
+			return false
+		}
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, Said: said, ByCheck: true}) == nil
+	}
+	run.Passed = true
+	summary := fmt.Sprintf("The load test passed on %s: %s.", st.Name, said)
+	if run.Before != nil {
+		summary = fmt.Sprintf("The load test passed on %s: %s, against %.1f ms for the version before.", st.Name, said, run.Before.P95)
+	}
+	return e.emit(now, evStepPassed, System, r.Service, r.ID, summary, payload{Stage: i, Trial: &run}) == nil
+}
+
+// finish closes a release that has no stage left. A drill that gets this far
+// has failed: the broken build passed, so it is taken back out.
+func (e *Engine) finish(r *Release, now time.Time) bool {
+	if r.Drill {
+		cause := "The drill failed: a deliberately broken build passed every check. Tighten this stage's checks."
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, cause, payload{Cause: cause, Missed: true}) == nil
+	}
+	summary := fmt.Sprintf("%s %s is live on every stage.", r.Service, r.Version.Tag)
+	return e.emit(now, evCompleted, System, r.Service, r.ID, summary, payload{}) == nil
+}
+
+// revert undoes one stage of a release that is rolling back, newest first.
+// A superseded release only undoes the stage it was in the middle of.
+func (e *Engine) revert(ctx context.Context, r *Release, now time.Time) bool {
+	for i := len(r.Stages) - 1; i >= 0; i-- {
+		st := &r.Stages[i]
+		if st.Status != StageProgressing && (st.Status != StageCompleted || r.SupersededBy != "") {
+			continue
+		}
+		// Going back to nothing is an order too. Left alone, the target would
+		// keep being told to run a version this release has given up on.
+		workload := driver.Workload{Target: st.Target, Service: r.Service}
+		back, summary := driver.Split{}, fmt.Sprintf("%s runs nothing again: %s was the first version there.", capitalize(st.Name), r.Version.Tag)
+		if st.Previous != "" {
+			back, summary = e.whole(r.Service, st.Previous, st.Target), fmt.Sprintf("%s is back on %s.", capitalize(st.Name), st.Previous)
+		}
+		var kept *driver.Kept
+		stopped := st.Previous == ""
+		switch err := e.cfg.Drivers[st.Target].Apply(ctx, workload, back); {
+		case err == nil:
+		case errors.As(err, &kept):
+			stopped = false
+			summary = fmt.Sprintf("%s keeps %s: nothing ran there before it, and %s.", capitalize(st.Name), r.Version.Tag, kept.Detail)
+		default:
+			// A rollback never gives up: it retries on every tick.
+			e.trouble[r.ID] = goingBack(r, st, err)
+			return false
+		}
+		delete(e.trouble, r.ID)
+		return e.emit(now, evStageReverted, System, r.Service, r.ID, summary, payload{Stage: i, Stopped: stopped}) == nil
+	}
+	summary := fmt.Sprintf("%s %s is rolled back.", r.Service, r.Version.Tag)
+	switch {
+	case r.SupersededBy != "":
+		summary = fmt.Sprintf("%s made way for %s.", r.Version.Tag, r.SupersededBy)
+	case r.Drill && r.ByCheck:
+		summary = fmt.Sprintf("Drill passed: %s caught the broken build and rolled it back.", r.Stages[0].Name)
+	}
+	delete(e.latest, r.ID)
+	return e.emit(now, evRolledBack, System, r.Service, r.ID, summary, payload{}) == nil
+}
+
+// applyFailed handles a target that didn't take a step. A target that is
+// still getting there is waited for, one that says the version doesn't work
+// is rolled back, and anything else is retried a few times and then paused.
+func (e *Engine) applyFailed(r *Release, st *Stage, i int, err error, now time.Time) bool {
+	weight := st.Steps[st.Step].Weight
+	var pending *driver.Pending
+	if errors.As(err, &pending) {
+		if e.applying[r.ID].IsZero() {
+			e.applying[r.ID] = now
+		}
+		e.trouble[r.ID] = fmt.Sprintf("Moving %s to %d%%: %s.", st.Name, weight, pending.Detail)
+		if now.Sub(e.applying[r.ID]) < applyTimeout {
+			return false
+		}
+		delete(e.applying, r.ID)
+		cause := fmt.Sprintf("Paused: %s took more than %s to reach %d%% (%s). Resume to keep waiting, or roll back.", st.Name, took(applyTimeout), weight, pending.Detail)
+		return e.emit(now, evPaused, System, r.Service, r.ID, cause, payload{Cause: cause}) == nil
+	}
+	var rejected *driver.Rejected
+	if errors.As(err, &rejected) {
+		// The sentence stays short. What the target said goes beside it, as it
+		// said it, for whoever wants to read it.
+		cause := fmt.Sprintf("At %d%% on %s, the new version couldn't run.", weight, st.Name)
+		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause+" "+rejected.Detail, payload{Stage: i}) != nil {
+			return false
+		}
+		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, Said: rejected.Detail, ByCheck: true}) == nil
+	}
+	return e.stumble(r, "Can't reach "+st.Target, err, now)
+}
+
+// stumble records a call to a target whose outcome is unknown. It is tried
+// again on the next ticks, and after a few failures in a row the release
+// pauses for a person.
+func (e *Engine) stumble(r *Release, what string, err error, now time.Time) bool {
+	e.failures[r.ID]++
+	e.trouble[r.ID] = fmt.Sprintf("%s: %v. Trying again.", what, err)
+	if e.failures[r.ID] < maxApplyFailures {
+		return false
+	}
+	e.failures[r.ID] = 0
+	cause := fmt.Sprintf("Paused: %s, %d times in a row (%v). Resume to try again, or roll back.", strings.ToLower(what[:1])+what[1:], maxApplyFailures, err)
+	return e.emit(now, evPaused, System, r.Service, r.ID, cause, payload{Cause: cause}) == nil
+}
+
+// judge reads the new version's numbers and compares them with the old
+// version's. enough is false when there isn't the traffic to trust them.
+func (e *Engine) judge(ctx context.Context, r *Release, st *Stage, window time.Duration) (results []gates.Result, baseline *driver.Sample, enough bool) {
+	if len(st.Checks) == 0 {
+		return nil, nil, true
+	}
+	meter := e.cfg.Meters[st.Target]
+	workload := driver.Workload{Target: st.Target, Service: r.Service}
+	candidate, err := meter.Sample(ctx, workload, e.ref(r.Service, r.Version.Tag, st.Target), window)
+	if err != nil {
+		e.trouble[r.ID] = fmt.Sprintf("Can't read metrics from %s: %v.", st.Target, err)
+		return nil, nil, false
+	}
+	delete(e.trouble, r.ID)
+	// At 100% the old version serves nothing, so compare with its last numbers.
+	baseline = st.Baseline
+	if st.Previous != "" && st.Steps[st.Step].Weight < 100 {
+		if stable, err := meter.Sample(ctx, workload, e.ref(r.Service, st.Previous, st.Target), window); err == nil && stable.Requests > 0 {
+			baseline = &stable
+		}
+	}
+	need := st.MinRequests
+	if need == 0 {
+		need = defaultRequests
+	}
+	return gates.Evaluate(st.Checks, candidate, baseline), baseline, candidate.Requests >= need
+}
+
+// split is the traffic a stage should serve at weight. A first deploy has no
+// older version, so the new one is simply what runs.
+func (e *Engine) split(r *Release, st *Stage, weight int) driver.Split {
+	if st.Previous == "" {
+		return e.whole(r.Service, r.Version.Tag, st.Target)
+	}
+	split := e.whole(r.Service, st.Previous, st.Target)
+	split.Candidate, split.CandidateSpec, split.Weight = e.ref(r.Service, r.Version.Tag, st.Target), e.spec(r.Service, r.Version.Tag, st.Target), weight
+	return split
+}
+
+// whole is the split that gives one version all of a target's traffic.
+func (e *Engine) whole(service, tag, target string) driver.Split {
+	return driver.Split{Stable: e.ref(service, tag, target), StableSpec: e.spec(service, tag, target)}
+}
+
+// spec is how a version runs on a target that has to be told: where its
+// manifest says it listens, on the port the platform gave its service, with
+// its environment. An address the target itself provides is written here;
+// the address of another service is left to the target, which knows how its
+// workloads reach each other. A version that came without where it listens,
+// or a service that has no port, gets no spec: such a target was set up by
+// hand.
+func (e *Engine) spec(service, tag, target string) driver.Spec {
+	v, ok := e.state.version(service, tag)
+	if !ok || v.Listens == nil {
+		return driver.Spec{}
+	}
+	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Expect: v.Listens.Expect, Command: v.Command, Data: v.Data}
+	spec.Owner, spec.Alias = e.owner(service), v.Alias
+	for _, s := range v.Settings {
+		at, provided := e.cfg.Provides[target][s.From]
+		switch {
+		case s.Secret != "":
+			spec.Secrets = append(spec.Secrets, driver.Secret{Name: s.Name, Key: s.Secret, Generate: s.Generate, Form: s.As})
+		case s.From == "":
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: s.Value})
+		case provided:
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Value: driver.Setting{Form: s.As}.Written(at)})
+		default:
+			spec.Settings = append(spec.Settings, driver.Setting{Name: s.Name, Peer: s.From, PeerPort: e.services[s.From].Port, Form: s.As})
+		}
+	}
+	return spec
+}
+
+// ref is a target's own name for a version: what RAS got when it uploaded
+// the build there, else the name the version was pushed with, else its tag.
+func (e *Engine) ref(service, tag, target string) string {
+	v, ok := e.state.version(service, tag)
+	switch {
+	case !ok:
+		return tag
+	case v.Refs[target] != "":
+		return v.Refs[target]
+	case v.Ref != "":
+		return v.Ref
+	}
+	return tag
+}
+
+// awaits returns a service whose address the release's version takes and
+// which isn't live on target yet, or "". A stage waits for it: a service
+// started before what it depends on would only fail. So one push that
+// brings a database, a bridge and an app comes up in that order.
+func (e *Engine) awaits(s *state, r *Release, target string) string {
+	for _, setting := range r.Version.Settings {
+		if _, provided := e.cfg.Provides[target][setting.From]; setting.From == "" || setting.From == r.Service || provided {
+			continue
+		}
+		if s.live[driver.Workload{Target: target, Service: setting.From}] == "" {
+			return setting.From
+		}
+	}
+	for _, needed := range r.Version.Needs {
+		if s.live[driver.Workload{Target: target, Service: needed}] == "" {
+			return needed
+		}
+	}
+	return ""
+}
+
+// owner says whose a service's secrets and private names are: the project
+// it is built from, so the services of one repository share them, or the
+// service itself when no project builds it.
+func (e *Engine) owner(service string) string {
+	if origin := e.services[service].Origin; origin != nil {
+		return origin.ID
+	}
+	return service
+}
+
+// reverting reports whether a release of the service is still undoing its
+// traffic. A new stage waits for that, so the two never fight over a target.
+func (e *Engine) reverting(service string) bool {
+	for _, r := range e.state.releases {
+		if r.Service == service && r.Status == RollingBack {
+			return true
+		}
+	}
+	return false
+}

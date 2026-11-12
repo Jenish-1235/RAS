@@ -1,49 +1,325 @@
 # RAS
 
-**Release Any System** is an open-source, agent-native release engineering control plane.
-
-Agents plan, deploy and roll out software through RAS. A deterministic engine carries out each release, enforces the permissions people grant each agent, and records every step. Engineers see what's running where and step in when a decision needs a person.
-
-> Status: pre-alpha. The design is being defined. Nothing here is ready to run in production.
-
-## Three surfaces, one API
-
-| Surface | For | Entry point |
-|---|---|---|
-| Dashboard | Engineers: what's running, approvals, agent permissions | `ras server`, then open http://localhost:8080 |
-| MCP | Agents: plan, apply, promote, roll back, watch | `ras mcp` (stdio), or the server's MCP endpoint |
-| CLI | People and CI: init, plan, apply, status | `ras` |
-
-## Repository layout
-
-| Path | Contents |
-|---|---|
-| `api/` | Protobuf API (ConnectRPC) shared by every surface |
-| `cmd/ras/` | The single `ras` binary |
-| `internal/` | Engine, gates, policy, ledger, MCP, server |
-| `pkg/driver/` | Public contract for deployment drivers |
-| `drivers/` | Built-in drivers |
-| `web/` | React + Vite dashboard, embedded into the binary |
-| `skills/` | Agent playbooks in `SKILL.md` format |
-| `templates/` | GitLab CI/CD components and example specs |
-| `schemas/` | JSON Schema for `release.ras.yaml` |
-| `deploy/` | Running `ras server` yourself |
-| `bench/` | Agent benchmark: raw tools vs RAS |
-| `docs/` | Design documents and guides |
-
-## Development
-
-Requires Go 1.26+, Node 24+ and pnpm 10+. Read [AGENTS.md](AGENTS.md) before contributing: its rules bind every change, by a person or an agent.
+Release Any System. RAS is the release step. A pipeline builds, runs one command, and is done:
 
 ```sh
-make build        # dashboard + single binary at bin/ras
-make lint         # golangci-lint, govulncheck, TypeScript type check
-make test         # Go tests with the race detector
-./bin/ras server  # http://localhost:8080
+ras release -service links
 ```
 
-For hot reload, run `make dev-server` and `make dev-web` in two terminals, then open http://localhost:5173.
+RAS takes the build, uploads it to where it runs, gives it to a few users, watches its numbers against the version it replaces, and either carries on to everyone or takes it back out, with nobody awake. People and AI agents use it through the same door, and everything either of them does is on the record.
 
-## License
+One Go binary and no database. Its one dependency beyond the standard library is a YAML parser, for the file a service describes itself in. It releases to **Cloudflare Workers** and to **bare metal and VMs**, as systemd units or as Docker containers.
 
-[Apache-2.0](LICENSE)
+## See what it makes of your repository
+
+```sh
+go run ./cmd/ras plan -dir /path/to/a/repository
+```
+
+RAS reads the repository and shows the `ras.yaml` it would write for each service: what it is built from, what is checked first, where it listens, and what runs before its traffic. Beside each file it says why each line is what it is, and what it couldn't tell. It needs no settings, no token and no running RAS, and it changes nothing. `-write` puts the files in the checkout for you to review and commit.
+
+## What it does
+
+| | |
+| --- | --- |
+| **The whole release step** | The pipeline hands RAS a build and holds no credential for the target. RAS uploads it, including the first release of something that doesn't exist yet. |
+| **Progressive rollout** | Traffic moves in steps and holds at each. On Workers a step is a share of requests; on hosts, a share of machines. |
+| **Checks that decide** | The new version's error rate and p95 latency, against a limit or against the version it replaces. A failed check rolls back by itself. With too little traffic to judge, RAS waits; it never guesses. |
+| **SLOs** | Each service is measured against its objective. When its error budget is spent, every stage of the next release needs a person. |
+| **Drills** | RAS makes a broken copy of the running build and releases it on purpose. If the path catches it, the path is proven. No pipeline involved. |
+| **Rehearsal** | The real engine plays a release on a copy of the ledger with a clock that jumps: how long if healthy, how far if broken. Touches nothing. |
+| **Agents with grants** | An agent acts as itself over MCP, only within a grant, only until it expires, always with a reason. It can pause, object and drill. It can never approve, skip a wait or change grants. |
+| **One sentence** | Every release says what it is doing, why, and what comes next. The CLI and agents read the same sentence. |
+| **A ledger you can check** | Every event carries the hash of the one before. All state is the ledger replayed, so restarts are safe and any past moment can be shown exactly. |
+
+## The least you have to say
+
+A service needs a name and where it runs. Steps (10%, 50%, 100%, five minutes each) and checks (not noticeably worse than what it replaces) have defaults.
+
+```json
+{ "name": "links", "path": [{ "name": "production", "target": "cloudflare" }] }
+```
+
+Say more when you want more: `steps`, `checks`, `approval`, `soakSeconds`, an `slo`, or a `drill`. `ras.example.json` shows each.
+
+## Run it for real
+
+On the machine that will be the RAS server, as root, with the `ras` program in `/usr/local/bin`:
+
+```sh
+ras init -url https://ras.example.com -gitlab https://gitlab.example.com -stages staging,production
+```
+
+It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token once. Put RAS behind TLS at that address; RAS itself listens on `127.0.0.1:7300`. Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set:
+
+```sh
+ras host add -target staging      # prints one line to run on the machine
+ras attach                        # in a checkout of each repository
+```
+
+The line `ras host add` prints works once, for 15 minutes. Run on a machine, it fetches the `ras` program from RAS, makes the machine's own token there, registers only the token's hash, and starts the agent. RAS never connects to a machine and never holds a machine's token. No settings are edited and RAS isn't restarted.
+
+To run it by hand instead: `make build cli`, copy `ras.example.json` to `ras.json`, put in the hashes `./ras token` prints, and `./ras serve -config ras.json`. `deploy/aws` is a working example on one small EC2 instance, with a certificate from Caddy and no SSH.
+
+### Cloudflare Workers
+
+```json
+{ "name": "cloudflare", "kind": "cloudflare-workers", "accountId": "…", "tokenEnv": "CLOUDFLARE_API_TOKEN" }
+```
+
+The service name is the Worker's name. The pipeline builds as usual (`wrangler deploy --dry-run --outdir dist`), then:
+
+```yaml
+release:
+  script:
+    - curl -fsSL "$RAS_URL/cli/ras-linux-amd64" -o /usr/local/bin/ras && chmod +x /usr/local/bin/ras
+    - ras release -service links
+```
+
+`ras release` reads `wrangler.jsonc` and `dist/`, and RAS does the upload. It supports KV, R2, D1 and service bindings, variables, static assets, cron schedules and version metadata. It refuses, by name, any setting it can't carry (Durable Objects, queues, routes), so nothing is dropped silently; such a Worker can still be uploaded with wrangler and pushed with `ras version push -ref`.
+
+A Worker that is already live comes under RAS with `ras adopt -service links -tag 1.0.0 -ref <its version ID>`.
+
+A service is taken down with `ras retire -service links -reason "..."`: every target on its path is told to run nothing, and its next release is a first release again. What its jobs changed, such as a database, is left as it is. A Worker can't be taken down by RAS; delete it at Cloudflare.
+
+### Bare metal and VMs
+
+```json
+{ "name": "vms", "kind": "hosts",
+  "services": { "hello": { "unit": "hello.service", "health": "http://127.0.0.1:8080/api/health" } } }
+```
+
+Each host is an actor of kind `host` with its own token. On the host:
+
+```sh
+RAS_URL=https://ras.example.com RAS_AGENT_TOKEN=… ras agent -dir /var/lib/ras
+```
+
+`ras release -service hello -dir ./build` packs the folder and hands it to RAS. Hosts fetch it from RAS, refuse it if its SHA-256 differs, unpack it, switch a symlink and restart the unit. RAS never connects to a host and holds no host credential. Old releases stay on disk, so going back is instant.
+
+A service can run as a Docker container instead. Its entry in the target's services has a `container` (`publish`, `envFile`, `volumes`) in place of a `unit`, and the pipeline hands RAS the image it pushed, pinned by its digest:
+
+```sh
+ras release -service hello -image registry.example.com/hello@sha256:…
+```
+
+The host pulls the image with its own registry login, replaces the container named `ras-hello` and checks its health. The service's settings and secrets stay in `envFile` on the host.
+
+A stage's steps are done in order, and a step is either a traffic weight or a job that is run to its end: `"steps": [{"run": "migrate"}, {"weight": 50, "holdSeconds": 60}, {"weight": 100, "holdSeconds": 60}]`. A job is one of the version's parts. A `Dockerfile.migrate` beside the service's Dockerfile is built as the part `migrate` and handed over with the service (`-part migrate=<image>`), and a job after a traffic step is a test of the new version. One host of the stage runs the job, once, with the service's settings. If it fails the release rolls back, and a version that came without the part is refused at hand-over. Going back never reruns a job and never undoes it, so a migration must suit both the old version and the new one.
+
+### A service says what it is
+
+Each service has one file, `ras.yaml`, in its own folder. RAS follows it and guesses nothing, so a pipeline never changes because a file moved.
+
+```yaml
+service: cart
+build:
+  dockerfile: src/Dockerfile      # anywhere in the repository; nothing has to move
+  context: src
+checks:
+  test:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    run: [dotnet test]
+release: on-request               # leave out to release every build as it arrives
+listens:
+  port: 7070                      # inside the container
+  health: /healthz                # leave out for a service that doesn't speak HTTP
+  expect: Cart is ready           # a text that page must show
+jobs:
+  migrate: { dockerfile: Dockerfile.migrate, when: before }          # before the new version takes traffic
+  smoke:   { dockerfile: Dockerfile.smoke, when: after }             # a test of it, once it has
+  load:    { dockerfile: Dockerfile.load, when: after, on: [staging] }   # only where it belongs
+  digest:  { dockerfile: Dockerfile.digest, every: 24h }                 # on a schedule, against the live version
+trial: { rate: 50, for: 30s, on: [staging] }   # a load test of every new version, held against the one before
+settings:
+  LOG_LEVEL: info                 # a plain value
+  REDIS_ADDR: { from: redis }     # the address of something the stage provides
+  CATALOG_ADDR: { from: catalog } # or of another service
+  CACHE_URL: { from: redis, as: "redis://{address}/0" }   # written the way the program wants it
+  SELF_URL: { from: cart, as: "http://{address}" }        # its own address, for its tests
+  PAYMENT_KEY: { secret: payment-key }                    # a person puts it on the machine
+  TOKEN_SECRET: { secret: token-secret, generate: true }  # the machine makes it, once
+  DATABASE_URL: { secret: db-password, generate: true, as: "postgres://cart:{secret}@db/cart" }  # a secret inside a larger value
+```
+
+A service that is a ready-made image names it in place of a build, and may say what it is started with and which folder it keeps:
+
+```yaml
+service: redis
+image: redis:7.4-alpine
+command: [redis-server, --appendonly, "yes"]
+listens: { port: 6379 }
+data: /data                      # outlives every release, rollback and retirement
+```
+
+A worker, which answers on no port, leaves `listens` out and is healthy while it stays up. A service that needs another without taking its address says so, and one whose neighbours already know it by a name says that too:
+
+```yaml
+service: vote-worker
+build: { dockerfile: Dockerfile }
+needs: [vote-db, vote-redis]     # live on a stage before this starts there
+```
+
+```yaml
+service: vote-db
+image: postgres:15-alpine
+alias: db                        # what the other services of this repository call it
+listens: { port: 5432 }
+data: /var/lib/postgresql/data
+```
+
+The services of one repository share a network of their own on each machine, so those names reach the right service and no other repository's.
+
+RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order.
+
+With `trial`, RAS itself puts every new version under load on the stages named, once they have moved all their traffic: so many requests a second at the health path (or `path`), from the machine the version runs on. It measures what failed and the 50th, 95th and 99th percentile, and rolls the release back when more than `errors` percent failed (1 when left out) or the 95th percentile is more than `slower` percent worse than the last version that passed (50 when left out). Every run is recorded, so the screen shows how the service answered the same load release after release.
+
+`ras plan -write` drafts it for every service that has none, and lists what it guessed and what it couldn't tell. A repository with a Compose file is drafted from it: one manifest for each of its services, with its build or image, port, health path, command, settings, secrets, what it needs and the data it keeps. Without one, every folder with a Dockerfile is a service. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
+
+### No pipeline to write
+
+With a forge in the settings, RAS serves one pipeline for every project at `/forge/gitlab/pipeline.yml`. A project whose CI/CD configuration file is that address needs no pipeline file: each run reads the manifests and writes its own pipeline, for the services that changed since RAS last took a build of them. A service whose last pipeline failed is therefore built again by the next push, even one that didn't touch it. `ras attach` sets that address for you. A repository with no manifest gets no pipeline and is told how to draft one.
+
+### Attach a repository in one step
+
+Say once which stages a service goes through, in RAS's settings:
+
+```json
+"path": [{ "name": "staging", "target": "staging" },
+         { "name": "production", "target": "vms", "approval": true }]
+```
+
+Then, in a checkout of a repository:
+
+```sh
+export RAS_URL=https://ras.example.com RAS_TOKEN=…   # yours, as a person
+export GITLAB_TOKEN=…                                # yours: api scope, Maintainer on the project
+ras attach
+```
+
+The first time, the repository describes no service, so `ras attach` drafts a `ras.yaml` for each one it can build and opens a merge request with them, with what it guessed and what it couldn't tell. Nothing else changes until your team merges it. Run `ras attach` again after the merge.
+
+Every service the repository describes takes the path above, and RAS gives each a port of its own on the machines, from 20000, which it keeps for good. So ten services can all listen on 8080 inside their containers. The project's pipeline becomes RAS's, and the next push to the default branch is checked, built and released. RAS isn't restarted, and your GitLab token goes to GitLab only. Run it again whenever the repository gains a service.
+
+Every build brings how it runs with it, from the manifest of its own commit, so a changed port or a new migration is released stage by stage and rolled back with the code. A service's `settings` are its environment. The address of another service is the machine it runs on and that service's port, so it never changes between releases. Where a stage keeps things RAS doesn't release, such as a database, the target says once: `"provides": { "redis": "redis.internal:6379" }`. A build is refused when it is handed over if some stage can't give it an address it asks for, and a host refuses a version that needs a secret it doesn't hold and may not make.
+
+On a host, a service runs as the container `ras-<service>` on a Docker network called `ras`, where the other services reach it by its name.
+
+A secret never enters the repository or RAS. The machine keeps it in `/etc/ras/secrets`, under the project that names it, so two services of one repository that name the same secret get the same value and no other repository can reach it. With `generate: true` the machine makes the secret the first time it is needed. Without it a person must have put the value there, and a version is refused where it is missing. A secret a machine makes is that machine's own, so a service that has one is refused on a stage with several machines, as a service that keeps data is.
+
+A repository whose services belong on some stages only says which: `ras attach -stages staging,canary`.
+
+Attaching is recorded in the ledger like every other change. A person can do it, and so can an agent a person has let attach those services by name, for a while: `ras attach -reason "the team asked for it"` with the agent's token. Services in the settings file still work and can't be attached over.
+
+### Pipelines without a stored secret
+
+With GitLab, a pipeline needs no RAS token. Name your GitLab in the settings. An attached project's pipelines may release the services attached from it; `projects` does the same for services in the settings file:
+
+```json
+"forge": { "kind": "gitlab", "url": "https://gitlab.example.com",
+           "projects": [{ "id": "42", "path": "platform/links", "services": ["links"] }] }
+```
+
+The release job asks GitLab for an ID token made out to RAS:
+
+```yaml
+release:
+  id_tokens:
+    RAS_ID_TOKEN: { aud: https://ras.example.com }
+  script:
+    - ras release -service links -image "$IMAGE"
+```
+
+GitLab signs a short-lived statement of which project and branch the job runs for, and RAS checks the signature against the keys GitLab publishes. A project is known by its ID, never by its path: a path can be freed and taken by another project. A job on a branch GitLab doesn't protect is refused, and so is a project releasing a service that isn't its own. Nothing is copied into GitLab's variables, so there is nothing there to leak or rotate.
+
+### Kubernetes
+
+A cluster joins the way a machine does, so k3s, EKS, GKE and AKS are the same, and RAS holds no credential for any of them. Name a group of machines for it in the settings (`{"name": "cluster", "kind": "hosts"}`) and a stage that uses it, then:
+
+```
+ras host add -target cluster -cluster
+kubectl apply -f https://ras.example.com/cluster.yaml
+kubectl -n ras-system create secret generic ras-join --from-literal=code=CODE
+```
+
+An agent starts in the cluster, makes its own token there and calls in. Each repository's services get a namespace of their own. A service is a Deployment and a Service on the port the platform gave it, its secrets are a Secret of that namespace, its data is a claim that no release removes, and its jobs are Jobs. Pods are swapped one for one, so a switch has no gap. Put a pull secret named `ras-registry` in `ras-system` for a private registry.
+
+Every pod is held to what production expects without the manifest saying so: ready is asked on the health page and alive only on whether it listens; a container can gain no privilege and holds no token for the cluster; a namespace lets in only its own pods, RAS's agent, and a service of another repository whose settings name the address of the one it calls.
+
+### Backup and restore
+
+Everything RAS knows is its ledger: one file of events, each carrying the hash of the one before. A copy of that file is a complete backup.
+
+```
+ras ledger pull /backups/ras-ledger.jsonl     # from any machine, as a person; run it on a timer
+ras ledger verify /backups/ras-ledger.jsonl   # anywhere, any time
+```
+
+`pull` checks the copy before it replaces the file, and refuses a copy that is shorter than the one it has. To restore, put the file where the settings' `ledger` points and start RAS: it replays the events and carries on, in the middle of a release if it was in one. Machines and clusters call in again by themselves. While RAS is down, everything that runs keeps running; releases wait.
+
+### Telling your team's chat
+
+RAS tells one channel what happens to releases: one that starts, stands ready and waits for approval, is paused, is rolled back and why, or goes live. Make an incoming webhook for the channel (Slack's, or Mattermost's, which takes the same), put its address in an environment variable of the server, and name that variable:
+
+```json
+"chat": { "kind": "slack", "webhookEnv": "RAS_CHAT_WEBHOOK" }
+```
+
+The address is a secret, because whoever has it can post to the channel: it is never in the settings file, in a log or in an error. With `publicUrl` set, each message links back to RAS. RAS only posts. It takes no commands from the chat: people and agents act through the API and MCP, where every action is checked and recorded.
+
+### The screen
+
+Open RAS's address in a browser and paste your token. Each page opens with the answer to one question in a sentence: what is moving or waiting for you now, what runs where, every release step by step with its numbers charted as it moves, the machines, what agents may do, and the ledger with proof that nothing in it was changed. `⌘K` jumps to any service or release. What you may do there (approve, pause, roll back, release a waiting build, grant an agent, add a machine) is what the API allows you and nothing else.
+
+The page is part of the binary and fetches nothing from outside, so it works on a network with no way out. Its source is in `web/`; `make ui` builds it into `internal/ui/app`.
+
+### Agents
+
+Point an MCP client at `https://your-ras/mcp` with the agent's token. An agent works in three layers: the commands and the pipeline do everything that can be done by rule, the MCP tools are what it may ask of RAS, and a skill is the judgement in between, written down. The skills are in `skills/`:
+
+| Skill | When |
+| --- | --- |
+| `read-the-platform` | someone asks what runs where, or what is moving or waiting |
+| `describe-a-service` | a repository needs its `ras.yaml` written or corrected: RAS drafts by rule, the agent answers what RAS couldn't tell, a person merges |
+| `attach-a-repository` | a repository is to be put under RAS, for the services a grant names |
+| `release-on-request` | a person asks for a version to be released; the agent starts it, follows it and reports |
+| `release-reviewer` | a release waits for approval and a second opinion is wanted |
+| `explain-a-rollback` | a release was taken back and someone asks what happened |
+
+An agent does only what a person's grant names, on the services it names, until it expires or, for a grant made permanent, until a person takes it back, and always says why: start a release, pause, resume, roll back, run a drill, review, or attach a repository's services. It can never approve, end a wait early, add a machine or change a grant. Every request, allowed or refused, is in the ledger.
+
+## How it's built
+
+```
+pipeline ── ras release ─┐
+people ───── ras ────────┴─▶ HTTP API ─┐
+agents ───────────── MCP ──────────────┼─▶ engine ─▶ policy   who may do this?
+                                       │      │  ─▶ gates    is the new version healthy?
+                                       │      │  ─▶ ledger   write it down, then it's true
+                                       │      ▼
+                                       │   driver ports: Apply(split) · Run(job) · Prepare(build) · Sample(version)
+                                       │      ▼
+                                       └─ cmd/ras wires:  cloudflare · hosts · simulator
+                                                               ▲
+                                            `ras agent` on each host calls in; RAS never calls out to a host
+```
+
+Every package has a `README.md`. Three ideas carry most of the weight:
+
+- **A driver states what should be true** ("10% on the new version"), not what to do. Stating it twice is harmless, so RAS can retry after a timeout or a crash without knowing whether the first call landed.
+- **Apply has four answers.** Done; still getting there; this version doesn't work here (roll back now); and unknown (retry, then pause for a person). One contract fits an API call that takes a second and a fleet that takes minutes.
+- **State changes in one function.** Commands validate and write events; `apply` is the only code that changes state. A restart, a rehearsal and a look at last Tuesday are all the same replay.
+
+## What is proven and what isn't
+
+| | |
+| --- | --- |
+| Engine, policy, ledger, SLOs, reviews, drills, rehearsal, API, MCP, CLI | Covered by tests (`make test`). |
+| Cloudflare Workers | **Run for real**: a GitLab pipeline handed builds to RAS on EC2, RAS uploaded and released them 10% → 50% → 100% with Cloudflare's own deployment list matching at each step, rolled back a deliberately slow build at 10%, and passed a drill started by an agent over MCP. A first release of a new Worker was also run for real. |
+| Hosts, as Docker containers | **Run for real** on four machines behind a self-hosted GitLab: a repository with no pipeline file was linted, tested with a database beside it, built into two images and released through staging, canary and production, with its migration run once per stage. A failing migration stopped a release at staging with the old version untouched, and a broken build was rolled back by itself. |
+| Hosts, as systemd units and plain processes | Tested with real downloads, digests, unpacking and symlink switches against pretend services. **Not yet run on real machines.** |
+| A host switching versions | The old container stops before the new one is ready, so one host fails requests for under a second on a healthy release, and for as long as the health check takes on a broken one. |
+| Judging on hosts | The numbers are each host's health probes, not user traffic. |
+| Cloudflare numbers | Arrive a minute or two late, so holds on Workers should be minutes. The error count is uncaught exceptions, not 5xx responses a Worker returns on purpose; the p95 check is what catches a slow build. |
+| Cron schedules, logging and the workers.dev address | Set when RAS first releases a Worker and left alone after, so a changed schedule has to be changed on Cloudflare. |
+| Left out for now | A dashboard, freeze windows, several targets per stage, GitLab notes and statuses, several services in one repository, sign-in beyond tokens, clean-up of old builds and images. |

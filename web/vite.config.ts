@@ -1,14 +1,13 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
-// In dev, Vite serves the dashboard and proxies API calls to `ras server`.
+// The screen is built into the folder RAS keeps in its binary and serves
+// under /ui/. Nothing is inlined, so the page can run under a policy that
+// allows only RAS's own files.
 export default defineConfig({
-  plugins: [react()],
-  build: { outDir: "dist", emptyOutDir: true },
-  server: {
-    proxy: {
-      "/api": "http://localhost:8080",
-      "/healthz": "http://localhost:8080",
-    },
-  },
+  base: "/ui/",
+  plugins: [react(), tailwindcss()],
+  build: { outDir: "../internal/ui/app", emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, chunkSizeWarningLimit: 900 },
+  server: { proxy: { "/api": { target: process.env.RAS_URL || "http://127.0.0.1:7300", changeOrigin: true } } },
 });

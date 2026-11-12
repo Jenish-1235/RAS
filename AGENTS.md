@@ -1,12 +1,10 @@
 # RAS Engineering Rules
 
-RAS is an agent-native release engineering control plane: one Go binary that serves a dashboard, an MCP endpoint and a CLI over one API. It changes production systems, so optimize for correctness, security, clarity and reviewability, in that order.
+RAS is an agent-native release engineering control plane: one Go binary that serves an HTTP API, an MCP endpoint and a CLI. It changes production systems, so optimize for correctness, security, clarity and reviewability, in that order.
 
 These rules are binding for every change, by a person or an agent. The detailed coding rules are skills:
 
 - `.claude/skills/go-code/SKILL.md`: writing Go.
-- `.claude/skills/web-code/SKILL.md`: writing the dashboard (`web/`).
-- `.claude/skills/design-system/SKILL.md`: the dashboard's tokens, `ui/` primitives, page anatomy and visual rules.
 - `.claude/skills/review-change/SKILL.md`: reviewing a change before it merges.
 
 Every Go package with code has a `README.md`. Read it before you change the package.
@@ -47,13 +45,13 @@ Imports point one way: surfaces → core ← adapters. `cmd/ras` wires them toge
 
 | Layer | Packages | May import | Must never import |
 | --- | --- | --- | --- |
-| Core | `internal/engine`, `internal/gates`, `internal/policy`, `internal/ledger` | the standard library, `pkg/driver`, each other without cycles | `net/http`, SQL drivers, cloud or Kubernetes SDKs, surfaces, adapters, `internal/config` |
-| Surfaces | `internal/server` (HTTP API and dashboard), `internal/mcp`, CLI commands in `cmd/ras` | core | adapters, `internal/config` |
-| Adapters | `drivers/*`, storage and metric-provider adapters | `pkg/driver`, core types, their own SDK | surfaces, each other, `internal/config` |
+| Core | `internal/engine`, `internal/gates`, `internal/policy`, `internal/ledger`, `internal/manifest`, `internal/plan` | the standard library, `pkg/driver`, each other without cycles; `internal/manifest` and `internal/plan` also the YAML parser | `net/http`, SQL drivers, cloud or Kubernetes SDKs, surfaces, adapters, `internal/config` |
+| Surfaces | `internal/server` (HTTP API), `internal/mcp`, `internal/ui` (the screen), CLI commands in `cmd/ras` | core | adapters, `internal/config` |
+| Adapters | `drivers/*` (targets), `forges/*` (where code lives and pipelines run), `chats/*` (where people are told), storage and metric-provider adapters | `pkg/driver`, core types, their own SDK | surfaces, each other, `internal/config` |
 | Public contract | `pkg/driver` | the standard library only | anything under `internal/` |
 | Wiring | `cmd/ras`, `internal/config` | anything (`internal/config` imports nothing internal) | |
 
-- **The core decides. Surfaces translate.** Rules live in the core. A surface decodes input, calls the core and maps the result. The dashboard, MCP and CLI never hold business rules, so the three surfaces can't disagree.
+- **The core decides. Surfaces translate.** Rules live in the core. A surface decodes input, calls the core and maps the result. The API, MCP and CLI never hold business rules, so the surfaces can't disagree.
 - **Agents get no special path.** An agent's action goes through the same API, the same policy check and the same ledger as a person's.
 - **Adapters implement ports.** A driver moves traffic on one target. It knows nothing about waves, gates or other targets.
 - **Clock, randomness and environment are injected.** Only `internal/config` reads the environment. Only `cmd/ras` and adapters read wall time. Lint enforces both.
@@ -64,7 +62,7 @@ RAS holds credentials that can change production. Treat every rule here as a har
 
 - **Deny by default.** Every API and MCP action is authenticated and checked against policy before it runs. A missing rule means no.
 - **Agents never hold deploy credentials.** Credentials live with the drivers, loaded through `internal/config` from secret references. They are never returned by the API or MCP, never written to events, and never logged.
-- **Validate at the edge.** Every input is bounded (body size, list length, string length) and validated before the core sees it. Specs are validated against `schemas/`.
+- **Validate at the edge.** Every input is bounded (body size, list length, string length) and validated before the core sees it. A service's manifest is read strictly by `internal/manifest`: a key it doesn't know is an error.
 - **Every mutating action is recorded** in the ledger with its actor, its input and its result.
 - **Every outbound call and every server has a timeout.**
 - **Never build a shell command from input.** If a driver must run a binary, use `exec.CommandContext` with a fixed binary and an argument slice. Never use `sh -c`.
@@ -80,13 +78,17 @@ RAS holds credentials that can change production. Treat every rule here as a har
 | A permission, grant or limit | `internal/policy` |
 | A record of something that happened | `internal/ledger` |
 | A new deployment target | `drivers/<target>/`, implementing `pkg/driver` |
-| An API method | `api/` first, then the core, then each surface that exposes it |
+| What a service says about itself | `internal/manifest` |
+| What RAS reads from a repository to draft a manifest | `internal/plan` |
+| A new forge | `forges/<forge>/` |
+| A place people are told what happens | `chats/<chat>/` |
+| An API method | the core first, then each surface that exposes it |
 | A setting | `internal/config`, the root README's configuration section, and `deploy/` |
 | An agent playbook for operating releases | `skills/<name>/SKILL.md` |
 
 ## Package READMEs
 
-Every Go package with code under `cmd/`, `internal/`, `pkg/` and `drivers/` has a `README.md` of at most 60 lines. It is the context someone needs before touching the package. It is not a function list: godoc is the reference for that.
+Every Go package with code under `cmd/`, `internal/`, `pkg/`, `drivers/`, `forges/` and `chats/` has a `README.md` of at most 60 lines. It is the context someone needs before touching the package. It is not a function list: godoc is the reference for that.
 
 ```markdown
 # <package>

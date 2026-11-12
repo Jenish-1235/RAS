@@ -20,7 +20,7 @@ Report only real findings. Each finding names the file and line, the rule it bre
    - Does an agent get a path a person doesn't?
 3. **Architecture.**
    - Do imports point the way `AGENTS.md` says?
-   - Is there a business rule in a surface (server, MCP, CLI, dashboard)?
+   - Is there a business rule in a surface (server, MCP, CLI)?
    - Does a port have more than three methods, or live in the wrong package?
 4. **YAGNI and simplicity.**
    - Is there anything the change doesn't need now: an interface with one implementation, an option nobody sets, a helper with one caller, a dependency?

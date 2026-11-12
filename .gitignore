@@ -1,10 +1,16 @@
 # Build output
+/ras
 /bin/
-web/dist/*
-!web/dist/.gitkeep
+dist/
 
-# Dependencies
+# What a running RAS writes: its settings, its ledger and the builds it holds
+/ras.json
+*.jsonl
+builds/
+
+# Left by the dashboard, which lives on its own branch
 node_modules/
+web/dist/
 
 # Local environment
 .env

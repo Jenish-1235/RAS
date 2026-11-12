@@ -1,59 +1,45 @@
-/** Times are always shown in UTC, so people in different time zones read the same moment. */
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
-const dayAndClock = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
-const weekdayAndDay = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const dayWithYear = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
+import type { Release, Step, StepView } from "./api";
 
-/** "10:42 UTC" */
-export function formatClock(iso: string): string {
-  return `${clock.format(new Date(iso))} UTC`;
+const two = (n: number) => String(n).padStart(2, "0");
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export const clock = (iso: string) => { const d = new Date(iso); return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+export const day = (iso: string) => { const d = new Date(iso); return `${d.getDate()} ${months[d.getMonth()]}`; };
+
+export function span(seconds: number) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${two(seconds % 60)}s`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${two(Math.floor((seconds % 3600) / 60))}m`;
+  return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
 }
 
-/** "3 Nov, 10:42 UTC" */
-export function formatDayAndClock(iso: string): string {
-  return `${dayAndClock.format(new Date(iso))} UTC`;
+export function ago(iso: string, now = Date.now()) {
+  const s = (now - Date.parse(iso)) / 1000;
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  if (s < 7 * 86400) return `${Math.round(s / 86400)}d ago`;
+  return day(iso);
 }
 
-/** "now", "3 min ago", "in 8 min", "2 hr. ago", "yesterday" */
-export function formatRelative(iso: string, now: number): string {
-  const seconds = Math.round((Date.parse(iso) - now) / 1000);
-  if (Math.abs(seconds) < 45) return "now";
-  // Round before picking the unit, so 59.5 min reads "1 hr. ago" rather than "60 min ago".
-  const minutes = Math.round(seconds / 60);
-  if (Math.abs(minutes) < 60) return relative.format(minutes, "minute");
-  const hours = Math.round(seconds / 3600);
-  if (Math.abs(hours) < 24) return relative.format(hours, "hour");
-  return relative.format(Math.round(seconds / 86400), "day");
-}
+export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+export const list = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
-/** The UTC calendar day, "2026-11-03", so every viewer groups the same moment into the same day. */
-export function utcDay(time: string | number): string {
-  return new Date(time).toISOString().slice(0, 10);
+// mood is the one state a release is in: the only thing that gets colour.
+export type Mood = "moving" | "waiting" | "live" | "stopped" | "past";
+export function mood(r: Release): Mood {
+  const needs = r.explanation?.needs;
+  if (r.status === "progressing") return needs === "approval" || needs === "resume" ? "waiting" : "moving";
+  if (r.status === "paused") return "waiting";
+  if (r.status === "rolling-back" || r.status === "rolled-back") return "stopped";
+  return r.status === "completed" ? "live" : "past";
 }
+export const moodWord = (r: Release) => (r.status === "rolling-back" ? "Rolling back" : r.status === "paused" ? "Paused" : { moving: "Moving", waiting: "Needs you", live: "Live", stopped: "Rolled back", past: "Replaced" }[mood(r)]);
 
-/** "Today", "Yesterday", "Mon 2 Nov", or "2 Nov 2025" in another year; UTC days. */
-export function formatDay(time: string | number, now: number): string {
-  const day = utcDay(time);
-  const today = utcDay(now);
-  if (day === today) return "Today";
-  if (day === utcDay(now - 86_400_000)) return "Yesterday";
-  const format = day.slice(0, 4) === today.slice(0, 4) ? weekdayAndDay : dayWithYear;
-  return format.format(new Date(time));
-}
-
-/** "45 s", "10 min", "1 h 30 min" */
-export function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
-}
+export const stepName = (s: Step | StepView) => (s.run ? s.run : `${s.weight}%`);
+export const took = (r: Release) => (r.finishedAt ? (Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000 : 0);
+// short keeps the part of a version's name that tells versions apart.
+export const short = (tag: string) => (/^\d{8}-/.test(tag) ? tag.slice(9) : tag.length > 24 ? `${tag.slice(0, 22)}…` : tag);
+export const digest = (version = "") => version.split("sha256:").pop()!.slice(0, 10);
+export const median = (values: number[]) => { const v = [...values].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 0; };

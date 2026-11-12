@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+/* RAS's screen: matte black, white light. Colour appears only where a
+   release has a state, and it appears as light. */
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", monospace;
+  --color-ink: #080808;
+  --color-coal: #0f0f0f;
+  --color-slate: #161616;
+  --color-steel: #1f1f1f;
+  --color-edge: rgb(255 255 255 / 0.07);
+  --color-rim: rgb(255 255 255 / 0.14);
+  --color-chalk: #f4f4f3;
+  --color-ash: #a1a1a0;
+  --color-smoke: #6a6a69;
+  --color-dust: #3a3a39;
+  --color-go: #3ddc97;
+  --color-wait: #ffb020;
+  --color-stop: #ff5f5f;
+  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-breathe: breathe 2.6s ease-in-out infinite;
+  --animate-sweep: sweep 2.2s linear infinite;
+  --animate-dash: dash 1.2s linear infinite;
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes breathe { 0%, 100% { opacity: 0.55; transform: scale(1); } 50% { opacity: 0; transform: scale(2.4); } }
+  @keyframes sweep { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @keyframes dash { to { stroke-dashoffset: -16; } }
+  @keyframes travel { from { left: -8%; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } to { left: 100%; opacity: 0; } }
+}
+
+html { background: var(--color-ink); color-scheme: dark; }
+body { margin: 0; background: var(--color-ink); color: var(--color-chalk); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; font-feature-settings: "ss01", "cv11"; }
+::selection { background: rgb(255 255 255 / 0.22); }
+* { scrollbar-width: thin; scrollbar-color: #2a2a2a transparent; }
+:focus-visible { outline: 1.5px solid rgb(255 255 255 / 0.7); outline-offset: 2px; border-radius: 6px; }
+button { cursor: pointer; }
+
+@layer components {
+  /* A panel is machined, not floating: a hairline rim and a faint light
+     along its top edge. */
+  .panel { position: relative; min-width: 0; background: linear-gradient(180deg, rgb(255 255 255 / 0.028), rgb(255 255 255 / 0.008)); border: 1px solid var(--color-edge); border-radius: 14px; }
+  .panel::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 1px; margin: 0 14px; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.22), transparent); pointer-events: none; }
+  .dots { background-image: radial-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px); background-size: 22px 22px; }
+  .num { font-variant-numeric: tabular-nums; letter-spacing: -0.035em; }
+  .tag { font-family: var(--font-mono); font-size: 12px; letter-spacing: -0.01em; color: var(--color-ash); }
+  .label { font-size: 12px; color: var(--color-smoke); letter-spacing: 0.01em; }
+  .sweep { background: linear-gradient(100deg, rgb(255 255 255 / 0.45) 30%, #fff 50%, rgb(255 255 255 / 0.45) 70%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: var(--animate-sweep); }
+  /* A release under way, seen from far off: a light travelling along the
+     track into the stage it is entering. */
+  .comet { position: absolute; top: -2.5px; width: 44px; height: 6px; border-radius: 999px; background: linear-gradient(90deg, transparent, #fff); box-shadow: 0 0 14px 2px rgb(255 255 255 / 0.7); animation: travel 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+  .row-hover { transition: background 0.15s; }
+  .row-hover:hover { background: rgb(255 255 255 / 0.035); }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

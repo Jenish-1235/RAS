@@ -52,7 +52,7 @@ func TestAProjectIsFoundByItsPathAndPointedAtRASByItsID(t *testing.T) {
 	if err != nil || project != (Project{ID: "5", Path: "lab/shop"}) {
 		t.Fatalf("found %+v, %v", project, err)
 	}
-	if err := projects.UsePipeline(ctx, project.ID, "https://ras.example.com/forge/gitlab/pipeline.yml"); err != nil {
+	if err := projects.UsePipeline(ctx, project, "https://ras.example.com/forge/gitlab/pipeline.yml"); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(asked, ", "); got != "GET /api/v4/projects/lab%2Fshop, PUT /api/v4/projects/5" {
@@ -62,10 +62,39 @@ func TestAProjectIsFoundByItsPathAndPointedAtRASByItsID(t *testing.T) {
 	if settings["ci_config_path"] != "https://ras.example.com/forge/gitlab/pipeline.yml" || len(components) == 0 || components[0] != "project_id" {
 		t.Fatalf("the project was set to %v, want RAS's pipeline and the project's ID leading its tokens' subject", settings)
 	}
+	if _, touched := settings["builds_access_level"]; touched {
+		t.Fatalf("the project was set to %v, want who sees its pipelines left as it was", settings)
+	}
 
 	projects.Token = "someone-else's"
 	if _, err := projects.Find(ctx, "lab/shop"); err == nil || !strings.Contains(err.Error(), "api scope") {
 		t.Fatalf("a refused token: %v, want to be told what the token needs", err)
+	}
+}
+
+func TestAProjectWithItsPipelinesOffHasThemSwitchedOnForItsMembers(t *testing.T) {
+	var settings map[string]any
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			io.WriteString(w, `{"id": 5, "path_with_namespace": "lab/shop", "builds_access_level": "disabled"}`)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+			t.Error(err)
+		}
+		io.WriteString(w, `{}`)
+	}))
+	defer forge.Close()
+	ctx, projects := context.Background(), Projects{URL: forge.URL, Token: "a-person's-token"}
+	project, err := projects.Find(ctx, "lab/shop")
+	if err != nil || !project.PipelinesOff {
+		t.Fatalf("found %+v, %v; want its pipelines known to be off", project, err)
+	}
+	if err := projects.UsePipeline(ctx, project, "https://ras.example.com/forge/gitlab/pipeline.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if settings["builds_access_level"] != "private" || settings["ci_config_path"] == nil {
+		t.Fatalf("the project was set to %v, want RAS's pipeline, run for the project's members", settings)
 	}
 }
 

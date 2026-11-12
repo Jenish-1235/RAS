@@ -55,9 +55,10 @@ var direct = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) er
 
 // Project is one project on a GitLab.
 type Project struct {
-	ID     string // its number, which never passes to another project
-	Path   string // what it is called, such as "platform/links"
-	Branch string // its default branch
+	ID           string // its number, which never passes to another project
+	Path         string // what it is called, such as "platform/links"
+	Branch       string // its default branch
+	PipelinesOff bool   // its CI/CD is switched off, so no pipeline of it runs
 }
 
 // Projects reads and changes projects as one person: Token is that person's
@@ -71,25 +72,34 @@ type Projects struct {
 // Find returns the project at path.
 func (p Projects) Find(ctx context.Context, path string) (Project, error) {
 	var found struct {
-		ID     int64  `json:"id"`
-		Path   string `json:"path_with_namespace"`
-		Branch string `json:"default_branch"`
+		ID        int64  `json:"id"`
+		Path      string `json:"path_with_namespace"`
+		Branch    string `json:"default_branch"`
+		Pipelines string `json:"builds_access_level"`
 	}
 	if err := p.call(ctx, http.MethodGet, url.PathEscape(path), nil, &found); err != nil {
 		return Project{}, err
 	}
-	return Project{ID: strconv.FormatInt(found.ID, 10), Path: found.Path, Branch: found.Branch}, nil
+	return Project{ID: strconv.FormatInt(found.ID, 10), Path: found.Path, Branch: found.Branch, PipelinesOff: found.Pipelines == "disabled"}, nil
 }
 
 // UsePipeline makes the project's pipeline the one at address, which is
 // RAS's, and makes the project's ID lead the subject of its ID tokens.
 // GitLab refuses an ID token to a project at a path another project once
 // held unless the ID leads, and the ID is what RAS knows a project by.
-func (p Projects) UsePipeline(ctx context.Context, id, address string) error {
-	return p.call(ctx, http.MethodPut, url.PathEscape(id), map[string]any{
+//
+// A project whose CI/CD is switched off runs no pipeline at all, so it is
+// switched on, for the project's members only: who could see its
+// pipelines is never widened.
+func (p Projects) UsePipeline(ctx context.Context, project Project, address string) error {
+	settings := map[string]any{
 		"ci_config_path":                   address,
 		"ci_id_token_sub_claim_components": []string{"project_id", "ref_type", "ref"},
-	}, nil)
+	}
+	if project.PipelinesOff {
+		settings["builds_access_level"] = "private"
+	}
+	return p.call(ctx, http.MethodPut, url.PathEscape(project.ID), settings, nil)
 }
 
 // Proposal is a change put to a project's people for review: files on a

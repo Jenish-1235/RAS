@@ -180,7 +180,7 @@ With `trial`, RAS itself puts every new version under load on the stages named, 
 
 ### No pipeline to write
 
-With a forge in the settings, RAS serves one pipeline for every project at `/forge/gitlab/pipeline.yml`. A project whose CI/CD configuration file is that address needs no pipeline file: each run reads the manifests and writes its own pipeline, for the services that changed since RAS last took a build of them. A service whose last pipeline failed is therefore built again by the next push, even one that didn't touch it. `ras attach` sets that address for you. A repository with no manifest gets no pipeline and is told how to draft one.
+With a forge in the settings, RAS serves one pipeline for every project at `/forge/gitlab/pipeline.yml`. A project whose CI/CD configuration file is that address needs no pipeline file: each run reads the manifests and writes its own pipeline, for the services that changed since RAS last took a build of them. A service whose last pipeline failed is therefore built again by the next push, even one that didn't touch it. `ras attach` sets that address for you, and switches the project's CI/CD on, for its members only, when it was off. A repository with no manifest gets no pipeline and is told how to draft one.
 
 ### Attach a repository in one step
 

@@ -103,8 +103,11 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	address := strings.TrimSuffix(settings.URL, "/") + "/forge/gitlab/pipeline.yml"
-	if err := projects.UsePipeline(ctx, project.ID, address); err != nil {
+	if err := projects.UsePipeline(ctx, project, address); err != nil {
 		return fmt.Errorf("RAS has the services, but the project still runs its old pipeline: %w. In the project's CI/CD settings, set the CI/CD configuration file to %s", err, address)
+	}
+	if project.PipelinesOff {
+		fmt.Fprintf(out, "\nThe project's CI/CD was switched off, so RAS switched it on, for the project's members only.")
 	}
 	fmt.Fprintf(out, "\nThe project's pipeline is now RAS's. The next push to its default branch is checked, built and released.\n")
 	return nil

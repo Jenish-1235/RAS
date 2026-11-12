@@ -24,7 +24,7 @@ Reads the file in which a service says what it is: `ras.yaml`, in the service's 
 - A service that answers on no port, such as a worker, leaves `listens` out. `Needs` names services that must be live before it starts, for one that takes nobody's address. `Alias` is a second name the services of its repository reach it by: the name their code already uses, such as `db`.
 - `Data` is a folder inside the container, written in full. What it holds outlives every release, rollback and retirement, and lives on one machine.
 - Names of services, checks and jobs are lower-case letters, digits and dashes, at most 31 characters: they become job names, image names and container names.
-- The package is pure: it reads an `fs.FS` and runs nothing.
+- The package is pure: it reads an `fs.FS` and runs nothing. A manifest that isn't a file (a link to a device, a pipe) is refused, and none is read past its size limit.
 
 ## Connections
 - Imports: `go.yaml.in/yaml/v3`, RAS's one dependency, pinned in `go.mod`. People edit this file by hand and comment it, which JSON doesn't allow.

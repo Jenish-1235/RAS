@@ -8,6 +8,7 @@
 package plan
 
 import (
+	"io"
 	"io/fs"
 	"path"
 	"regexp"
@@ -150,12 +151,25 @@ func has(repo fs.FS, path string) bool {
 // read returns a file's text, or "" when it isn't there. A plan is made
 // from what can be read; a file that can't be read counts as absent.
 func read(repo fs.FS, path string) string {
-	raw, err := fs.ReadFile(repo, path)
-	if err != nil || len(raw) > 1<<20 {
+	file, err := repo.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	// A link to a device or a pipe has no end; only a file is read, and
+	// only so much of it.
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxRead+1))
+	if err != nil || len(raw) > maxRead {
 		return ""
 	}
 	return string(raw)
 }
+
+// maxRead is the most of any one file of a repository drafting reads.
+const maxRead = 1 << 20
 
 // first returns the first of paths that the repository has, or "".
 func first(repo fs.FS, paths ...string) string {

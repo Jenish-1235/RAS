@@ -24,7 +24,7 @@ Reads a repository and drafts the manifest of each service that has none. What R
 - Nothing is looked for inside a service: what is in its folder belongs to it. Hidden folders, `vendor`, `node_modules`, `testdata` and `third_party` hold no service.
 - A service's paths, such as its Dockerfile, are from its own folder. A draft's build reads that folder, or `src` when the Dockerfile is kept there beside the code.
 - A draft is made only for a service whose folder has no `ras.yaml`. A part called `migrate` is drafted as a job before traffic; any other part is drafted with its moment left open and asked about.
-- A Compose file (`compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml`) is read for what each service is built from or which image it is, its port, health path, command, environment, what it depends on and the volume it keeps. Variables are filled from the `.env` beside it and from their own defaults. A service under a profile is a tool and gets no draft.
+- A Compose file (`compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml`) is read for what each service is built from or which image it is, its port, health path, command, environment, what it depends on and the volume it keeps. Variables are filled from their own defaults, and from the `.env` beside it only for what a service is built from, its image and its ports: a setting `.env` gives is asked for, never copied, because `.env` holds a developer's own passwords and the draft is committed. A service under a profile is a tool and gets no draft, and so is one under a name Compose itself refuses.
 - A Compose service is called `<repository>-<its name>` and keeps its Compose name as its `alias`, because a name such as `db` means something only inside its repository. The one built from the root alone is called what the repository is.
 - A built service's manifest goes in the folder it is built from, or beside its Dockerfile when other services are built from that folder too. A service with no folder of its own (only an image, or a build it shares) goes in `ras/<its name>`, and one that shares a build gets no checks.
 - A port comes from what the Compose file publishes or exposes, then from where its other services call it, then the Dockerfile, then what a well-known image listens on (`wellKnown`). A built service with none is drafted as answering on no port.
@@ -36,7 +36,7 @@ Reads a repository and drafts the manifest of each service that has none. What R
 - Used by: `cmd/ras` (`ras plan` shows the drafts and `ras plan -write` writes them).
 
 ## Gotchas
-- A file larger than 1 MB, or one that can't be read, counts as absent. So a Compose file that isn't valid YAML is passed over and the Dockerfiles are read instead.
+- A file larger than 1 MB, one that can't be read, or anything that isn't a file (a link to a device, a pipe) counts as absent, and is never read past 1 MB. So a Compose file that isn't valid YAML is passed over and the Dockerfiles are read instead.
 - Compose's `extends`, `include`, `env_file` and `$VAR` without braces are not read. `env_file` is asked about.
 - Python, Node, Go, Java (Gradle and Maven) and .NET are known. Anything else gets no checks and an entry in `Unknown`. Java and .NET get a test step and no lint step: neither has a linter every project shares.
 - Only Go tests are searched for skips. Python and Node tests that skip without a setting are not found yet.

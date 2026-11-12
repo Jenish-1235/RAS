@@ -1,6 +1,8 @@
 package manifest
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -278,5 +280,15 @@ func TestAServiceCanAnswerOnNoPortNeedOthersAndBeKnownByAnotherName(t *testing.T
 		if _, err := Parse([]byte(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want it to name %s", content, err, want)
 		}
+	}
+}
+
+func TestAManifestThatIsNotAFileIsRefusedWithoutReadingIt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("/dev/zero", filepath.Join(dir, File)); err != nil {
+		t.Skip("no /dev/zero to link to:", err)
+	}
+	if _, err := Find(os.DirFS(dir)); err == nil || !strings.Contains(err.Error(), "isn't a file") {
+		t.Fatalf("got %v, want a link to /dev/zero refused", err)
 	}
 }

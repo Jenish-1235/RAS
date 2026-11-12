@@ -1,6 +1,9 @@
 package plan
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -94,7 +97,6 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 		"CACHE_URL":      {Value: "redis://cache:6379"},
 		"DATABASE_URL":   {Secret: "db-password", Generate: true, As: "postgres://shop:{secret}@db/shop"},
 		"ORIGIN":         {Value: "http://localhost:3000"},
-		"REGION":         {Value: "eu"},
 		"SESSION_SECRET": {Secret: "session-secret", Generate: true},
 		"STRIPE_API_KEY": {Secret: "stripe-api-key"},
 	}
@@ -105,6 +107,10 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 	}
 	if asks := strings.Join(app.Asks, "\n"); strings.Contains(asks, "mounts") {
 		t.Errorf("asks:\n%s\nwant nothing asked about its own code being mounted", asks)
+	}
+	// What .env says is a developer's, and the draft is committed.
+	if _, kept := m.Settings["REGION"]; kept || !strings.Contains(strings.Join(app.Asks, "\n"), "settings.REGION: compose.yaml takes REGION from the .env file") {
+		t.Errorf("REGION is %+v and asks are %v, want it asked for and never copied from .env", m.Settings["REGION"], app.Asks)
 	}
 
 	worker := drafts["shop-worker"].Manifest
@@ -261,5 +267,53 @@ func TestAComposeServiceThatHasAManifestGetsNoDraft(t *testing.T) {
 	}), "shop")
 	if len(drafts) != 1 || drafts[0].Manifest.Service != "shop-api" {
 		t.Fatalf("drafts = %+v, want only the service with no manifest", drafts)
+	}
+}
+
+func TestADraftHoldsNothingFromTheDotEnvFile(t *testing.T) {
+	password := "example-only-pass"
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": "services:\n  app:\n    build: .\n    environment:\n      DATABASE_URL: ${DATABASE_URL}\n      LOG_LEVEL: ${LOG_LEVEL:-info}\n",
+		".env":         "DATABASE_URL=postgres://admin:" + password + "@db:5432/app\nLOG_LEVEL=debug\n",
+		"Dockerfile":   "FROM alpine\nEXPOSE 8080\n",
+	}), "shop")
+	app := drafts["shop"]
+	written, err := app.Manifest.Write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(written), password) || strings.Contains(string(written), "debug") {
+		t.Fatalf("the draft holds what .env says:\n%s", written)
+	}
+	if asks := strings.Join(app.Asks, "\n"); !strings.Contains(asks, "settings.DATABASE_URL:") || !strings.Contains(asks, "settings.LOG_LEVEL:") {
+		t.Fatalf("asks:\n%s\nwant both settings .env gives asked for", asks)
+	}
+}
+
+func TestNoDraftLandsOutsideTheRepository(t *testing.T) {
+	drafts := Drafts(files(map[string]string{
+		"compose.yaml": "services:\n  ../../escape:\n    image: redis:7\n  app:\n    build: ../elsewhere\n",
+		"Dockerfile":   "FROM alpine\n",
+	}), "shop")
+	for _, d := range drafts {
+		if !fs.ValidPath(d.File()) {
+			t.Fatalf("a draft would be written at %s", d.File())
+		}
+		if d.Manifest.Service != "shop-app" {
+			t.Fatalf("drafted %s, want nothing from a name Compose itself refuses", d.Manifest.Service)
+		}
+		if !strings.Contains(strings.Join(d.Asks, "\n"), "which this repository doesn't hold") {
+			t.Fatalf("asks %v, want the build outside the repository asked about", d.Asks)
+		}
+	}
+}
+
+func TestAFileThatNeverEndsIsNotRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("/dev/zero", filepath.Join(dir, "compose.yaml")); err != nil {
+		t.Skip("no /dev/zero to link to:", err)
+	}
+	if got := read(os.DirFS(dir), "compose.yaml"); got != "" {
+		t.Fatalf("read %d bytes from a link to /dev/zero, want none", len(got))
 	}
 }

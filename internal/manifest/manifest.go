@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"regexp"
@@ -399,16 +400,23 @@ func Find(repo fs.FS) ([]Located, error) {
 // read parses the manifest at file and checks that what it points at is in
 // the repository.
 func read(repo fs.FS, file string) (Located, error) {
-	info, err := fs.Stat(repo, file)
+	opened, err := repo.Open(file)
 	if err != nil {
 		return Located{}, err
 	}
-	if info.Size() > maxSize {
+	defer opened.Close()
+	// A link to a device or a pipe reports no size and has no end.
+	if info, err := opened.Stat(); err != nil {
+		return Located{}, err
+	} else if !info.Mode().IsRegular() {
+		return Located{}, errors.New("it isn't a file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(opened, maxSize+1))
+	if err != nil {
+		return Located{}, err
+	}
+	if len(raw) > maxSize {
 		return Located{}, fmt.Errorf("it is larger than %d KB", maxSize>>10)
-	}
-	raw, err := fs.ReadFile(repo, file)
-	if err != nil {
-		return Located{}, err
 	}
 	m, err := Parse(raw)
 	if err != nil {

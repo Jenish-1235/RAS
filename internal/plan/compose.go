@@ -186,6 +186,13 @@ var (
 	// ${NAME:-default}, ${NAME-default}, ${NAME:?message}.
 	// A default may hold another variable, so the innermost is matched first.
 	variable = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?])([^${}]*))?\}`)
+	// composeName is what Compose lets a service be called. It refuses a
+	// file with any other, so RAS drafts nothing from one: a name such as
+	// "../x" would otherwise put a draft outside the repository.
+	composeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	// named finds every variable a value names, those inside another's
+	// default as well.
+	named = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)`)
 	// lone is how a value that is nothing but one variable starts.
 	lone = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)`)
 	// looksSecret is how a setting that holds a secret is usually named.
@@ -304,7 +311,7 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 	}
 	for local, s := range file.Services {
 		switch {
-		case len(s.Profiles) > 0:
+		case len(s.Profiles) > 0, !composeName.MatchString(local):
 		case s.Build != nil && s.Build.Context == "." && c.shares["."] == 1:
 			c.called[local] = name // the one built from the root is what the repository is
 		default:
@@ -501,10 +508,18 @@ func (c composed) port(local string, s composeService, dockerfile, image string)
 
 // setting turns one value of a service's environment into a setting. It
 // says why when the setting became a secret, and asks when a person has
-// to give the value.
+// to give the value. A value the .env file gives is never written into the
+// draft: the file is usually kept out of the repository because it holds a
+// developer's own passwords, and the draft is committed.
 func (c composed) setting(value string) (setting manifest.Setting, why, question string) {
 	resolved, missing := filled(value, c.env)
 	name := alone(value)
+	var local []string
+	for _, m := range named.FindAllStringSubmatch(value, -1) {
+		if _, set := c.env[m[1]]; set && !slices.Contains(local, m[1]) {
+			local = append(local, m[1])
+		}
+	}
 	// A secret may be only a part of the value, as a password is of a
 	// database's address. The machine that keeps it writes it in.
 	if inside := variable.FindAllStringSubmatch(value, -1); name == "" && len(inside) == 1 && looksSecret.MatchString(inside[0][1]) {
@@ -519,6 +534,8 @@ func (c composed) setting(value string) (setting manifest.Setting, why, question
 		return manifest.Setting{Secret: secretName(name)}, "Compose takes it from where it runs and its name says it is a secret, so a person puts it on the machine", ""
 	case looksSecret.MatchString(name):
 		return manifest.Setting{Secret: secretName(name), Generate: true}, "its name says it is a secret, and the value Compose falls back to is for a developer's machine, so each machine makes its own", ""
+	case len(local) > 0:
+		return manifest.Setting{}, "", fmt.Sprintf("%s takes %s from the .env file, which RAS doesn't copy into a file that is committed. Give the value here, or name it as a secret.", c.file, strings.Join(local, ", "))
 	case len(missing) > 0:
 		return manifest.Setting{}, "", fmt.Sprintf("%s takes %s from where Compose runs and gives no value. Give the value, or name it as a secret.", c.file, strings.Join(missing, ", "))
 	}

@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { Check, Gauge, Hand, Minus, X } from "lucide-react";
 import { call, go, type Release, type Stage } from "../lib/api";
 import { mood, moodWord, short, span } from "../lib/format";
-import { Button, cx, Field, Modal, StateChip, Tip, tone } from "./ui";
+import { Button, cx, Field, Modal, StateChip, Tip } from "./ui";
 import { Ring } from "./charts";
 
 // Track is a release in one line: a stretch for each stage, a tick for
 // each step, and the release wherever its current step is.
 export function Track({ release, stretch = 64 }: { release: Release; stretch?: number }) {
-  const feel = mood(release), color = tone[feel];
+  const feel = mood(release);
   const top = 8, left = 6, width = left * 2 + release.stages.length * stretch;
   const asking = feel === "waiting" && release.status === "progressing" ? release.stages.findIndex((st) => st.status === "pending") : -1;
   return (
@@ -22,7 +22,7 @@ export function Track({ release, stretch = 64 }: { release: Release; stretch?: n
         if (stage.status === "completed") reached = to;
         else steps.forEach((s, j) => { if (s.state === "done" || s.state === "now") reached = at(j); });
         const failed = steps.findIndex((s) => s.state === "failed");
-        const lit = feel === "stopped" || feel === "past" ? "rgba(255,255,255,0.28)" : color === "#ffffff" ? "#fff" : feel === "waiting" ? "#fff" : "#fff";
+        const lit = feel === "stopped" || feel === "past" ? "rgba(255,255,255,0.28)" : "#fff";
         return (
           <g key={i}>
             <line x1={from} x2={to} y1={top} y2={top} stroke="rgba(255,255,255,0.12)" strokeWidth="2" strokeLinecap="round" />
@@ -56,30 +56,56 @@ const verbs = [
   { action: "release.rollback", verb: "rollback", label: "Roll back", asks: "Why roll it back?", kind: "danger" as const },
 ];
 
+// ReleaseIt starts the release of a version that is built and waits. One
+// press is one request, and a refusal is shown, not swallowed.
+export function ReleaseIt({ service, version, refresh, children }: { service: string; version: string; refresh: () => void; children: React.ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const start = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await call("POST", "/api/releases", { service, version });
+      setProblem("");
+      refresh();
+    } catch (err) { setProblem((err as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <span className="inline-flex items-center gap-3">
+      {problem && <span className="text-stop text-[13px]">{problem}</span>}
+      <Button kind="solid" disabled={busy} onClick={start}>{children}</Button>
+    </span>
+  );
+}
+
 // Acts are the things the reader may do to a release: only what RAS lists.
 export function Acts({ release, refresh, all, size = "sm" }: { release: Release; refresh: () => void; all?: boolean; size?: "sm" | "md" }) {
   const [asking, setAsking] = useState<(typeof verbs)[number] | null>(null);
   const [reason, setReason] = useState("");
   const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
   const can = verbs.filter((v) => release.actions?.includes(v.action));
   const shown = all ? can : can.filter((v) => v.kind === "solid" || v.verb === "rollback" || (v.verb === "pause" && !can.some((x) => x.kind === "solid")));
+  // One press is one request: a second press while it is on its way does nothing.
   const run = async (verb: string, why = "") => {
+    if (busy) return;
+    setBusy(true);
     try {
       await call("POST", `/api/releases/${release.id}/${verb}`, { reason: why });
       setAsking(null); setReason(""); setProblem("");
       refresh();
-    } catch (err) { setProblem((err as Error).message); }
+    } catch (err) { setProblem((err as Error).message); } finally { setBusy(false); }
   };
   return (
     <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-      {shown.map((v) => <Button key={v.verb} kind={v.kind} size={size} onClick={() => (v.asks ? setAsking(v) : run(v.verb))}>{v.label}</Button>)}
+      {shown.map((v) => <Button key={v.verb} kind={v.kind} size={size} disabled={busy} onClick={() => (v.asks ? setAsking(v) : run(v.verb))}>{v.label}</Button>)}
       {problem && !asking && <span className="text-stop text-[12px]">{problem}</span>}
       <Modal open={Boolean(asking)} onClose={() => { setAsking(null); setProblem(""); }} title={`${asking?.label} ${release.service} ${short(release.version.tag)}`}>
         <form onSubmit={(e) => { e.preventDefault(); if (asking) run(asking.verb, reason); }} className="grid gap-4">
           <p className="text-ash text-[13.5px]">It is written in the ledger with your name. A reason helps whoever reads it later.</p>
           <Field autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder={asking?.asks} aria-label={asking?.asks} />
           {problem && <p className="text-stop text-[13px]">{problem}</p>}
-          <div className="flex justify-end gap-2"><Button type="button" kind="ghost" onClick={() => setAsking(null)}>Never mind</Button><Button type="submit" kind={asking?.kind === "danger" ? "danger" : "solid"}>{asking?.label}</Button></div>
+          <div className="flex justify-end gap-2"><Button type="button" kind="ghost" onClick={() => setAsking(null)}>Never mind</Button><Button type="submit" disabled={busy} kind={asking?.kind === "danger" ? "danger" : "solid"}>{asking?.label}</Button></div>
         </form>
       </Modal>
     </div>
@@ -141,7 +167,9 @@ function StageColumn({ release, stage, index, now }: { release: Release; stage: 
           const Icon = icons[step.state];
           const hold = stage.steps[j]?.holdSeconds || 0;
           const since = stage.since ? (now - Date.parse(stage.since)) / 1000 : 0;
-          const left = release.explanation.nextAt ? Math.max(0, (Date.parse(release.explanation.nextAt) - now) / 1000) : Math.max(0, hold - since);
+          // The hold ends when it began plus its length. nextAt is when RAS
+          // looks next, which in a hold's first quarter is long before that.
+          const left = Math.max(0, hold - since);
           const isNow = step.state === "now" && release.status === "progressing";
           return (
             <div key={j} className={cx("flex items-center gap-2.5 rounded-lg px-2.5 h-10 text-[13px]", isNow ? "bg-white/[0.07]" : "", step.state === "skipped" || step.state === "next" ? "text-smoke" : "")}>
@@ -177,7 +205,7 @@ function StageColumn({ release, stage, index, now }: { release: Release; stage: 
             <div key={r.metric} className="flex items-center text-[12px]">
               <span className="text-smoke">{r.metric === "error-rate" ? "error rate" : "p95"}</span>
               <span className={cx("ml-auto font-mono", r.pass ? "text-ash" : "text-stop")}>{r.metric === "error-rate" ? `${r.candidate.toFixed(2)}%` : `${Math.round(r.candidate)} ms`}</span>
-              <span className="ml-2 font-mono text-dust">/ {r.metric === "error-rate" ? `${r.limit.toFixed(2)}%` : `${Math.round(r.limit)} ms`}</span>
+              {!r.noLimit && <span className="ml-2 font-mono text-dust">/ {r.metric === "error-rate" ? `${r.limit.toFixed(2)}%` : `${Math.round(r.limit)} ms`}</span>}
             </div>
           ))}
         </div>

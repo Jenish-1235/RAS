@@ -1,4 +1,4 @@
-import type { Release, Step, StepView } from "./api";
+import type { Release } from "./api";
 
 const two = (n: number) => String(n).padStart(2, "0");
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -37,9 +37,19 @@ export function mood(r: Release): Mood {
 }
 export const moodWord = (r: Release) => (r.status === "rolling-back" ? "Rolling back" : r.status === "paused" ? "Paused" : { moving: "Moving", waiting: "Needs you", live: "Live", stopped: "Rolled back", past: "Replaced" }[mood(r)]);
 
-export const stepName = (s: Step | StepView) => (s.run ? s.run : `${s.weight}%`);
 export const took = (r: Release) => (r.finishedAt ? (Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000 : 0);
 // short keeps the part of a version's name that tells versions apart.
 export const short = (tag: string) => (/^\d{8}-/.test(tag) ? tag.slice(9) : tag.length > 24 ? `${tag.slice(0, 22)}…` : tag);
 export const digest = (version = "") => version.split("sha256:").pop()!.slice(0, 10);
-export const median = (values: number[]) => { const v = [...values].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 0; };
+
+// byHand is the project of a service no forge builds: it was set up by hand.
+export const byHand = "set up by hand";
+
+// projectOf is the project a service is built from, or byHand.
+export const projectOf = (s: { origin?: { path: string } } | undefined) => s?.origin?.path || byHand;
+
+// eventMood is how an event of the ledger reads: a stop, a release that
+// went live, a wait for a person, or the past.
+export const eventMood = (type: string) =>
+  type.includes("failed") || type === "action.denied" || type.includes("rollback") || type.includes("rolled_back") || type === "stage.reverted" ? "stopped"
+    : type === "release.completed" ? "live" : type === "gate.waiting" || type === "release.paused" ? "waiting" : "past";

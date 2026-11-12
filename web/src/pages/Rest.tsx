@@ -2,12 +2,11 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, Copy, Link2, Plus, Search } from "lucide-react";
 import { call, useEvents, useVerified, type Agent, type Event, type State, type Target } from "../lib/api";
-import { clock, day, digest, list, plural, span } from "../lib/format";
+import { clock, day, digest, eventMood, list, plural, projectOf, span } from "../lib/format";
 import { Button, cx, Empty, Field, Figure, Light, Modal, Panel, PanelHead, Tip } from "../components/ui";
 
 // ---- targets ----
 
-const byHand = "set up by hand";
 const kindWords: Record<string, string> = { hosts: "machines", "cloudflare-workers": "Cloudflare Workers", simulator: "a pretend platform" };
 
 // Targets is where code runs: each group of machines, and each platform
@@ -71,11 +70,11 @@ function TargetPage({ state, target }: { state: State; target: Target }) {
   const [problem, setProblem] = useState("");
   const hosts = target.hosts || [], stages = stagesOf(state, target.name), made = target.kind === "hosts";
   const online = hosts.filter((h) => h.online).length;
-  const projectOf = (name: string) => state.services.find((s) => s.name === name)?.origin?.path || byHand;
+  const projectNamed = (name: string) => projectOf(state.services.find((s) => s.name === name));
   const command = invite ? `curl -fsSL ${location.origin}/join.sh | sudo sh -s -- ${invite.code}` : "";
   const grouped = (names: string[]) => {
     const groups = new Map<string, string[]>();
-    for (const name of names) groups.set(projectOf(name), [...(groups.get(projectOf(name)) || []), name]);
+    for (const name of names) groups.set(projectNamed(name), [...(groups.get(projectNamed(name)) || []), name]);
     return [...groups];
   };
   return (
@@ -234,11 +233,14 @@ function GrantForm({ state, agent, open, onClose, refresh }: { state: State; age
   const flip = (set: string[], put: (next: string[]) => void, value: string) => put(set.includes(value) ? set.filter((x) => x !== value) : [...set, value]);
   const chip = (on: boolean) => cx("h-7 px-2.5 rounded-md border text-[12.5px] transition", on ? "border-white/70 bg-white text-ink" : "border-edge text-ash hover:border-white/30 hover:text-chalk");
   const attaches = actions.includes("service.attach");
+  const [busy, setBusy] = useState(false);
   const send = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       await call("POST", "/api/grants", { agent: agent.id, actions, services: [...services, ...(attaches ? fresh.split(/[\s,]+/).filter(Boolean) : [])], ...(hours ? { hours } : { permanent: true }) });
       setActions([]); setServices([]); setFresh(""); setProblem(""); onClose(); refresh();
-    } catch (err) { setProblem((err as Error).message); }
+    } catch (err) { setProblem((err as Error).message); } finally { setBusy(false); }
   };
   return (
     <Modal open={open} onClose={onClose} title={`Let ${agent.name}`}>
@@ -255,7 +257,7 @@ function GrantForm({ state, agent, open, onClose, refresh }: { state: State; age
           {hours === 0 && <p className="mt-2 text-[12.5px] text-wait">It will hold until a person takes it back. It still gives only what is named here.</p>}
         </div>
         {problem && <p className="text-stop text-[13px]">{problem}</p>}
-        <div className="flex justify-end gap-2"><Button kind="ghost" onClick={onClose}>Never mind</Button><Button kind="solid" onClick={send}>Grant it</Button></div>
+        <div className="flex justify-end gap-2"><Button kind="ghost" onClick={onClose}>Never mind</Button><Button kind="solid" disabled={busy} onClick={send}>Grant it</Button></div>
       </div>
     </Modal>
   );
@@ -273,7 +275,7 @@ function Record({ events, title, names, find }: { events: Event[] | null; title:
       {!events ? <Empty>Reading the ledger…</Empty> : shown.length === 0 ? <Empty>{typed ? "Nothing matches that." : "Nothing yet."}</Empty> : shown.map((e) => {
         const date = day(e.at), first = date !== last;
         last = date;
-        const bad = e.type === "action.denied" || e.type.includes("failed");
+        const bad = eventMood(e.type) === "stopped";
         return (
           <div key={e.seq}>
             {first && <div className="px-5 pt-4 pb-1.5 label">{date}</div>}
@@ -313,7 +315,8 @@ export function Ledger({ state, by }: { state: State; by: string }) {
   const check = useVerified();
   const tail = useEvents("", 8, 5000);
   const [find, setFind] = useState("");
-  const record = useEvents("", by === everyone ? 400 : 200, 5000, by && by !== everyone ? by : "");
+  // The first view shows no record, so it asks for none.
+  const record = useEvents("", by === everyone ? 400 : 200, 5000, by && by !== everyone ? by : "", Boolean(by));
   const broken = check && !check.intact;
   const writers = [...new Set([...Object.keys(state.acted || {}), ...Object.keys(state.denied || {})])].sort((a, b) => (state.acted[b] || 0) - (state.acted[a] || 0));
   if (by) {

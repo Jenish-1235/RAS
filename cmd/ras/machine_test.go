@@ -143,6 +143,7 @@ func TestInitRefusesWhatItCannotSetUp(t *testing.T) {
 	for want, try := range map[string][3]string{
 		"say where RAS will be reached": {"ras.example.com", "", "staging"},
 		"-gitlab is your GitLab":        {"https://ras.example.com", "gitlab.example.com", "staging"},
+		"isn't HTTPS":                   {"http://ras.example.com", "https://gitlab.example.com", "staging"},
 		"can't be a stage's name":       {"https://ras.example.com", "", "Staging One"},
 	} {
 		machine, started := pretendMachine(t)

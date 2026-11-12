@@ -335,7 +335,9 @@ func (s *Server) act(r *http.Request, actor policy.Actor) (any, error) {
 	var in struct {
 		Reason string
 		Note   string
-		Go     bool
+		// Go is a review's verdict. It has to be said: a review that says
+		// neither is a mistake, not an objection.
+		Go *bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -354,7 +356,10 @@ func (s *Server) act(r *http.Request, actor policy.Actor) (any, error) {
 	case "skip-wait":
 		err = s.engine.SkipWait(actor, id, in.Reason, now)
 	case "review":
-		err = s.engine.Review(actor, id, in.Go, in.Note, now)
+		if in.Go == nil {
+			return nil, &engine.Error{Kind: engine.Invalid, Msg: "A review says go (true) or no-go (false)."}
+		}
+		err = s.engine.Review(actor, id, *in.Go, in.Note, now)
 	default:
 		err = &engine.Error{Kind: engine.NotFound, Msg: "A release can be approved, paused, resumed, rolled back, reviewed or told to skip a wait."}
 	}
@@ -382,15 +387,10 @@ func (s *Server) grant(r *http.Request, actor policy.Actor) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if !in.Permanent && (in.Hours < 1 || in.Hours > 24*90) {
-		return nil, &engine.Error{Kind: engine.Invalid, Msg: "A grant lasts between 1 hour and 90 days, or says it is permanent."}
-	}
-	if len(in.Services) > 100 || len(in.Actions) > 20 {
-		return nil, &engine.Error{Kind: engine.Invalid, Msg: "A grant names at most 100 services and 20 actions."}
-	}
+	// How long a grant may last is policy's to say; this only reads it.
 	now := s.now()
-	grant := policy.Grant{Agent: in.Agent, Services: in.Services, Actions: in.Actions}
-	if !in.Permanent {
+	grant := policy.Grant{Agent: in.Agent, Services: in.Services, Actions: in.Actions, Permanent: in.Permanent}
+	if in.Hours > 0 && in.Hours <= 24*365 {
 		grant.Expires = now.Add(time.Duration(in.Hours) * time.Hour)
 	}
 	return s.engine.Grant(actor, grant, now)

@@ -31,4 +31,5 @@ The HTTP surface: the JSON API. It holds no rules. Layer: surface.
 - `GET /healthz` needs no token. Nothing but the API is served here: the screen people watch RAS on is `internal/ui`, mounted by `cmd/ras`.
 - The read routes and `POST /api/rehearsals` check the token only, so any actor with a token can read everything.
 - `decode` skips a request with no body and leaves the input at its zero value.
-- `act` is the only place that knows the action names in `/api/releases/{id}/{action}`: `approve`, `pause`, `resume`, `rollback`, `skip-wait`, `review`.
+- `act` is the only place that knows the action names in `/api/releases/{id}/{action}`: `approve`, `pause`, `resume`, `rollback`, `skip-wait`, `review`. A review says `go`, true or false; one that says neither is refused, as MCP refuses it.
+- How long a grant may last is policy's rule: `grant` only reads `hours` or `permanent` into a `policy.Grant`.

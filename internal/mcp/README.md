@@ -9,6 +9,7 @@ The surface agents use: the Model Context Protocol over HTTP, one JSON-RPC reque
 - `brief`: gathers what a reviewer needs about one release into one page of text.
 
 ## Rules
+- A tool refuses an argument it doesn't take, as the API refuses a field it doesn't know: a misspelled `version` would otherwise act on the newest one.
 - Every tool calls the same engine as the HTTP API, as the caller's own identity. Policy and the ledger treat an agent like anyone else.
 - The caller is identified by the `actor` function given to `New`. A request it doesn't recognise gets 401.
 - The methods are `initialize`, `ping`, `tools/list` and `tools/call`. A request without an `id` is a notification and gets 202.

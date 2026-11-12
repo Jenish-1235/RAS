@@ -119,16 +119,30 @@ type Grant struct {
 	Agent    string    `json:"agent"`
 	Services []string  `json:"services"`
 	Actions  []Action  `json:"actions"`
-	Expires  time.Time `json:"expires,omitzero"` // when it ends; never, when left out: it lasts until a person takes it back
-	By       string    `json:"by"`
-	Created  time.Time `json:"created"`
+	Expires  time.Time `json:"expires,omitzero"` // when it ends
+	// Permanent makes it last until a person takes it back. It has to be
+	// said: a grant with no end by mistake is refused.
+	Permanent bool      `json:"permanent,omitempty"`
+	By        string    `json:"by"`
+	Created   time.Time `json:"created"`
 }
 
-// Live reports whether the grant still holds: it has no end, or its end
-// has not come.
-func (g Grant) Live(now time.Time) bool { return g.Expires.IsZero() || g.Expires.After(now) }
+// How long a grant that ends may last, and how much one may name.
+const (
+	minGrant, maxGrant       = time.Hour, 90 * 24 * time.Hour
+	maxGranted, maxGrantActs = 100, 20
+)
 
-// Validate reports a grant that gives nothing or gives too much.
+// Live reports whether the grant still holds: it has no end, or its end
+// has not come. A grant recorded with no end before Permanent was said
+// has none either.
+func (g Grant) Live(now time.Time) bool {
+	return g.Permanent || g.Expires.IsZero() || g.Expires.After(now)
+}
+
+// Validate reports a grant that gives nothing or gives too much: it names
+// an agent, at most 100 services and 20 actions, and ends between an hour
+// and 90 days from now, or says it is permanent.
 func (g Grant) Validate(now time.Time) error {
 	switch {
 	case g.Agent == "":
@@ -137,8 +151,12 @@ func (g Grant) Validate(now time.Time) error {
 		return errors.New("a grant needs at least one service")
 	case len(g.Actions) == 0:
 		return errors.New("a grant needs at least one action")
-	case !g.Live(now):
-		return errors.New("a grant ends in the future, or lasts until it is taken back")
+	case len(g.Services) > maxGranted || len(g.Actions) > maxGrantActs:
+		return fmt.Errorf("a grant names at most %d services and %d actions", maxGranted, maxGrantActs)
+	case g.Permanent && !g.Expires.IsZero():
+		return errors.New("a permanent grant has no end")
+	case !g.Permanent && (g.Expires.Before(now.Add(minGrant)) || g.Expires.After(now.Add(maxGrant))):
+		return errors.New("a grant lasts between 1 hour and 90 days, or says it is permanent")
 	}
 	for _, a := range g.Actions {
 		if !grantable(a) {

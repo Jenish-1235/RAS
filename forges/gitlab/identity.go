@@ -41,7 +41,6 @@ type Pipeline struct {
 	Project   string // its full path today, such as "platform/links"; a path can be freed and taken by another project
 	Ref       string // the branch or tag
 	Protected bool   // whether GitLab protects that branch or tag
-	User      string // who started the pipeline
 }
 
 // Identity checks ID tokens issued by one GitLab instance for one audience.
@@ -102,7 +101,6 @@ func (i *Identity) Verify(ctx context.Context, token string) (Pipeline, error) {
 		ProjectPath  string   `json:"project_path"`
 		Ref          string   `json:"ref"`
 		RefProtected flag     `json:"ref_protected"`
-		UserLogin    string   `json:"user_login"`
 	}
 	if err := decode(parts[1], &claims); err != nil {
 		return Pipeline{}, fmt.Errorf("the token's claims: %w", err)
@@ -120,7 +118,7 @@ func (i *Identity) Verify(ctx context.Context, token string) (Pipeline, error) {
 	case claims.ProjectID == "" || claims.ProjectPath == "":
 		return Pipeline{}, errors.New("the token doesn't name a project")
 	}
-	return Pipeline{ProjectID: string(claims.ProjectID), Project: claims.ProjectPath, Ref: claims.Ref, Protected: bool(claims.RefProtected), User: claims.UserLogin}, nil
+	return Pipeline{ProjectID: string(claims.ProjectID), Project: claims.ProjectPath, Ref: claims.Ref, Protected: bool(claims.RefProtected)}, nil
 }
 
 // key returns the public key with the given ID, fetching GitLab's keys when

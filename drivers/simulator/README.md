@@ -4,7 +4,7 @@ A target that exists only in memory. It splits pretend traffic and reports each 
 
 ## Owns
 - `Target`: one simulated platform. It implements `driver.Driver`, `driver.Meter` and `driver.Preparer`.
-- `Behavior`: reads a version's error rate and p95 from its name.
+- `behavior`: reads a version's error rate and p95 from its name.
 - `SetDown`, `SetIncident` and `Split`: controls for tests and the demo. They make every call fail, make a share of a workload's requests fail, and show what a workload serves.
 
 ## Rules
@@ -18,9 +18,9 @@ A target that exists only in memory. It splits pretend traffic and reports each 
 
 ## Connections
 - Imports: `pkg/driver` only.
-- Used by: `cmd/ras` (targets of kind `simulator`, and the demo, which also calls `Behavior` and `SetIncident`) and the tests of `internal/engine`, `internal/server` and `internal/mcp`.
+- Used by: `cmd/ras` (targets of kind `simulator`) and the tests of `internal/engine`, `internal/server` and `internal/mcp`.
 
 ## Gotchas
 - A version that is not in the workload's split gets a share of zero, so its `Sample` has no requests.
-- `Behavior` skips a setting it can't read and keeps the healthy default for it.
+- `behavior` skips a setting it can't read and keeps the healthy default for it.
 - `Prepare` fails on an override that is not a number, and ignores a numeric override with any other name.

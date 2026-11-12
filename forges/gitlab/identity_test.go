@@ -91,7 +91,7 @@ func TestAJobOnAProtectedBranchProvesItsProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Pipeline{ProjectID: "42", Project: "platform/links", Ref: "main", Protected: true, User: "naima"}
+	want := Pipeline{ProjectID: "42", Project: "platform/links", Ref: "main", Protected: true}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}

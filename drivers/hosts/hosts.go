@@ -665,24 +665,33 @@ kind: ClusterRole
 metadata:
   name: ras-agent
 rules:
+  # Only what the agent asks. An object stated for the first time is
+  # created, so what it states needs create as well as patch. Secrets are
+  # read by name and never listed.
   - apiGroups: [""]
-    resources: [namespaces]
+    resources: [namespaces, persistentvolumeclaims]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [secrets]
     verbs: [get, create, patch]
   - apiGroups: [""]
-    resources: [secrets, services, persistentvolumeclaims]
-    verbs: [get, list, create, patch, delete]
+    resources: [services]
+    verbs: [list, create, patch, delete]
   - apiGroups: [""]
-    resources: [pods, pods/log]
-    verbs: [get, list]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get, list, create, patch, delete]
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get, list, create, patch, delete]
+    verbs: [get, create, patch]
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
-    verbs: [get, list, create, patch, delete]
+    verbs: [create, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

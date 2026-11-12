@@ -315,7 +315,7 @@ func (b *box) Remove(context.Context, string) error {
 }
 
 // Finish runs a job: one whose image name starts with "ok" succeeds.
-func (b *box) Finish(_ context.Context, _, _, image string, _ hosts.Container) error {
+func (b *box) Finish(_ context.Context, _, _, _, image string, _ hosts.Container) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.jobs = append(b.jobs, image)

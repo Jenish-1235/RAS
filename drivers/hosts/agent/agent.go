@@ -74,7 +74,7 @@ type Containers interface {
 	Replace(ctx context.Context, service, image, revision string, how hosts.Container) error
 	// Finish runs the service's job of that name from image to its end, with
 	// the service's settings, and fails when the job does.
-	Finish(ctx context.Context, service, job, image string, how hosts.Container) error
+	Finish(ctx context.Context, id, service, job, image string, how hosts.Container) error
 	// Remove stops and removes the service's container. Having none is fine.
 	Remove(ctx context.Context, service string) error
 }
@@ -248,7 +248,7 @@ func (a *Agent) finish(ctx context.Context, id string, order hosts.JobOrder) {
 		measure := a.try(ctx, *order.Trial)
 		status.Measure = &measure
 		a.log.Info("load test finished", "service", order.Service, "requests", measure.Requests, "p95", measure.P95, "errors", measure.ErrorRate)
-	} else if err := a.runJob(ctx, order); err != nil {
+	} else if err := a.runJob(ctx, id, order); err != nil {
 		status = hosts.JobStatus{State: hosts.Failed, Detail: ending(err.Error())}
 		a.log.Error("job failed", "service", order.Service, "job", order.Name, "err", err)
 	} else {
@@ -260,7 +260,7 @@ func (a *Agent) finish(ctx context.Context, id string, order hosts.JobOrder) {
 }
 
 // runJob pulls a job's image and runs it to its end.
-func (a *Agent) runJob(ctx context.Context, order hosts.JobOrder) error {
+func (a *Agent) runJob(ctx context.Context, id string, order hosts.JobOrder) error {
 	switch {
 	case a.Containers == nil:
 		return errors.New("this agent has no way to run containers")
@@ -270,7 +270,7 @@ func (a *Agent) runJob(ctx context.Context, order hosts.JobOrder) error {
 	if err := a.Containers.Pull(ctx, order.Image); err != nil {
 		return fmt.Errorf("pull the %s job's image: %w", order.Name, err)
 	}
-	return a.Containers.Finish(ctx, order.Service, order.Name, order.Image, order.Container)
+	return a.Containers.Finish(ctx, id, order.Service, order.Name, order.Image, order.Container)
 }
 
 // halt makes one service run nothing. It is tried again on the next round

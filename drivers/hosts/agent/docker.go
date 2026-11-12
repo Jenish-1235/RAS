@@ -160,7 +160,7 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 // Finish runs the service's job from image to its end, in a container that
 // is removed afterwards. It gets the service's settings file, folders and
 // network, and no ports.
-func (d Docker) Finish(ctx context.Context, service, job, image string, how hosts.Container) error {
+func (d Docker) Finish(ctx context.Context, _, service, job, image string, how hosts.Container) error {
 	name, err := containerName(service + "-" + job)
 	if err != nil {
 		return err

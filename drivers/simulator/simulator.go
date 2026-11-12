@@ -60,6 +60,9 @@ func (t *Target) Sample(_ context.Context, w driver.Workload, version string, wi
 		return driver.Sample{}, errors.New("simulated outage")
 	}
 	split := t.splits[w]
+	if split.RunsNothing() {
+		return driver.Sample{}, nil // nothing runs, so nothing is served
+	}
 	canary := 0.0
 	if split.Candidate != "" {
 		canary = float64(split.Weight) / 100
@@ -112,7 +115,9 @@ func (t *Target) Prepare(_ context.Context, _ driver.Workload, a driver.Artifact
 			p95 = value
 		}
 	}
-	return fmt.Sprintf("sim:err=%g,p95=%g,v=%s", errorRate, p95, o.Tag), nil
+	// The tag goes first: a later setting wins, and a tag such as
+	// "2,err=0" must not make a broken build behave.
+	return fmt.Sprintf("sim:v=%s,err=%g,p95=%g", o.Tag, errorRate, p95), nil
 }
 
 // SetIncident makes a share of a workload's requests fail whatever version

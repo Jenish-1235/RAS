@@ -558,6 +558,7 @@ func TestPrepareRefusesAnArchiveItCannotTrust(t *testing.T) {
 		{"a path with a backslash", archiveOf(t, worker, module, entry{name: `assets\..\x`, content: "x", kind: tar.TypeReg}), `assets\\..\\x`},
 		{"a module name that would break a header", archiveOf(t, worker, entry{name: "modules/a\r\nX: y.js", content: "x", kind: tar.TypeReg}), "not a file inside it"},
 		{"a symbolic link", archiveOf(t, worker, module, entry{name: "assets/passwd", content: "/etc/passwd", kind: tar.TypeSymlink}), "assets/passwd"},
+		{"a binding pack never writes", archiveOf(t, entry{name: "worker.json", content: strings.Replace(manifest, `"bindings": []`, `"bindings": [{"name": "VAULT", "type": "secrets_store_secret", "store_id": "x"}]`, 1), kind: tar.TypeReg}, module), "secrets_store_secret"},
 		{"an entry that claims to be larger than RAS uploads", archiveOf(t, worker, entry{name: "modules/index.js", kind: tar.TypeReg, size: maxBuildBytes + 1}), "larger than 256 MiB"},
 		{"an entry Pack never writes", archiveOf(t, worker, module, entry{name: "extra.txt", content: "x", kind: tar.TypeReg}), "extra.txt"},
 		{"an archive without a manifest", archiveOf(t, module), "worker.json"},

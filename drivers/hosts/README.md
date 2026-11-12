@@ -13,6 +13,7 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.
 
 ## Rules
+- A job that ended is remembered for ten minutes (`keepEnded`) before it may be forgotten to make room: the engine reads how it ended within seconds, and a job forgotten too soon would be run again.
 - A version whose split says how it runs (`driver.Spec`) needs no setting up: it runs as a container on its owner's network, its own port published on the port the platform gave the service, with its health asked there, over HTTP when it names a path. One that answers on no port publishes none and has no health address. During a release each host runs its version the way that version says. A version that says nothing runs as the target's `services` in the settings say.
 - Each order names the way its version is to be run (`Order.Revision`, a hash of the `Run`). A host counts as switched only when it reports that version run that way, and a host's failure counts against a split only when it tried it that way. So a version that is the same image as the one before, with other settings or another command, is rolled out, checked and rolled back like any other.
 - What the newest version said is kept as how the service runs, so a host told to run nothing still knows it has a container to stop.

@@ -58,33 +58,37 @@ func (e *Engine) schedule(ctx context.Context, now time.Time) {
 					continue
 				}
 				key := due{workload, job.Name}
-				slot, started := e.running[key]
+				// A run that started and hasn't ended is asked for again,
+				// after a restart too: it is in the ledger. Only then is the
+				// next one due.
+				slot, started := e.state.started[key]
 				if !started {
 					slot = now.Unix() / int64(job.Every)
+					if e.state.ran[key] >= slot {
+						continue
+					}
+					begun := fmt.Sprintf("The %s job of %s started on %s.", job.Name, name, st.Name)
+					if e.emit(now, evJobStarted, System, name, "", begun, payload{Target: st.Target, Job: job.Name, Slot: slot}) != nil {
+						continue
+					}
 				}
-				if e.state.ran[key] >= slot {
-					continue
-				}
-				e.running[key] = slot
 				err := runner.Run(ctx, workload, driver.Job{
 					ID: fmt.Sprintf("%s/%s/%s/%d", name, job.Name, st.Name, slot), Name: job.Name,
 					Image: v.Parts[job.Name], Spec: e.spec(name, v.Tag, st.Target),
 				})
 				var rejected *driver.Rejected
 				ended := payload{Target: st.Target, Job: job.Name, Slot: slot}
+				// How it ended is recorded, which ends it. Still running, or
+				// the target or the ledger couldn't be reached: the same run
+				// is asked for again on the next tick.
 				switch {
 				case err == nil:
 					summary := fmt.Sprintf("The %s job of %s ran on %s.", job.Name, name, st.Name)
-					err = e.emit(now, evJobRan, System, name, "", summary, ended)
+					_ = e.emit(now, evJobRan, System, name, "", summary, ended)
 				case errors.As(err, &rejected):
 					ended.Said = rejected.Detail
 					summary := fmt.Sprintf("The %s job of %s failed on %s. %s", job.Name, name, st.Name, rejected.Detail)
-					err = e.emit(now, evJobFailed, System, name, "", summary, ended)
-				}
-				// Still running, or the target or the ledger couldn't be
-				// reached: the same run is asked for again on the next tick.
-				if err == nil {
-					delete(e.running, key)
+					_ = e.emit(now, evJobFailed, System, name, "", summary, ended)
 				}
 			}
 		}

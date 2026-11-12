@@ -68,7 +68,8 @@ func (d *Driver) Apply(ctx context.Context, w driver.Workload, s driver.Split) e
 	}
 	versions := []version{{ID: s.Stable, Percentage: 100 - s.Weight}, {ID: s.Candidate, Percentage: s.Weight}}
 	switch {
-	case s.Candidate == "" || s.Weight == 0:
+	case s.Candidate == "" || s.Weight == 0 || s.Candidate == s.Stable:
+		// The same version twice is one version with all the traffic.
 		versions = []version{{ID: s.Stable, Percentage: 100}}
 	case s.Weight == 100:
 		versions = []version{{ID: s.Candidate, Percentage: 100}}

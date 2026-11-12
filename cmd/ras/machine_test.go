@@ -174,3 +174,20 @@ func TestHostAddPrintsTheOneLineToRunOnTheMachine(t *testing.T) {
 		t.Fatalf("got %v, want to be asked which group of machines", err)
 	}
 }
+
+func TestAFileWrittenOnAMachineHasTheModeItIsWrittenWith(t *testing.T) {
+	machine, _ := pretendMachine(t)
+	loose := filepath.Join(machine.root, "etc/ras/agent.env")
+	if err := os.MkdirAll(filepath.Dir(loose), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loose, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.write("etc/ras/agent.env", 0o600, "RAS_AGENT_TOKEN=x\n"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(loose); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the token's file is %v, %v; want 0600 though one readable by all was there", info.Mode(), err)
+	}
+}

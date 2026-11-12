@@ -117,7 +117,7 @@ func TestRASUploadsTheBuildItIsHanded(t *testing.T) {
 		t.Fatalf("production got %+v before its stage started", split)
 	}
 	s.run(first)
-	if split := s.prod.Split(prodShop()); split.Stable != "sim:err=0.1,p95=50,v=1.0.0" {
+	if split := s.prod.Split(prodShop()); split.Stable != "sim:v=1.0.0,err=0.1,p95=50" {
 		t.Fatalf("production runs %+v, want the build RAS uploaded for 1.0.0", split)
 	}
 
@@ -127,7 +127,7 @@ func TestRASUploadsTheBuildItIsHanded(t *testing.T) {
 	s.now, _ = s.engine.FastForward(context.Background(), second.ID, s.now, nil)
 	s.engine.Tick(context.Background(), s.now)
 	s.run(second)
-	if split := s.prod.Split(prodShop()); split.Stable != "sim:err=0.1,p95=50,v=1.0.0" || split.Candidate != "sim:err=0.1,p95=60,v=1.1.0" || split.Weight != 100 {
+	if split := s.prod.Split(prodShop()); split.Stable != "sim:v=1.0.0,err=0.1,p95=50" || split.Candidate != "sim:v=1.1.0,err=0.1,p95=60" || split.Weight != 100 {
 		t.Fatalf("production split = %+v, want 1.1.0 at 100%% over 1.0.0", split)
 	}
 }
@@ -327,7 +327,7 @@ func TestACallerCannotNameWhatATargetCallsABuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.run(r)
-	if split := s.prod.Split(prodShop()); split.Stable != "sim:err=0.1,p95=80,v=1.0.0" {
+	if split := s.prod.Split(prodShop()); split.Stable != "sim:v=1.0.0,err=0.1,p95=80" {
 		t.Fatalf("production runs %q, want the build RAS uploaded, not the name the caller supplied", split.Stable)
 	}
 }

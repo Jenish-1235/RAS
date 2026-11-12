@@ -186,6 +186,7 @@ type task struct {
 	order  JobOrder
 	host   string
 	status JobStatus
+	ended  time.Time // when its host said it ended
 }
 
 type member struct {
@@ -341,6 +342,9 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 	for id, status := range report.Jobs {
 		// Only the host a job was given to is believed about it.
 		if t := f.tasks[id]; t != nil && t.host == hostID {
+			if ended := status.State == Done || status.State == Failed; ended && t.ended.IsZero() {
+				t.ended = f.now()
+			}
 			t.status = status
 		}
 	}
@@ -539,18 +543,23 @@ func (f *Fleet) given(id string, order JobOrder, target string) (JobStatus, erro
 	return JobStatus{}, &driver.Pending{Detail: fmt.Sprintf("host %s is running it", t.host)}
 }
 
-// forgetFinished drops the jobs that have ended once there are too many to
-// keep. The caller holds mu.
+// forgetFinished drops the jobs that ended a while ago once there are too
+// many to keep. One that just ended is kept: the engine hasn't read how it
+// ended yet, and asked again it would run again. The caller holds mu.
 func (f *Fleet) forgetFinished() {
 	if len(f.tasks) < maxTasks {
 		return
 	}
 	for id, t := range f.tasks {
-		if t.status.State == Done || t.status.State == Failed {
+		if !t.ended.IsZero() && f.now().Sub(t.ended) > keepEnded {
 			delete(f.tasks, id)
 		}
 	}
 }
+
+// keepEnded is how long a job that ended is remembered for the engine to
+// read: the engine asks every second.
+const keepEnded = 10 * time.Minute
 
 // Sample adds up the health probes of every online host running version.
 // The agents report the last minute, whatever window is asked for.

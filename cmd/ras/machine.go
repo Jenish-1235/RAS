@@ -56,7 +56,26 @@ func (s setup) write(name string, mode os.FileMode, content string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(content), mode)
+	// Written beside it and moved into place, so the file has the mode
+	// given, never the looser one of a file that was there, and is never
+	// seen half written.
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name()) // after the move, there is nothing left to remove
+	if err := file.Chmod(mode); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.WriteString(content); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 // start installs a unit and starts it, or starts it again if it ran.

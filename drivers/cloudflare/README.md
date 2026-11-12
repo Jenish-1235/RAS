@@ -4,13 +4,14 @@ Releases to Cloudflare Workers: it uploads a build as a Worker version, moves tr
 
 ## Owns
 - `Driver`: the Workers of one Cloudflare account. It implements `driver.Driver`, `driver.Meter` and `driver.Preparer`.
-- `Apply`: creates a deployment that names the versions and their percentages.
+- `Apply`: creates a deployment that names the versions and their percentages. The same version on both sides of a split is one version with all the traffic.
 - `Sample`: one query to the GraphQL Analytics API (`workersInvocationsAdaptive`) for requests, errors and p95 wall time.
 - `Prepare`: uploads a packed build and its static assets as a new version, without deploying it.
 - `Pack`: turns a wrangler project (its config and the bundle in `dist`) into the archive `Prepare` reads. `ras release` runs it in a pipeline.
 - `manifest` (`worker.json`): the first entry of the archive. It holds every setting `Prepare` sends.
 
 ## Rules
+- A build is untrusted until it is read: `Prepare` refuses a binding kind `Pack` never writes, so a hand-made archive can't reach something through RAS's account token.
 - A workload's service is the Worker's script name. A version is a Workers version ID.
 - `Apply` sends one version at 100% when there is no candidate or the weight is 0 or 100, and two versions otherwise. It returns nil or a plain error, never `*driver.Pending` or `*driver.Rejected`.
 - Every call has a timeout: 15 seconds, or two minutes for a call that carries a bundle or assets. An answer is read up to 1 MiB.

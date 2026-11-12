@@ -485,6 +485,9 @@ func truncate(s string, limit int) string {
 	return s[:limit]
 }
 
+// packedBindings are the kinds of binding Pack writes into a build.
+var packedBindings = []string{"assets", "d1", "json", "kv_namespace", "plain_text", "r2_bucket", "service", "version_metadata"}
+
 // readBuild reads an archive made by Pack and checks that it is one.
 func readBuild(a driver.Artifact) (build, error) {
 	entries, err := readEntries(a)
@@ -512,6 +515,13 @@ func readBuild(a driver.Artifact) (build, error) {
 	}
 	if b.manifest.Format != manifestFormat {
 		return build{}, fmt.Errorf("the build is in format %d and this RAS reads format %d: pack it with the same version of ras", b.manifest.Format, manifestFormat)
+	}
+	// A build is untrusted until it is read: it may bind only what Pack
+	// writes, never something it reaches through RAS's account token.
+	for _, binding := range b.manifest.Bindings {
+		if kind, _ := binding["type"].(string); !slices.Contains(packedBindings, kind) {
+			return build{}, fmt.Errorf("the build binds a %q, which ras pack never writes: pack it with ras", kind)
+		}
 	}
 	if _, hasMain := b.modules[b.manifest.MainModule]; !hasMain || len(b.modules) != len(b.manifest.Modules) {
 		return build{}, fmt.Errorf("the modules in the build are not the ones its %s lists", manifestName)

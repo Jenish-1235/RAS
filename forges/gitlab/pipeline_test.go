@@ -2,8 +2,11 @@ package gitlab
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/Jenish-1235/ras/internal/manifest"
 )
@@ -192,6 +195,12 @@ func TestTheSharedEntryPipelineNamesRASAndRunsWhatThePlanJobWrote(t *testing.T) 
 	}
 	if strings.Contains(entry, "{ras}") {
 		t.Fatal("the entry pipeline still has a placeholder")
+	}
+	var parsed struct {
+		Plan struct{ Script []string } `yaml:"plan"`
+	}
+	if err := yaml.Unmarshal([]byte(entry), &parsed); err != nil || !slices.ContainsFunc(parsed.Plan.Script, func(line string) bool { return strings.Contains(line, "sha256sum < /tmp/ras") }) {
+		t.Fatalf("the entry pipeline reads as %+v, %v; want YAML whose plan job checks the ras program before it runs it", parsed.Plan.Script, err)
 	}
 }
 

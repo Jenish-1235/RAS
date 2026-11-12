@@ -7,6 +7,7 @@ package ledger
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -37,7 +38,8 @@ type Log struct {
 	mu     sync.Mutex
 	events []Event
 	file   *os.File
-	size   int64 // bytes of the file that hold whole, synced events
+	size   int64  // bytes of the file that hold whole, synced events
+	mended string // what Open put right at the end of the file, if anything
 }
 
 // Memory returns a ledger that keeps nothing on disk, starting from events.
@@ -48,6 +50,10 @@ func Memory(events ...Event) *Log {
 // Open reads the ledger at path, checks its chain and opens it for appending.
 // A missing file is an empty ledger.
 func Open(path string) (*Log, error) {
+	mended, err := mend(path)
+	if err != nil {
+		return nil, fmt.Errorf("ledger %s: %w", path, err)
+	}
 	events, err := read(path)
 	if err != nil {
 		return nil, err
@@ -63,7 +69,58 @@ func Open(path string) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Log{events: events, file: file, size: info.Size()}, nil
+	return &Log{events: events, file: file, size: info.Size(), mended: mended}, nil
+}
+
+// Mended says what Open put right at the end of the file, or "" when it
+// found it whole. Whoever opened the ledger should tell a person.
+func (l *Log) Mended() string { return l.mended }
+
+// maxLine is the longest line a ledger holds.
+const maxLine = 4 << 20
+
+// mend puts right the end of a file that a crash or an editor left
+// without its last line's end. An event is synced before it is recorded,
+// so a last line that isn't a whole event was never recorded, and is cut
+// off; one that is whole only lost its line's end, which is put back.
+// Either way the next event starts on a line of its own.
+func mend(path string) (string, error) {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return "", err
+	}
+	from := max(0, info.Size()-maxLine-1)
+	tail := make([]byte, info.Size()-from)
+	if _, err := file.ReadAt(tail, from); err != nil {
+		return "", err
+	}
+	if tail[len(tail)-1] == '\n' {
+		return "", nil
+	}
+	end := bytes.LastIndexByte(tail, '\n')
+	if end < 0 && from > 0 {
+		return "", fmt.Errorf("its last line is longer than %d MB", maxLine>>20)
+	}
+	last := tail[end+1:]
+	var e Event
+	if json.Unmarshal(last, &e) == nil && e.Hash != "" {
+		if _, err := file.WriteAt([]byte("\n"), info.Size()); err != nil {
+			return "", err
+		}
+		return "its last event had lost its line's end, which was put back", file.Sync()
+	}
+	if err := file.Truncate(from + int64(end+1)); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("its last line, %d bytes, was cut short by a crash before it was recorded, and was taken off", len(last)), file.Sync()
 }
 
 // Check verifies the ledger at path without opening it for writing, and
@@ -85,6 +142,33 @@ func Check(path string) (count int, head string, err error) {
 		head = events[len(events)-1].Hash
 	}
 	return len(events), head, nil
+}
+
+// Continues reports why the ledger at copy may not replace the one at
+// path, or nil when it may: the copy checks out and holds every event of
+// the one at path, the same ones in the same order, and perhaps more. A
+// chain can't tell that events were cut from its end, or that it is
+// another ledger's, so this is what keeps a backup from going backwards.
+func Continues(path, copy string) error {
+	older, err := read(path)
+	if err != nil {
+		return err
+	}
+	newer, err := read(copy)
+	if err != nil {
+		return err
+	}
+	if err := Verify(newer); err != nil {
+		return err
+	}
+	switch had := len(older); {
+	case had == 0:
+	case len(newer) < had:
+		return fmt.Errorf("%s holds %d events and the copy %d; a ledger only grows", path, had, len(newer))
+	case newer[had-1].Hash != older[had-1].Hash:
+		return fmt.Errorf("event %d of %s is not the copy's: the copy is of another ledger, or of one that was changed", had, path)
+	}
+	return nil
 }
 
 func read(path string) ([]Event, error) {

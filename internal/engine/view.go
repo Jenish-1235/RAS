@@ -217,19 +217,24 @@ func (e *Engine) Reassert(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	var problems []error
+	splits := map[driver.Workload]driver.Split{}
 	for workload, tag := range e.state.live {
+		splits[workload] = e.whole(workload.Service, tag, workload.Target)
+	}
+	// A stage under way says what its target runs, a first one included:
+	// nothing is live there yet, and the target may remember nothing.
+	for _, r := range e.state.releases {
+		if i := r.current(); (r.Status == Progressing || r.Status == Paused) && i >= 0 {
+			if st := &r.Stages[i]; st.Status == StageProgressing && st.weight() > 0 {
+				splits[driver.Workload{Target: st.Target, Service: r.Service}] = e.split(r, st, st.weight())
+			}
+		}
+	}
+	var problems []error
+	for workload, split := range splits {
 		target, ok := e.cfg.Drivers[workload.Target]
 		if !ok {
 			continue // a target that was removed from the settings
-		}
-		split := e.whole(workload.Service, tag, workload.Target)
-		for _, r := range e.state.releases {
-			if i := r.current(); r.Service == workload.Service && (r.Status == Progressing || r.Status == Paused) && i >= 0 {
-				if st := &r.Stages[i]; st.Target == workload.Target && st.Status == StageProgressing && st.weight() > 0 {
-					split = e.split(r, st, st.weight())
-				}
-			}
 		}
 		var pending *driver.Pending
 		if err := target.Apply(ctx, workload, split); err != nil && !errors.As(err, &pending) {

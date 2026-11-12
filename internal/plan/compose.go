@@ -61,7 +61,12 @@ func findCompose(repo fs.FS) (string, []string) {
 func rank(file string) int {
 	words := strings.Split(strings.ToLower(file), "/")
 	middle := composeFile.FindStringSubmatch(words[len(words)-1])[3]
-	words = append(words[:len(words)-1], middle)
+	return standing(append(words[:len(words)-1], middle), middle)
+}
+
+// standing ranks a file by the words of its path and the word in the
+// middle of its name, as rank does.
+func standing(words []string, middle string) int {
 	named := func(of ...string) bool {
 		return slices.ContainsFunc(words, func(w string) bool { return slices.Contains(of, w) })
 	}

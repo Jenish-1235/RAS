@@ -158,7 +158,7 @@ func (s *Server) events(r *http.Request, _ policy.Actor) (any, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	return s.engine.Events(r.URL.Query().Get("release"), limit, at), nil
+	return s.engine.Events(r.URL.Query().Get("release"), r.URL.Query().Get("actor"), limit, at), nil
 }
 
 // ledger answers with the whole ledger, one event to a line, exactly as

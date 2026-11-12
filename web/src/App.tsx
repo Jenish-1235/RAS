@@ -10,13 +10,13 @@ import { Button, cx, Field, Kbd, Light } from "./components/ui";
 import { Overview } from "./pages/Overview";
 import { ServicePage, Services } from "./pages/Services";
 import { ReleasePage, Releases } from "./pages/Releases";
-import { Agents, Ledger, Machines } from "./pages/Rest";
+import { Agents, Ledger, Targets } from "./pages/Rest";
 
 const pages = [
   { path: "overview", label: "Overview", icon: Radar },
   { path: "services", label: "Services", icon: Boxes },
   { path: "releases", label: "Releases", icon: Activity },
-  { path: "machines", label: "Machines", icon: Server },
+  { path: "targets", label: "Targets", icon: Server },
   { path: "agents", label: "Agents", icon: Bot },
   { path: "ledger", label: "Ledger", icon: ScrollText },
 ];
@@ -110,8 +110,8 @@ function Screen({ onLeave }: { onLeave: (why: string) => void }) {
           <main className="px-8 max-lg:px-4 py-7 max-w-[1400px] mx-auto">
             {page === "services" ? (id ? <ServicePage state={state} name={id} refresh={refresh} /> : <Services state={state} on={query.get("on") || ""} within={query.get("in") || ""} />)
               : page === "releases" ? (id ? <ReleasePage state={state} id={id} refresh={refresh} /> : <Releases state={state} refresh={refresh} within={query.get("in") || ""} />)
-              : page === "machines" ? <Machines state={state} />
-              : page === "agents" ? <Agents state={state} refresh={refresh} />
+              : page === "targets" ? <Targets state={state} at={query.get("at") || ""} />
+              : page === "agents" ? <Agents state={state} refresh={refresh} who={query.get("who") || ""} />
               : page === "ledger" ? <Ledger state={state} />
               : <Overview state={state} refresh={refresh} />}
           </main>

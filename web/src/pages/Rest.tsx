@@ -1,66 +1,141 @@
-// Machines, agents and the ledger.
+// Targets, agents and the ledger.
 import { useState } from "react";
-import { Bot, Copy, Link2, Plus, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, Copy, Link2, Plus, Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import { call, useEvents, useVerified, type Agent, type State, type Target } from "../lib/api";
 import { clock, day, digest, list, plural, span } from "../lib/format";
-import { Button, cx, Empty, Field, Light, Modal, Panel, PanelHead, Tip } from "../components/ui";
+import { Button, cx, Empty, Field, Figure, Light, Modal, Panel, PanelHead, Tip } from "../components/ui";
 import { Bars } from "../components/charts";
 
-// ---- machines ----
+// ---- targets ----
 
-export function Machines({ state }: { state: State }) {
+const byHand = "set up by hand";
+const kindWords: Record<string, string> = { hosts: "machines", "cloudflare-workers": "Cloudflare Workers", simulator: "a pretend platform" };
+
+// Targets is where code runs: each group of machines, and each platform
+// that runs code itself. The first view is one tile for each; a target's
+// machines and what each one runs are one step in.
+export function Targets({ state, at }: { state: State; at: string }) {
+  const target = state.targets.find((t) => t.name === at);
+  if (target) return <TargetPage state={state} target={target} />;
   const hosts = state.targets.flatMap((t) => t.hosts || []);
-  const online = hosts.filter((h) => h.online).length;
+  const online = hosts.filter((h) => h.online).length, platforms = state.targets.filter((t) => t.kind !== "hosts").length;
   return (
-    <div className="grid gap-5">
-      <header className="animate-rise pt-2">
-        <h1 className="text-[40px] leading-[1.1] font-medium tracking-[-0.035em]">{hosts.length === 0 ? "No machine has joined yet." : online === hosts.length ? `${plural(hosts.length, "machine")}, all online.` : `${online} of ${plural(hosts.length, "machine")} online.`}</h1>
-        <p className="mt-3 text-ash max-w-[46em]">Each machine runs RAS's agent, which calls in and is told what to run. RAS never reaches into a machine and holds no credential for one.</p>
+    <div className="grid gap-9">
+      <header className="animate-rise pt-6">
+        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{plural(state.targets.length, "target")}: {hosts.length === 0 ? "no machine has joined yet" : online === hosts.length ? `${plural(hosts.length, "machine")}, all online` : `${online} of ${plural(hosts.length, "machine")} online`}{platforms > 0 && `, and ${plural(platforms, "platform")}`}.</h1>
+        <p className="mt-5 text-ash max-w-[46em]">A machine runs RAS's agent, which calls in and is told what to run. RAS never reaches into a machine and holds no credential for one.</p>
       </header>
-      <div className="grid xl:grid-cols-2 gap-5 items-start">{state.targets.map((t) => <Group key={t.name} state={state} target={t} />)}</div>
+      <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(330px,1fr))]">
+        {[...state.targets].sort((a, b) => order(state, a.name) - order(state, b.name)).map((t) => <TargetTile key={t.name} state={state} target={t} />)}
+      </div>
     </div>
   );
 }
 
-function Group({ state, target }: { state: State; target: Target }) {
+// order is where a target comes on the path every version takes.
+const order = (state: State, target: string) => {
+  const places = state.services.flatMap((s) => s.path.map((st, i) => (st.target === target ? i : -1)).filter((i) => i >= 0));
+  return places.length ? Math.max(...places) + (state.targets.find((t) => t.name === target)?.kind === "hosts" ? 0 : 0.5) : 99;
+};
+const stagesOf = (state: State, target: string) => [...new Set(state.services.flatMap((s) => s.path.filter((st) => st.target === target).map((st) => st.name)))];
+const servicesOn = (state: State, target: string) => state.services.filter((s) => s.path.some((st, i) => st.target === target && s.live[i]));
+
+function TargetTile({ state, target }: { state: State; target: Target }) {
+  const hosts = target.hosts || [], stages = stagesOf(state, target.name), running = servicesOn(state, target.name).length;
+  const wrong = hosts.flatMap((h) => Object.entries(h.services || {}).filter(([, svc]) => svc.state !== "running").map(([name]) => name));
+  const down = hosts.filter((h) => !h.online);
+  return (
+    <a href={`#/targets?at=${encodeURIComponent(target.name)}`} className="group panel p-6 transition duration-300 hover:border-white/25 hover:-translate-y-0.5" style={down.length || wrong.length ? { borderColor: "rgba(255,95,95,0.45)" } : undefined}>
+      <div className="flex items-center gap-2 text-ash text-[13px]"><span>{kindWords[target.kind] || target.kind}</span><ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition" /></div>
+      <div className="mt-4 text-[32px] leading-none font-medium tracking-[-0.035em]">{target.name}</div>
+      <div className="mt-2 text-[13px] text-smoke">{stages.length ? `where ${list(stages)} runs` : "no service runs here yet"}</div>
+      <div className="mt-6 flex flex-wrap gap-2 min-h-7">
+        {hosts.map((h) => (
+          <span key={h.id} className="inline-flex items-center gap-2 h-7 px-2.5 rounded-lg border border-edge text-[12.5px]" style={h.online ? undefined : { borderColor: "rgba(255,95,95,0.5)", color: "var(--color-stop)" }}>
+            <Light mood={h.online ? "live" : "stopped"} pulse={h.online} size={6} />{h.id}
+          </span>
+        ))}
+        {target.kind === "hosts" && hosts.length === 0 && <span className="text-[12.5px] text-smoke self-center">no machine has joined</span>}
+        {target.kind !== "hosts" && <span className="text-[12.5px] text-smoke self-center">runs the code itself; no machine to keep</span>}
+      </div>
+      <p className="mt-5 text-[13px]" style={{ color: down.length || wrong.length ? "var(--color-stop)" : "var(--color-smoke)" }}>
+        {down.length ? `${list(down.map((h) => h.id))} not heard from` : wrong.length ? `${list([...new Set(wrong)])} not running` : `${plural(running, "service")} running`}
+      </p>
+    </a>
+  );
+}
+
+// TargetPage is one target: each of its machines and what it runs, said
+// by project, so a person finds a service the way they think of it.
+function TargetPage({ state, target }: { state: State; target: Target }) {
   const [invite, setInvite] = useState<{ code: string; expires: string } | null>(null);
   const [problem, setProblem] = useState("");
-  const stages = [...new Set(state.services.flatMap((s) => s.path.filter((st) => st.target === target.name).map((st) => st.name)))];
-  const made = target.kind === "hosts";
+  const hosts = target.hosts || [], stages = stagesOf(state, target.name), made = target.kind === "hosts";
+  const online = hosts.filter((h) => h.online).length;
+  const projectOf = (name: string) => state.services.find((s) => s.name === name)?.origin?.path || byHand;
   const command = invite ? `curl -fsSL ${location.origin}/join.sh | sudo sh -s -- ${invite.code}` : "";
+  const grouped = (names: string[]) => {
+    const groups = new Map<string, string[]>();
+    for (const name of names) groups.set(projectOf(name), [...(groups.get(projectOf(name)) || []), name]);
+    return [...groups];
+  };
   return (
-    <Panel>
-      <PanelHead title={target.name} note={stages.length ? `where ${list(stages)} runs` : "no service runs here yet"} right={made && state.me.kind === "person" && <Button size="sm" onClick={() => call<{ code: string; expires: string }>("POST", "/api/hosts", { target: target.name, name: "" }).then(setInvite).catch((e) => setProblem(e.message))}><Plus size={13} /> Add a machine</Button>} />
-      {problem && <p className="px-5 pt-3 text-stop text-[13px]">{problem}</p>}
-      {!made ? <Empty>This platform runs the code itself: there is no machine to keep.</Empty> : (target.hosts || []).length === 0 ? <Empty>No machine has joined this group.</Empty> : (
-        <div className="p-4 grid gap-3">
-          {target.hosts!.map((h) => {
-            const names = Object.keys(h.services || {}).sort();
-            const wrong = names.filter((n) => h.services![n].state !== "running");
-            return (
-              <div key={h.id} className="rounded-xl border border-edge bg-white/[0.015] p-4">
-                <div className="flex items-center gap-2.5">
-                  <Light mood={h.online ? "live" : "stopped"} pulse={h.online} size={8} />
-                  <span className="font-medium">{h.id}</span>
-                  <span className="label">{h.online ? "online" : "not heard from"}</span>
-                  <span className="ml-auto label">{plural(names.length, "service")}{wrong.length > 0 && <span className="text-stop">, {wrong.length} not running</span>}</span>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-[5px]">
-                  {names.map((n) => {
-                    const svc = h.services![n], ok = svc.state === "running";
-                    return <Tip key={n} text={<span>{n} <span className="font-mono text-ash">{digest(svc.version)}</span>{!ok && `, ${svc.state}${svc.detail ? `: ${svc.detail}` : ""}`}</span>}><a href={`#/services/${n}`} className="h-[18px] w-[18px] rounded-[5px] transition hover:scale-125" style={{ background: ok ? "rgba(255,255,255,0.85)" : "var(--color-stop)", boxShadow: ok ? "0 0 8px rgba(255,255,255,0.25)" : "0 0 10px var(--color-stop)" }} /></Tip>;
-                  })}
-                </div>
-              </div>
-            );
-          })}
+    <div className="grid gap-9">
+      <a href="#/targets" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Targets</a>
+      <header className="animate-rise pt-6 flex flex-wrap items-end gap-6">
+        <div>
+          <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em]">{target.name}</h1>
+          <p className="mt-5 text-ash">{made ? (hosts.length === 0 ? "No machine has joined this group yet." : online === hosts.length ? `${plural(hosts.length, "machine")}, ${hosts.length === 1 ? "online" : "all online"}.` : `${online} of ${plural(hosts.length, "machine")} online.`) : `${kindWords[target.kind] || target.kind}: it runs the code itself, and there is no machine to keep.`}{stages.length > 0 && ` It is where ${list(stages)} runs.`}</p>
         </div>
+        {made && state.me.kind === "person" && <Button className="ml-auto" onClick={() => call<{ code: string; expires: string }>("POST", "/api/hosts", { target: target.name, name: "" }).then(setInvite).catch((e) => setProblem(e.message))}><Plus size={14} /> Add a machine</Button>}
+      </header>
+      {problem && <p className="text-stop text-[13px]">{problem}</p>}
+
+      {hosts.map((h) => {
+        const names = Object.keys(h.services || {}).sort();
+        const wrong = names.filter((n) => h.services![n].state !== "running");
+        return (
+          <Panel key={h.id} style={!h.online || wrong.length ? { borderColor: "rgba(255,95,95,0.45)" } : undefined}>
+            <PanelHead title={<span className="flex items-center gap-2.5"><Light mood={h.online ? "live" : "stopped"} pulse={h.online} size={8} />{h.id}</span>} note={h.online ? "online" : "not heard from"} right={<span className="label">{plural(names.length, "service")}{wrong.length > 0 && <span className="text-stop">, {wrong.length} not running</span>}</span>} />
+            <div className="p-5 grid gap-5">
+              {names.length === 0 && <p className="text-smoke text-[13px]">It runs nothing yet.</p>}
+              {grouped(names).map(([project, own]) => (
+                <div key={project} className="grid grid-cols-[minmax(110px,180px)_minmax(0,1fr)] gap-5 items-start">
+                  <span className="text-[13px] text-smoke pt-1 truncate">{project}</span>
+                  <span className="flex flex-wrap gap-2">
+                    {own.map((n) => {
+                      const svc = h.services![n], ok = svc.state === "running";
+                      return (
+                        <Tip key={n} text={<span><span className="font-mono text-ash">{digest(svc.version) || "nothing"}</span>{!ok && `, ${svc.state}${svc.detail ? `: ${svc.detail}` : ""}`}</span>}>
+                          <a href={`#/services/${n}`} className="inline-flex items-center gap-2 h-7 px-2.5 rounded-lg border text-[12.5px] transition hover:border-white/30" style={ok ? { borderColor: "rgba(255,255,255,0.08)" } : { borderColor: "rgba(255,95,95,0.5)", color: "var(--color-stop)" }}>
+                            <Light mood={ok ? "live" : "stopped"} size={5} />{n}
+                          </a>
+                        </Tip>
+                      );
+                    })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        );
+      })}
+
+      {!made && (
+        <Panel>
+          <PanelHead title="What runs here" />
+          <div className="p-5 flex flex-wrap gap-2">
+            {servicesOn(state, target.name).map((s) => <a key={s.name} href={`#/services/${s.name}`} className="inline-flex items-center gap-2 h-7 px-2.5 rounded-lg border border-edge text-[12.5px] hover:border-white/30"><Light mood="live" size={5} />{s.name}</a>)}
+            {servicesOn(state, target.name).length === 0 && <p className="text-smoke text-[13px]">Nothing yet.</p>}
+          </div>
+        </Panel>
       )}
+
       <Modal open={Boolean(invite)} onClose={() => setInvite(null)} title={`Add a machine to ${target.name}`}>
         <p className="text-ash text-[13.5px] mb-3">Run this on the machine within {invite ? span((Date.parse(invite.expires) - Date.now()) / 1000) : ""}. It works once. The machine makes its own token there; RAS only ever sees its hash.</p>
         <div className="flex items-start gap-2 rounded-lg border border-edge bg-black/50 p-3 font-mono text-[12px] break-all">{command}<button className="ml-auto text-smoke hover:text-chalk shrink-0" onClick={() => navigator.clipboard?.writeText(command)} aria-label="Copy"><Copy size={14} /></button></div>
       </Modal>
-    </Panel>
+    </div>
   );
 }
 
@@ -69,56 +144,102 @@ function Group({ state, target }: { state: State; target: Target }) {
 const may: Record<string, string> = { "release.start": "start a release", "release.pause": "pause", "release.resume": "resume", "release.rollback": "roll back", "release.drill": "run a drill", "release.review": "review a release", "service.attach": "attach" };
 const lengths = [[1, "an hour"], [4, "4 hours"], [8, "8 hours"], [24, "a day"], [168, "a week"]] as const;
 
-export function Agents({ state, refresh }: { state: State; refresh: () => void }) {
+// leaseWords says what a grant lets an agent do, as a sentence.
+const leaseWords = (g: Agent["grants"][number]) => `May ${list(g.actions.map((x) => may[x] || x))} on ${g.services.includes("*") ? "every service" : list(g.services)}`;
+
+// Agents is who may act besides people. The first view is one tile for
+// each agent; what it may do now and everything it did or was refused are
+// one step in.
+export function Agents({ state, refresh, who }: { state: State; refresh: () => void; who: string }) {
   const at = Date.parse(state.at);
   const live = (a: Agent) => (a.grants || []).filter((g) => Date.parse(g.expires) > at);
+  const agent = state.agents.find((a) => a.id === who);
+  if (agent) return <AgentPage state={state} agent={agent} live={live(agent)} refresh={refresh} />;
   const granted = state.agents.filter((a) => live(a).length).length;
   return (
-    <div className="grid gap-5">
-      <header className="animate-rise pt-2">
-        <h1 className="text-[40px] leading-[1.1] font-medium tracking-[-0.035em] max-w-[20em]">{state.agents.length === 0 ? "No agent has a token here." : `${plural(state.agents.length, "agent")} can read everything, and change only what a person grants.`}</h1>
-        <p className="mt-3 text-ash">{granted ? `${plural(granted, "agent has", "agents have")} a grant that is live now.` : "No grant is live, so none of them can change anything."} An agent always says why, and can never approve, end a wait, add a machine or change a grant.</p>
+    <div className="grid gap-9">
+      <header className="animate-rise pt-6">
+        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[16em]">{state.agents.length === 0 ? "No agent has a token here." : granted ? `${granted} of ${plural(state.agents.length, "agent")} may change something right now.` : `${plural(state.agents.length, "agent")}, and none may change anything right now.`}</h1>
+        <p className="mt-5 text-ash max-w-[46em]">An agent reads everything and changes only what a person grants, for the services and the time they say. It always says why, and it can never approve, end a wait, add a machine or change a grant.</p>
       </header>
-      <div className="grid xl:grid-cols-2 gap-5 items-start">
-        {state.agents.map((a) => <AgentCard key={a.id} state={state} agent={a} live={live(a)} refresh={refresh} />)}
+      <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(330px,1fr))]">
+        {state.agents.map((a) => {
+          const leases = live(a), first = leases[0];
+          return (
+            <a key={a.id} href={`#/agents?who=${encodeURIComponent(a.id)}`} className="group panel p-6 transition duration-300 hover:border-white/25 hover:-translate-y-0.5" style={first ? { borderColor: "rgba(255,176,32,0.4)", boxShadow: "0 0 50px -24px rgba(255,176,32,0.6)" } : undefined}>
+              <div className="flex items-center gap-2 text-ash text-[13px]"><Bot size={14} /> agent<ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition" /></div>
+              <div className="mt-4 text-[32px] leading-none font-medium tracking-[-0.035em] truncate">{a.name}</div>
+              <p className="mt-3 text-[13.5px] min-h-10" style={{ color: first ? "var(--color-wait)" : "var(--color-smoke)" }}>{first ? `${leaseWords(first)}, for ${span((Date.parse(first.expires) - at) / 1000)} more${leases.length > 1 ? `, and ${plural(leases.length - 1, "more grant")}` : ""}.` : "It can only read: no grant is live."}</p>
+              <div className="mt-5 flex gap-10">
+                <span><span className="block text-[30px] leading-none font-medium tracking-[-0.04em]"><Figure value={a.acted} /></span><span className="block mt-1.5 text-[12px] text-smoke">things done</span></span>
+                <span><span className="block text-[30px] leading-none font-medium tracking-[-0.04em]" style={{ color: a.denied ? "var(--color-stop)" : "var(--color-dust)" }}><Figure value={a.denied} /></span><span className="block mt-1.5 text-[12px] text-smoke">times refused</span></span>
+              </div>
+            </a>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-function AgentCard({ state, agent, live, refresh }: { state: State; agent: Agent; live: Agent["grants"]; refresh: () => void }) {
+// AgentPage is one agent: what it may do right now, each grant running
+// out like a lease, and its record: every thing it did and every time it
+// was refused, with the reason it gave.
+function AgentPage({ state, agent, live, refresh }: { state: State; agent: Agent; live: Agent["grants"]; refresh: () => void }) {
   const [open, setOpen] = useState(false);
+  const events = useEvents("", 200, 5000, agent.id);
   const at = Date.parse(state.at);
-  const total = agent.acted + agent.denied || 1;
+  const own = [...(events || [])].reverse();
+  let last = "";
   return (
-    <Panel>
-      <div className="flex items-center gap-4 p-5">
-        <span className="grid place-items-center w-11 h-11 rounded-xl border border-rim bg-white/5"><Bot size={20} /></span>
+    <div className="grid gap-9">
+      <a href="#/agents" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Agents</a>
+      <header className="animate-rise pt-6 flex flex-wrap items-end gap-6">
         <div>
-          <div className="text-[17px] font-medium tracking-tight">{agent.name}</div>
-          <div className="label">did {plural(agent.acted, "thing")}, was refused {plural(agent.denied, "time")}</div>
+          <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em]">{agent.name}</h1>
+          <p className="mt-5 text-ash">{live.length ? `${plural(live.length, "grant is", "grants are")} live.` : "It can only read: no grant is live."} It did {plural(agent.acted, "thing")} and was refused {plural(agent.denied, "time")}.</p>
         </div>
-        {state.me.kind === "person" && <Button className="ml-auto" size="sm" kind="solid" onClick={() => setOpen(true)}>Grant</Button>}
-      </div>
-      <div className="mx-5 h-1.5 rounded-full overflow-hidden bg-white/5 flex"><div className="bg-chalk" style={{ width: `${(100 * agent.acted) / total}%` }} /><div className="bg-stop" style={{ width: `${(100 * agent.denied) / total}%` }} /></div>
-      <div className="p-5 grid gap-2.5">
-        {live.length === 0 && <p className="text-smoke text-[13px]">No live grant: it can only read.</p>}
-        {live.map((g) => {
-          const whole = Date.parse(g.expires) - Date.parse(g.created), left = Date.parse(g.expires) - at;
+        {state.me.kind === "person" && <Button className="ml-auto" kind="solid" onClick={() => setOpen(true)}>Grant it something</Button>}
+      </header>
+
+      {live.length > 0 && (
+        <div className="grid gap-3 xl:grid-cols-2">
+          {live.map((g) => {
+            const whole = Date.parse(g.expires) - Date.parse(g.created), left = Date.parse(g.expires) - at;
+            return (
+              <Panel key={g.id} className="p-5" style={{ borderColor: "rgba(255,176,32,0.35)" }}>
+                <div className="flex items-start gap-3">
+                  <p className="text-[15px] leading-snug">{leaseWords(g)}.</p>
+                  <Button className="ml-auto shrink-0" size="sm" kind="ghost" onClick={() => call("DELETE", `/api/grants/${g.id}`).then(refresh).catch(() => {})}>Take back</Button>
+                </div>
+                <div className="mt-4 h-1 rounded-full bg-white/8 overflow-hidden"><div className="h-full bg-wait rounded-full transition-all duration-1000" style={{ width: `${Math.max(0, (100 * left) / whole)}%`, boxShadow: "0 0 8px var(--color-wait)" }} /></div>
+                <div className="label mt-2">{span(left / 1000)} left, from {state.names[g.by] || g.by}</div>
+              </Panel>
+            );
+          })}
+        </div>
+      )}
+
+      <Panel>
+        <PanelHead title="Its record" note={events ? plural(events.length, "event") : undefined} />
+        {!events ? <Empty>Reading the ledger…</Empty> : own.length === 0 ? <Empty>It has done nothing yet.</Empty> : own.map((e) => {
+          const date = day(e.at), first = date !== last;
+          last = date;
+          const refused = e.type === "action.denied";
           return (
-            <div key={g.id} className="rounded-xl border border-edge p-3.5">
-              <div className="flex items-start gap-3">
-                <p className="text-[13.5px] leading-snug">May {list(g.actions.map((x) => may[x] || x))} on {g.services.includes("*") ? "every service" : list(g.services)}.</p>
-                <Button className="ml-auto shrink-0" size="sm" kind="ghost" onClick={() => call("DELETE", `/api/grants/${g.id}`).then(refresh).catch(() => {})}>Take back</Button>
+            <div key={e.seq}>
+              {first && <div className="px-5 pt-4 pb-1.5 label">{date}</div>}
+              <div className="grid grid-cols-[62px_18px_minmax(0,1fr)] gap-3 px-5 py-2 items-baseline row-hover text-[13.5px]">
+                <span className="font-mono text-[11.5px] text-smoke">{clock(e.at)}</span>
+                <span className="translate-y-px"><Light mood={refused ? "stopped" : "live"} size={6} /></span>
+                <span className={cx(refused && "text-stop")}>{e.summary}</span>
               </div>
-              <div className="mt-3 h-1 rounded-full bg-white/8 overflow-hidden"><div className="h-full bg-wait rounded-full transition-all duration-1000" style={{ width: `${Math.max(0, (100 * left) / whole)}%`, boxShadow: "0 0 8px var(--color-wait)" }} /></div>
-              <div className="label mt-1.5">{span(left / 1000)} left, from {state.names[g.by] || g.by}</div>
             </div>
           );
         })}
-      </div>
+      </Panel>
       <GrantForm state={state} agent={agent} open={open} onClose={() => setOpen(false)} refresh={refresh} />
-    </Panel>
+    </div>
   );
 }
 

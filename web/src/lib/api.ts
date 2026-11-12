@@ -73,17 +73,18 @@ export function useRas(onRefused: (why: string) => void) {
   return { state, problem, refresh };
 }
 
-// useEvents reads the ledger: all of it, or one release's part, oldest first.
-export function useEvents(release: string, limit: number, every = 4000) {
+// useEvents reads the ledger, oldest first: all of it, one release's
+// part, or what one actor did.
+export function useEvents(release: string, limit: number, every = 4000, actor = "") {
   const [events, setEvents] = useState<Event[] | null>(null);
   useEffect(() => {
     let alive = true;
-    const read = () => call<Event[]>("GET", `/api/events?limit=${limit}${release ? `&release=${encodeURIComponent(release)}` : ""}`)
+    const read = () => call<Event[]>("GET", `/api/events?limit=${limit}${release ? `&release=${encodeURIComponent(release)}` : ""}${actor ? `&actor=${encodeURIComponent(actor)}` : ""}`)
       .then((found) => alive && setEvents(found.reverse())).catch(() => {});
     read();
     const timer = setInterval(() => document.visibilityState === "visible" && read(), every);
     return () => { alive = false; clearInterval(timer); };
-  }, [release, limit, every]);
+  }, [release, limit, every, actor]);
   return events;
 }
 

@@ -253,7 +253,7 @@ func TestATargetThatCannotStopAWorkloadKeepsTheFirstVersionAndSaysSo(t *testing.
 // summaries joins what the ledger recorded.
 func summaries(e *engine.Engine) string {
 	var said []string
-	for _, event := range e.Events("", 100, nil) {
+	for _, event := range e.Events("", "", 100, nil) {
 		said = append(said, event.Summary)
 	}
 	return strings.Join(said, " | ")

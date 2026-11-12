@@ -203,6 +203,11 @@ func TestACopyOfTheLedgerIsEnoughToStartRASAgain(t *testing.T) {
 		t.Fatalf("approve: %d %s", code, body)
 	}
 
+	// One actor's part of the record can be asked for by itself.
+	if code, body := do(api, http.MethodGet, "/api/events?actor=you", "person-token", ""); code != http.StatusOK || !strings.Contains(body, "gate.approved") || strings.Contains(body, "version.pushed") {
+		t.Fatalf("the events of one actor: %d %s; want the approval and not the pipeline's push", code, body)
+	}
+
 	// Only a person takes the whole history.
 	if code, _ := do(api, http.MethodGet, "/api/ledger", "agent-token", ""); code != http.StatusForbidden {
 		t.Fatalf("an agent got %d for the whole ledger, want it refused", code)

@@ -307,16 +307,17 @@ func headline(v View) string {
 	return fmt.Sprintf("All quiet. %s, each on its latest version.", plural(len(v.Services), "service"))
 }
 
-// Events returns the ledger newest first: at most limit events, only those of
-// one release when release is set, and none after at when at is set.
-func (e *Engine) Events(release string, limit int, at *time.Time) []ledger.Event {
+// Events returns the newest events first, at most limit of them: all of
+// them, or only those of one release, or only those one actor caused. at,
+// when given, leaves out what was recorded after that moment.
+func (e *Engine) Events(release, actor string, limit int, at *time.Time) []ledger.Event {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	out := []ledger.Event{}
 	for i := len(e.events) - 1; i >= 0 && len(out) < limit; i-- {
 		ev := e.events[i]
-		if (release != "" && ev.Release != release) || (at != nil && ev.At.After(*at)) {
+		if (release != "" && ev.Release != release) || (actor != "" && ev.Actor != actor) || (at != nil && ev.At.After(*at)) {
 			continue
 		}
 		out = append(out, ev)

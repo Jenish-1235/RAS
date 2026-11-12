@@ -23,7 +23,7 @@ export type Host = { id: string; online: boolean; services?: Record<string, { ve
 export type Target = { name: string; kind: string; hosts?: Host[] };
 export type Grant = { id: string; agent: string; services: string[]; actions: string[]; expires: string; by: string; created: string };
 export type Agent = { id: string; name: string; grants: Grant[]; acted: number; denied: number };
-export type State = { at: string; headline: string; me: { id: string; name: string; kind: string }; services: Service[]; releases: Release[]; agents: Agent[]; targets: Target[]; names: Record<string, string>; first: string; events: number };
+export type State = { at: string; headline: string; me: { id: string; name: string; kind: string }; services: Service[]; releases: Release[]; agents: Agent[]; targets: Target[]; names: Record<string, string>; actors: { id: string; name: string; kind: string }[]; acted: Record<string, number>; denied: Record<string, number>; first: string; events: number };
 export type Event = { seq: number; at: string; type: string; actor: string; service?: string; release?: string; summary: string; hash: string; prev: string };
 
 const KEY = "ras-token";

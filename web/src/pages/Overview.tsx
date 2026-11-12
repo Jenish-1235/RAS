@@ -2,9 +2,9 @@
 // me? It says so in a sentence, shows the path every version takes with
 // how each stage stands, and gives room only to a release under way.
 import { motion, AnimatePresence } from "motion/react";
-import { ArrowUpRight, Hand } from "lucide-react";
+import { Hand } from "lucide-react";
 import { call, type Release, type Service, type State } from "../lib/api";
-import { ago, day, list, mood, plural, short } from "../lib/format";
+import { day, list, mood, plural, short } from "../lib/format";
 import { Button, Figure, Light, Panel } from "../components/ui";
 import { Ring } from "../components/charts";
 import { Acts, Track, useNow } from "../components/flight";
@@ -16,7 +16,6 @@ export function Overview({ state, refresh }: { state: State; refresh: () => void
   const under = state.releases.filter((r) => mood(r) === "waiting" || mood(r) === "moving" || r.status === "rolling-back");
   const waiting = under.filter((r) => mood(r) === "waiting").length, moving = under.length - waiting;
   const built = state.services.filter((s) => s.waiting);
-  const last = state.releases.find((r) => r.finishedAt);
   const recent = state.releases.filter((r) => at - Date.parse(r.startedAt) < 14 * DAY);
   const back = recent.filter((r) => r.status === "rolled-back").length;
   return (
@@ -24,13 +23,6 @@ export function Overview({ state, refresh }: { state: State; refresh: () => void
       <header className="animate-rise pt-6 flex flex-wrap items-end gap-x-16 gap-y-8">
         <div className="min-w-0 flex-1">
           <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{state.headline}</h1>
-          {last && (
-            <a href={`#/releases/${last.id}`} className="mt-5 inline-flex items-center gap-2 text-ash hover:text-chalk transition">
-              <Light mood={mood(last)} size={7} />
-              {last.service} {last.status === "completed" ? "went live" : last.status === "rolled-back" ? "was taken back" : "was replaced"} {ago(last.finishedAt!, at)}
-              <ArrowUpRight size={14} />
-            </a>
-          )}
         </div>
         <a href="#/releases" className="flex gap-12 pb-1">
           <Count value={moving} label="moving now" color={moving ? "#fff" : undefined} pulse={moving > 0} />

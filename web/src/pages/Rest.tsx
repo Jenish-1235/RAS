@@ -1,10 +1,9 @@
 // Targets, agents and the ledger.
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, Copy, Link2, Plus, Search, ShieldAlert, ShieldCheck } from "lucide-react";
-import { call, useEvents, useVerified, type Agent, type State, type Target } from "../lib/api";
+import { call, useEvents, useVerified, type Agent, type Event, type State, type Target } from "../lib/api";
 import { clock, day, digest, list, plural, span } from "../lib/format";
 import { Button, cx, Empty, Field, Figure, Light, Modal, Panel, PanelHead, Tip } from "../components/ui";
-import { Bars } from "../components/charts";
 
 // ---- targets ----
 
@@ -189,8 +188,6 @@ function AgentPage({ state, agent, live, refresh }: { state: State; agent: Agent
   const [open, setOpen] = useState(false);
   const events = useEvents("", 200, 5000, agent.id);
   const at = Date.parse(state.at);
-  const own = [...(events || [])].reverse();
-  let last = "";
   return (
     <div className="grid gap-9">
       <a href="#/agents" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Agents</a>
@@ -220,24 +217,7 @@ function AgentPage({ state, agent, live, refresh }: { state: State; agent: Agent
         </div>
       )}
 
-      <Panel>
-        <PanelHead title="Its record" note={events ? plural(events.length, "event") : undefined} />
-        {!events ? <Empty>Reading the ledger…</Empty> : own.length === 0 ? <Empty>It has done nothing yet.</Empty> : own.map((e) => {
-          const date = day(e.at), first = date !== last;
-          last = date;
-          const refused = e.type === "action.denied";
-          return (
-            <div key={e.seq}>
-              {first && <div className="px-5 pt-4 pb-1.5 label">{date}</div>}
-              <div className="grid grid-cols-[62px_18px_minmax(0,1fr)] gap-3 px-5 py-2 items-baseline row-hover text-[13.5px]">
-                <span className="font-mono text-[11.5px] text-smoke">{clock(e.at)}</span>
-                <span className="translate-y-px"><Light mood={refused ? "stopped" : "live"} size={6} /></span>
-                <span className={cx(refused && "text-stop")}>{e.summary}</span>
-              </div>
-            </div>
-          );
-        })}
-      </Panel>
+      <Record events={events} title="Its record" />
       <GrantForm state={state} agent={agent} open={open} onClose={() => setOpen(false)} refresh={refresh} />
     </div>
   );
@@ -278,73 +258,111 @@ function GrantForm({ state, agent, open, onClose, refresh }: { state: State; age
   );
 }
 
-// ---- ledger ----
-
-export function Ledger({ state }: { state: State }) {
-  const check = useVerified();
-  const events = useEvents("", 400, 5000);
-  const [find, setFind] = useState("");
-  const typed = find.toLowerCase();
-  const shown = (events || []).filter((e) => !typed || e.summary.toLowerCase().includes(typed) || (state.names[e.actor] || e.actor).toLowerCase().includes(typed) || e.type.includes(typed)).reverse();
-  const broken = check && !check.intact;
-  // The last day of what is shown, an hour at a time.
-  const end = Date.parse(state.at), hours = Array.from({ length: 24 }, (_, i) => end - (23 - i) * 3600e3);
-  const bars = hours.map((t) => ({ label: `${new Date(t).getHours()}:00`, parts: [{ value: (events || []).filter((e) => Date.parse(e.at) > t - 3600e3 && Date.parse(e.at) <= t).length, color: "#f4f4f3", name: "events" }] }));
-  const chain = (events || []).slice(-8);
+// Record is a part of the ledger read as a diary: the days, newest first,
+// each event with its time, and a refusal or a failure in red.
+function Record({ events, title, names, find }: { events: Event[] | null; title: string; names?: Record<string, string>; find?: string }) {
+  const typed = (find || "").toLowerCase();
+  const shown = [...(events || [])].reverse().filter((e) => !typed || e.summary.toLowerCase().includes(typed) || e.type.includes(typed) || (names?.[e.actor] || e.actor).toLowerCase().includes(typed));
   let last = "";
   return (
-    <div className="grid gap-5">
-      <header className="animate-rise flex flex-wrap items-end gap-6 pt-2">
-        <div>
-          <div className="flex items-center gap-2 mb-3" style={{ color: broken ? "var(--color-stop)" : "var(--color-go)" }}>{broken ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}<span className="text-[13px]">{!check ? "Checking the chain…" : broken ? "The chain is broken" : "The chain checks out"}</span></div>
-          <h1 className="text-[40px] leading-[1.1] font-medium tracking-[-0.035em] max-w-[20em]">{broken ? `The ledger doesn't check out: ${check!.problem}.` : `${plural(check?.events ?? state.events, "event")} since ${day(state.first)}. Nothing was changed or removed.`}</h1>
-          <p className="mt-3 text-ash max-w-[46em]">Every change to RAS is one of these, in order. Each carries the hash of the one before it, so the record can't be edited quietly.</p>
-        </div>
+    <Panel>
+      <PanelHead title={title} note={events ? plural(shown.length, "event") : undefined} />
+      {!events ? <Empty>Reading the ledger…</Empty> : shown.length === 0 ? <Empty>{typed ? "Nothing matches that." : "Nothing yet."}</Empty> : shown.map((e) => {
+        const date = day(e.at), first = date !== last;
+        last = date;
+        const bad = e.type === "action.denied" || e.type.includes("failed");
+        return (
+          <div key={e.seq}>
+            {first && <div className="px-5 pt-4 pb-1.5 label">{date}</div>}
+            <div className={cx("grid gap-3 px-5 py-2 items-baseline row-hover text-[13.5px]", names ? "grid-cols-[62px_18px_minmax(80px,150px)_minmax(0,1fr)]" : "grid-cols-[62px_18px_minmax(0,1fr)]")}>
+              <span className="font-mono text-[11.5px] text-smoke">{clock(e.at)}</span>
+              <span className="translate-y-px"><Light mood={bad ? "stopped" : e.type === "release.completed" ? "live" : "past"} size={6} /></span>
+              {names && <span className="truncate text-ash">{names[e.actor] || e.actor}</span>}
+              <span className={cx(bad && "text-stop")}>{e.summary}</span>
+            </div>
+          </div>
+        );
+      })}
+    </Panel>
+  );
+}
+
+// ---- ledger ----
+
+const everyone = "everyone";
+// kindOf says what sort of actor wrote an event, in a word.
+const kindOf = (state: State, id: string) => {
+  const known = state.actors.find((a) => a.id === id)?.kind;
+  return known === "ci" || id.startsWith("gitlab:") ? "pipeline" : known || (id === "ras" ? "RAS itself" : "machine");
+};
+
+// Ledger answers two questions: can the record be trusted, and who wrote
+// it. The first view proves the chain and names everyone who ever acted;
+// one of them picked, their record is one step in.
+export function Ledger({ state, by }: { state: State; by: string }) {
+  const check = useVerified();
+  const tail = useEvents("", 8, 5000);
+  const [find, setFind] = useState("");
+  const record = useEvents("", by === everyone ? 400 : 200, 5000, by && by !== everyone ? by : "");
+  const broken = check && !check.intact;
+  const writers = [...new Set([...Object.keys(state.acted || {}), ...Object.keys(state.denied || {})])].sort((a, b) => (state.acted[b] || 0) - (state.acted[a] || 0));
+  if (by) {
+    const name = by === everyone ? "Every event, in order" : state.names[by] || by;
+    return (
+      <div className="grid gap-9">
+        <a href="#/ledger" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Ledger</a>
+        <header className="animate-rise pt-6 flex flex-wrap items-end gap-6">
+          <div>
+            <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em]">{name}</h1>
+            <p className="mt-5 text-ash">{by === everyone ? `The last ${record?.length ?? ""} of ${plural(state.events, "event")}, newest first.` : `${kindOf(state, by).replace(/^./, (c) => c.toUpperCase())}. Wrote ${plural(state.acted[by] || 0, "change")} into the ledger${state.denied[by] ? ` and was refused ${plural(state.denied[by], "time")}` : ""}.`}</p>
+          </div>
+          <div className="relative w-[260px] ml-auto"><Search size={14} className="absolute left-3 top-2.5 text-smoke" /><Field value={find} onChange={(e) => setFind(e.target.value)} placeholder="What happened, or kind" className="pl-8" /></div>
+        </header>
+        <Record events={record} title={by === everyone ? "Events" : "Its record"} names={by === everyone ? state.names : undefined} find={find} />
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-9">
+      <header className="animate-rise pt-6">
+        <div className="flex items-center gap-2 mb-4" style={{ color: broken ? "var(--color-stop)" : "var(--color-go)" }}>{broken ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}<span className="text-[13px]">{!check ? "Checking the chain…" : broken ? "The chain is broken" : "The chain checks out"}</span></div>
+        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[16em]">{broken ? `The ledger doesn't check out: ${check!.problem}.` : `${plural(check?.events ?? state.events, "event")} since ${day(state.first)}. Nothing was changed or removed.`}</h1>
+        <p className="mt-5 text-ash max-w-[46em]">Every change to RAS is one of these, in order. Each carries the hash of the one before it, so the record can't be edited quietly.</p>
       </header>
 
       <Panel className="dots overflow-hidden">
-        <PanelHead title="The end of the chain" note="each event holds the hash of the one before" />
-        <div className="flex items-center justify-end gap-0 px-5 py-5 overflow-hidden [mask-image:linear-gradient(90deg,transparent,black_18%)]">
-          {chain.map((e, i) => (
+        <div className="flex items-center justify-end gap-0 px-6 py-8 overflow-hidden [mask-image:linear-gradient(90deg,transparent,black_22%)]">
+          {(tail || []).map((e, i, all) => (
             <div key={e.seq} className="flex items-center shrink-0">
-              {i > 0 && <span className="flex items-center text-dust px-1"><span className="w-5 h-px bg-rim" /><Link2 size={12} className="-mx-0.5" /><span className="w-5 h-px bg-rim" /></span>}
+              {i > 0 && <span className="flex items-center text-dust px-1"><span className="w-6 h-px bg-rim" /><Link2 size={12} className="-mx-0.5" /><span className="w-6 h-px bg-rim" /></span>}
               <Tip text={e.summary}>
-                <div className={cx("rounded-xl border px-3 py-2.5 w-[128px] bg-ink", i === chain.length - 1 ? "border-white/50 shadow-[0_0_30px_-8px_rgba(255,255,255,0.5)]" : "border-edge")}>
-                  <div className="num text-[15px] font-medium">#{e.seq}</div>
-                  <div className="font-mono text-[11px] text-ash truncate">{e.hash.slice(0, 12)}</div>
+                <div className={cx("rounded-xl border px-3.5 py-3 w-[136px] bg-ink", i === all.length - 1 ? "border-white/50 shadow-[0_0_34px_-8px_rgba(255,255,255,0.55)]" : "border-edge")}>
+                  <div className="num text-[17px] font-medium">#{e.seq}</div>
+                  <div className="font-mono text-[11px] text-ash truncate mt-0.5">{e.hash.slice(0, 12)}</div>
                   <div className="font-mono text-[10px] text-dust truncate">after {e.prev ? e.prev.slice(0, 8) : "nothing"}</div>
                 </div>
               </Tip>
             </div>
           ))}
-          {!events && <Empty>Reading the ledger…</Empty>}
+          {!tail && <Empty>Reading the ledger…</Empty>}
         </div>
       </Panel>
 
-      <div className="grid xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,1fr)] gap-5 items-start">
-        <Panel>
-          <PanelHead title="Events" note={events ? `the last ${events.length}` : undefined} right={<div className="relative w-[260px]"><Search size={13} className="absolute left-2.5 top-2 text-smoke" /><Field value={find} onChange={(e) => setFind(e.target.value)} placeholder="What happened, who, or kind" className="pl-8 h-8 text-[12.5px]" /></div>} />
-          {shown.length === 0 && <Empty>{events ? "Nothing in the last events matches that." : "Reading the ledger…"}</Empty>}
-          {shown.map((e) => {
-            const date = day(e.at), first = date !== last;
-            last = date;
-            return (
-              <div key={e.seq}>
-                {first && <div className="px-5 pt-4 pb-1.5 label">{date}</div>}
-                <div className="grid grid-cols-[52px_62px_minmax(90px,0.5fr)_minmax(0,3fr)] gap-4 px-5 py-2 items-baseline row-hover text-[13px]">
-                  <span className="font-mono text-[11.5px] text-dust">#{e.seq}</span>
-                  <span className="font-mono text-[11.5px] text-smoke">{clock(e.at)}</span>
-                  <span className="truncate text-ash">{state.names[e.actor] || e.actor}</span>
-                  <span className={cx(e.type === "action.denied" || e.type.includes("failed") ? "text-stop" : "")}>{e.summary}</span>
-                </div>
-              </div>
-            );
-          })}
-        </Panel>
-        <Panel className="xl:sticky xl:top-20">
-          <PanelHead title="The last day" note="events an hour" />
-          <div className="p-5"><Bars bars={bars} height={120} /></div>
-        </Panel>
+      <div className="flex items-baseline gap-4">
+        <h2 className="text-[15px] font-medium">Who wrote it</h2>
+        <a href={`#/ledger?by=${everyone}`} className="ml-auto text-[13px] text-ash hover:text-chalk inline-flex items-center gap-1">Read every event in order <ArrowUpRight size={13} /></a>
+      </div>
+      <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(250px,1fr))] -mt-5">
+        {writers.map((id) => (
+          <a key={id} href={`#/ledger?by=${encodeURIComponent(id)}`} className="group panel p-5 transition duration-300 hover:border-white/25 hover:-translate-y-0.5">
+            <div className="flex items-center text-ash text-[12.5px]">{kindOf(state, id)}<ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition" /></div>
+            <div className="mt-3 text-[20px] font-medium tracking-[-0.02em] truncate">{state.names[id] || id}</div>
+            <div className="mt-4 flex items-end gap-2">
+              <span className="text-[34px] leading-none font-medium tracking-[-0.04em]"><Figure value={state.acted[id] || 0} /></span>
+              <span className="pb-0.5 text-[12.5px] text-smoke">{(state.acted[id] || 0) === 1 ? "change" : "changes"}{state.denied[id] ? <span className="text-stop">, {state.denied[id]} refused</span> : null}</span>
+            </div>
+          </a>
+        ))}
       </div>
     </div>
   );

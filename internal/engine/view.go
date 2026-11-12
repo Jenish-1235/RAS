@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -23,10 +24,15 @@ type View struct {
 	Releases []ReleaseView     `json:"releases"` // newest first
 	Agents   []AgentView       `json:"agents"`
 	Targets  []TargetView      `json:"targets"`
-	Names    map[string]string `json:"names"`          // actor ID to display name
-	Actors   []policy.Actor    `json:"actors"`         // everyone RAS knows, for telling people from agents
-	First    time.Time         `json:"first,omitzero"` // the ledger's first event
-	Events   int               `json:"events"`
+	Names    map[string]string `json:"names"`  // actor ID to display name
+	Actors   []policy.Actor    `json:"actors"` // everyone RAS knows, for telling people from agents
+	// Acted and Denied count what each actor wrote into the ledger: the
+	// changes it made and the requests it was refused. They name everyone
+	// who ever acted, RAS itself and machines among them.
+	Acted  map[string]int `json:"acted"`
+	Denied map[string]int `json:"denied"`
+	First  time.Time      `json:"first,omitzero"` // the ledger's first event
+	Events int            `json:"events"`
 }
 
 // maxTrialsShown is how many of a service's load tests a view carries.
@@ -103,7 +109,7 @@ func (e *Engine) Snapshot(actor policy.Actor, now time.Time, at *time.Time) (Vie
 		s, now = past, *at
 	}
 
-	v := View{At: now, Past: at != nil, Me: actor, Names: e.names, Actors: e.cfg.Actors, Events: len(events)}
+	v := View{At: now, Past: at != nil, Me: actor, Names: e.names, Actors: e.cfg.Actors, Events: len(events), Acted: maps.Clone(s.acted), Denied: maps.Clone(s.denied)}
 	if len(e.events) > 0 {
 		v.First = e.events[0].At
 	}

@@ -112,7 +112,7 @@ function Screen({ onLeave }: { onLeave: (why: string) => void }) {
               : page === "releases" ? (id ? <ReleasePage state={state} id={id} refresh={refresh} /> : <Releases state={state} refresh={refresh} within={query.get("in") || ""} />)
               : page === "targets" ? <Targets state={state} at={query.get("at") || ""} />
               : page === "agents" ? <Agents state={state} refresh={refresh} who={query.get("who") || ""} />
-              : page === "ledger" ? <Ledger state={state} />
+              : page === "ledger" ? <Ledger state={state} by={query.get("by") || ""} />
               : <Overview state={state} refresh={refresh} />}
           </main>
         </div>

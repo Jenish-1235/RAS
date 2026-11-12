@@ -198,8 +198,8 @@ type Job struct {
 
 // How close together and how far apart a scheduled job's runs may start.
 const (
-	MinEvery = time.Minute
-	MaxEvery = 30 * 24 * time.Hour
+	minEvery = time.Minute
+	maxEvery = 30 * 24 * time.Hour
 )
 
 // maxPath is the longest health or load-test path, the same as RAS takes
@@ -332,7 +332,7 @@ func (m Manifest) validate() error {
 		switch {
 		case !name.MatchString(job) || j.Dockerfile == "":
 			return fmt.Errorf("jobs.%s: a job has a short name and the Dockerfile of what it runs", job)
-		case j.Every != "" && (j.When != "" || j.Interval() < MinEvery || j.Interval() > MaxEvery || j.Interval()%time.Second != 0):
+		case j.Every != "" && (j.When != "" || j.Interval() < minEvery || j.Interval() > maxEvery || j.Interval()%time.Second != 0):
 			return fmt.Errorf("jobs.%s.every: it is how far apart its runs start, such as 15m or 24h, between a minute and 30 days, and goes without when", job)
 		case j.Every == "" && j.When != Before && j.When != After:
 			return fmt.Errorf("jobs.%s.when: say whether it runs before or after the stage's traffic moves, or how often it runs under every", job)

@@ -145,8 +145,9 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		}
 	}
 	mux := srv.Routes()
-	mux.Handle("GET /{$}", ui.Handler())
-	mux.Handle("GET /ui/", ui.Handler())
+	screen := ui.Handler()
+	mux.Handle("GET /{$}", screen)
+	mux.Handle("GET /ui/", screen)
 	mux.Handle("POST /mcp", mcp.New(e, srv.Actor, time.Now))
 	mux.Handle("POST /agent/sync", hosts.Handler(fleets, identify(e)))
 	mux.Handle("GET /artifacts/{sha256}", hosts.Builds(builds.Open, identify(e)))

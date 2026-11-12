@@ -115,8 +115,6 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/rehearsals", s.handle(s.rehearse))
 	mux.HandleFunc("POST /api/grants", s.handle(s.grant))
 	mux.HandleFunc("DELETE /api/grants/{id}", s.handle(s.revoke))
-
-	// Someone who opens RAS's address in a browser is told what answers there.
 	return mux
 }
 

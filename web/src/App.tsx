@@ -108,7 +108,7 @@ function Screen({ onLeave }: { onLeave: (why: string) => void }) {
             <span className="flex items-center gap-2 label"><Light mood={problem ? "stopped" : "live"} pulse={!problem} size={6} />{problem ? "not reached" : "live"}</span>
           </div>
           <main className="px-8 max-lg:px-4 py-7 max-w-[1400px] mx-auto">
-            {page === "services" ? (id ? <ServicePage state={state} name={id} refresh={refresh} /> : <Services state={state} on={query.get("on") || ""} />)
+            {page === "services" ? (id ? <ServicePage state={state} name={id} refresh={refresh} /> : <Services state={state} on={query.get("on") || ""} within={query.get("in") || ""} />)
               : page === "releases" ? (id ? <ReleasePage state={state} id={id} refresh={refresh} /> : <Releases state={state} refresh={refresh} />)
               : page === "machines" ? <Machines state={state} />
               : page === "agents" ? <Agents state={state} refresh={refresh} />

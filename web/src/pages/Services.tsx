@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, GitBranch, Search } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, GitBranch, Search } from "lucide-react";
 import { call, type Service, type State } from "../lib/api";
 import { ago, list, plural, short, span, took } from "../lib/format";
 import { Button, cx, Empty, Field, Figure, Light, Panel, PanelHead, Tip } from "../components/ui";
@@ -8,56 +8,100 @@ import { ReleaseRow } from "../components/flight";
 
 const healthMood = (s: Service) => (!s.health || s.health.state === "quiet" ? "past" : s.health.state === "healthy" ? "live" : s.health.state === "burning" ? "waiting" : "stopped");
 
-// Services is the system as its teams made it: every service under the
-// project it is built from. A stage picked at the top narrows the page to
-// what runs there, and each service then says which version that is.
-export function Services({ state, on }: { state: State; on: string }) {
+const byHand = "set up by hand";
+const projectOf = (s: Service) => s.origin?.path || byHand;
+const link = (within: string, on: string) => `#/services${within || on ? "?" : ""}${new URLSearchParams({ ...(within && { in: within }), ...(on && { on }) })}`;
+
+// Services is the system as its teams made it. The first view is the
+// projects, one tile each. A project's services are one step in. A stage
+// picked at the top narrows either view to what runs there.
+export function Services({ state, on, within }: { state: State; on: string; within: string }) {
   const [find, setFind] = useState("");
   const stages = state.services.reduce<string[]>((longest, s) => (s.path.length > longest.length ? s.path.map((st) => st.name) : longest), []);
   for (const s of state.services) for (const st of s.path) if (!stages.includes(st.name)) stages.push(st.name);
   const stage = stages.includes(on) ? on : "";
   const typed = find.toLowerCase();
-  const there = state.services.filter((s) => !stage || s.path.some((st) => st.name === stage));
-  const shown = there.filter((s) => !typed || s.name.includes(typed) || (s.origin?.path || "").toLowerCase().includes(typed));
-  const tagOn = (s: Service) => s.live[s.path.findIndex((st) => st.name === stage)];
-  const behind = there.filter((s) => (stage ? tagOn(s) && tagOn(s) !== s.latest : s.live.some((tag) => tag && tag !== s.latest))).length;
-  const idle = stage ? there.filter((s) => !tagOn(s)).length : 0;
-  const groups = new Map<string, Service[]>();
-  for (const s of shown) {
-    const project = s.origin?.path || "set up by hand";
-    groups.set(project, [...(groups.get(project) || []), s]);
-  }
+  const tagOn = (s: Service, name: string) => s.live[s.path.findIndex((st) => st.name === name)];
+  const isBehind = (s: Service) => (stage ? Boolean(tagOn(s, stage)) && tagOn(s, stage) !== s.latest : s.live.some((tag) => tag && tag !== s.latest));
+  const there = state.services.filter((s) => (!stage || s.path.some((st) => st.name === stage)) && (!within || projectOf(s) === within));
+  const shown = there.filter((s) => !typed || s.name.includes(typed) || projectOf(s).toLowerCase().includes(typed));
+  const behind = there.filter(isBehind).length;
+  const projects = new Map<string, Service[]>();
+  for (const s of shown) projects.set(projectOf(s), [...(projects.get(projectOf(s)) || []), s]);
+  // A project is opened, or something was typed: then it is services that are shown.
+  const flat = Boolean(within || typed);
+  const where = stage ? ` on ${stage}` : "";
   return (
     <div className="grid gap-9">
+      {within && <a href={link("", stage)} className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Projects</a>}
       <header className="animate-rise pt-6">
-        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{plural(there.length, "service runs", "services run")} {stage ? `on ${stage}` : "here"}.</h1>
-        <p className="mt-5 text-ash">{behind === 0 ? `${stage ? "All" : "Every stage is"} on ${stage ? "their" : "its"} newest version` : `${behind} ${stage ? "behind their newest version" : "with a stage behind its newest version"}`}{idle > 0 && `, ${idle} not started there yet`}.</p>
+        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[16em]">
+          {within ? within === byHand ? `${plural(there.length, "service")} set up by hand${where}.` : <>{within}{where && <span className="text-ash">{where}</span>}</>
+            : `${plural(there.length, "service")} in ${plural(new Set(there.map(projectOf)).size, "project")}${where}.`}
+        </h1>
+        <p className="mt-5 text-ash">{within && within !== byHand && `${plural(there.length, "service")}. `}{behind === 0 ? (stage ? "All on their newest version." : "Every stage is on its newest version.") : `${behind} ${stage ? "behind their newest version." : "with a stage behind its newest version."}`}</p>
       </header>
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex rounded-xl border border-edge p-1">
           {["", ...stages].map((name) => (
-            <a key={name} href={name ? `#/services?on=${encodeURIComponent(name)}` : "#/services"} className={cx("h-8 px-3.5 grid place-items-center rounded-lg text-[13px] transition", name === stage ? "bg-chalk text-ink font-medium" : "text-ash hover:text-chalk")}>{name || "Everywhere"}</a>
+            <a key={name} href={link(within, name)} className={cx("h-8 px-3.5 grid place-items-center rounded-lg text-[13px] transition", name === stage ? "bg-chalk text-ink font-medium" : "text-ash hover:text-chalk")}>{name || "Everywhere"}</a>
           ))}
         </div>
         <div className="relative w-[240px] ml-auto"><Search size={14} className="absolute left-3 top-2.5 text-smoke" /><Field value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a service" className="pl-8" /></div>
       </div>
 
-      {shown.length === 0 && <Empty>No service is called that.</Empty>}
-      <div className="grid gap-9">
-        {[...groups].map(([project, services]) => (
-          <section key={project}>
-            <div className="flex items-baseline gap-3 mb-3">
-              <h2 className="text-[15px] font-medium flex items-center gap-2">{project !== "set up by hand" && <GitBranch size={13} className="text-smoke" />}{project}</h2>
-              <span className="label">{plural(services.length, "service")}</span>
-            </div>
-            <div className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(230px,1fr))]">
-              {services.map((s) => <Tile key={s.name} service={s} stage={stage} />)}
-            </div>
-          </section>
-        ))}
-      </div>
+      {shown.length === 0 && <Empty>{typed ? "No service is called that." : "Nothing runs there."}</Empty>}
+      {flat ? (
+        <div className="grid gap-9">
+          {[...projects].map(([project, services]) => (
+            <section key={project}>
+              {!within && <h2 className="text-[15px] font-medium flex items-center gap-2 mb-3">{project !== byHand && <GitBranch size={13} className="text-smoke" />}{project}</h2>}
+              <div className="grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(230px,1fr))]">{services.map((s) => <Tile key={s.name} service={s} stage={stage} />)}</div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(310px,1fr))]">
+          {[...projects].map(([project, services]) => <ProjectTile key={project} project={project} services={services} stages={stage ? [stage] : stages} href={link(project, stage)} behind={services.filter(isBehind).length} />)}
+        </div>
+      )}
     </div>
+  );
+}
+
+// ProjectTile is one repository: how many services it has, how they stand
+// on each stage, and whether anything of it is moving or waiting.
+function ProjectTile({ project, services, stages, href, behind }: { project: string; services: Service[]; stages: string[]; href: string; behind: number }) {
+  const moving = services.filter((s) => s.active).length, waits = services.filter((s) => s.waiting).length;
+  const unwell = services.filter((s) => s.health && s.health.state !== "healthy" && s.health.state !== "quiet").length;
+  return (
+    <a href={href} className="group panel p-6 transition duration-300 hover:border-white/25 hover:-translate-y-0.5" style={moving ? { borderColor: "rgba(255,255,255,0.3)", boxShadow: "0 0 50px -22px rgba(255,255,255,0.5)" } : waits ? { borderColor: "rgba(255,176,32,0.4)" } : undefined}>
+      <div className="flex items-center gap-2 text-ash text-[13px]">{project !== byHand && <GitBranch size={13} />}<span className="truncate">{project}</span><ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition" /></div>
+      <div className="mt-5 flex items-end gap-3">
+        <span className="text-[56px] leading-[0.9] font-medium tracking-[-0.05em]"><Figure value={services.length} /></span>
+        <span className="pb-1.5 text-smoke text-[13px]">{services.length === 1 ? "service" : "services"}</span>
+      </div>
+      <div className="mt-6 flex gap-4">
+        {stages.map((name) => {
+          const on = services.filter((s) => s.path.some((st) => st.name === name));
+          if (on.length === 0) return null;
+          const tags = on.map((s) => ({ tag: s.live[s.path.findIndex((st) => st.name === name)], latest: s.latest }));
+          const running = tags.filter((t) => t.tag).length, newest = tags.filter((t) => t.tag && t.tag === t.latest).length;
+          return (
+            <Tip key={name} text={running === 0 ? `Nothing of it runs on ${name}` : newest === running ? `All ${running} on their newest version on ${name}` : `${running - newest} of ${running} behind on ${name}`}>
+              <span className="grid gap-1.5 flex-1 min-w-0">
+                <span className="h-[5px] rounded-full overflow-hidden bg-white/10"><span className="block h-full rounded-full bg-chalk transition-all duration-700" style={{ width: `${running ? (100 * newest) / on.length : 0}%` }} /></span>
+                <span className="text-[11px] text-smoke truncate">{name}</span>
+              </span>
+            </Tip>
+          );
+        })}
+      </div>
+      <p className="mt-5 text-[13px]" style={{ color: moving ? "#fff" : waits || unwell ? "var(--color-wait)" : "var(--color-smoke)" }}>
+        {moving ? `${plural(moving, "release")} moving` : waits ? `${plural(waits, "version waits", "versions wait")} to be released` : unwell ? `${unwell} not healthy` : behind ? `${behind} behind the newest version` : "all on their newest version"}
+      </p>
+    </a>
   );
 }
 
@@ -98,7 +142,7 @@ export function ServicePage({ state, name, refresh }: { state: State; name: stri
   const h = s.health;
   return (
     <div className="grid gap-5">
-      <a href="#/services" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit"><ArrowLeft size={13} /> Services</a>
+      <a href={link(projectOf(s), "")} className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit"><ArrowLeft size={13} /> {projectOf(s)}</a>
       <header className="animate-rise flex flex-wrap items-end gap-6">
         <div>
           <div className="flex items-center gap-3"><Light mood={healthMood(s)} pulse={Boolean(s.active)} size={10} /><h1 className="text-[40px] leading-none font-medium tracking-[-0.035em]">{s.name}</h1></div>

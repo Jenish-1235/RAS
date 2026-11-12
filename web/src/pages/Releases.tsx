@@ -1,53 +1,48 @@
-import { useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, Search } from "lucide-react";
-import { go, useEvents, type Release, type State } from "../lib/api";
+import { ArrowLeft, ArrowUpRight, GitBranch } from "lucide-react";
+import { useEvents, type Release, type State } from "../lib/api";
 import { ago, clock, day, mood, moodWord, plural, short, span, took } from "../lib/format";
-import { cx, Empty, Field, Light, Panel, PanelHead, StateChip } from "../components/ui";
+import { cx, Empty, Figure, Light, Panel, PanelHead, StateChip, Tip } from "../components/ui";
 import { Bars, Lines, type Series } from "../components/charts";
 import { Acts, Flight, ReleaseRow } from "../components/flight";
 
 const DAY = 86400e3;
-const filters = [["all", "All"], ["live", "Went live"], ["stopped", "Taken back"]] as const;
-const hhmm = (iso: string) => clock(iso).slice(0, 5);
-const dayName = (iso: string, now: number) => {
-  const d = new Date(iso).toDateString();
-  return d === new Date(now).toDateString() ? "Today" : d === new Date(now - DAY).toDateString() ? "Yesterday" : day(iso);
-};
-// how says in a few words how a release ended.
-const how = (r: Release) => (r.status === "completed" ? `went live in ${span(took(r))}` : r.status === "superseded" ? "replaced by a newer one" : (r.explanation.brief || r.explanation.sentence).split(". ")[0].replace(/\.$/, ""));
+const byHand = "set up by hand";
+// how says in a few words how a release ended, or where it is.
+const how = (r: Release) => (r.status === "completed" ? `went live in ${span(took(r))}` : r.status === "superseded" ? "replaced by a newer one" : !r.finishedAt ? r.explanation.brief || r.explanation.sentence : (r.explanation.brief || r.explanation.sentence).split(". ")[0].replace(/\.$/, ""));
+const markColor = (r: Release) => ({ moving: "#fff", waiting: "var(--color-wait)", live: "rgba(255,255,255,0.85)", stopped: "var(--color-stop)", past: "rgba(255,255,255,0.22)" }[mood(r)]);
 
 // A wave is what one push set off: the releases of one project that
-// started together. It reads as one line, and opens into its releases.
-type Wave = { key: string; project: string; releases: Release[] };
-
-// Releases is what was shipped and how it went: the days, newest first,
-// and under each the waves of that day. What is under way sits on top,
-// because someone may have to act on it.
-export function Releases({ state, refresh }: { state: State; refresh: () => void }) {
-  const [find, setFind] = useState("");
-  const [only, setOnly] = useState<string>("all");
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  const at = Date.parse(state.at), typed = find.toLowerCase();
-  const projectOf = (name: string) => state.services.find((s) => s.name === name)?.origin?.path || name;
-  const under = state.releases.filter((r) => !r.finishedAt);
-  const finished = state.releases.filter((r) => r.finishedAt && (only === "all" || mood(r) === only) && (!typed || r.service.includes(typed) || r.version.tag.includes(typed) || r.id.includes(typed) || projectOf(r.service).toLowerCase().includes(typed)));
-  const waves: Wave[] = [];
-  for (const r of finished) {
-    const last = waves.at(-1), project = projectOf(r.service);
-    if (last && last.project === project && Math.abs(Date.parse(last.releases.at(-1)!.startedAt) - Date.parse(r.startedAt)) < 120e3) last.releases.push(r);
-    else waves.push({ key: r.id, project, releases: [r] });
+// started together.
+function wavesOf(releases: Release[]) {
+  const waves: Release[][] = [];
+  for (const r of releases) {
+    const last = waves.at(-1);
+    if (last && Math.abs(Date.parse(last.at(-1)!.startedAt) - Date.parse(r.startedAt)) < 120e3) last.push(r);
+    else waves.push([r]);
   }
+  return waves;
+}
+
+// Releases is what was shipped and how it went, the way a team thinks of
+// it: by project first, and inside a project one lane for each service
+// with its releases along time. What is under way sits on top.
+export function Releases({ state, refresh, within }: { state: State; refresh: () => void; within: string }) {
+  const at = Date.parse(state.at);
+  const projectOf = (name: string) => state.services.find((s) => s.name === name)?.origin?.path || byHand;
+  const mine = state.releases.filter((r) => !within || projectOf(r.service) === within);
+  const under = mine.filter((r) => !r.finishedAt);
+  const n = (status: string) => mine.filter((r) => r.status === status).length;
   const days = Array.from({ length: 14 }, (_, i) => new Date(at - (13 - i) * DAY).toDateString());
-  const count = (i: number, status: string) => state.releases.filter((r) => new Date(r.startedAt).toDateString() === days[i] && r.status === status).length;
+  const count = (i: number, status: string) => mine.filter((r) => new Date(r.startedAt).toDateString() === days[i] && r.status === status).length;
   const bars = days.map((d, i) => ({ label: day(new Date(d).toISOString()), parts: [{ value: count(i, "completed"), color: "#f4f4f3", name: "went live" }, { value: count(i, "rolled-back"), color: "var(--color-stop)", name: "taken back" }] }));
-  const n = (status: string) => state.releases.filter((r) => r.status === status).length;
-  let shownDay = "";
+  const projects = [...new Set(state.services.map((s) => projectOf(s.name)))];
   return (
     <div className="grid gap-9">
+      {within && <a href="#/releases" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Projects</a>}
       <header className="animate-rise pt-6 flex flex-wrap items-end gap-x-16 gap-y-8">
         <div className="min-w-0 flex-1">
-          <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{plural(state.releases.length, "release")} since {day(state.first)}.</h1>
-          <p className="mt-5 text-ash">{n("completed")} went live{n("rolled-back") > 0 && `, ${n("rolled-back")} were stopped and taken back before they did harm`}.</p>
+          <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{within ? within : `${plural(mine.length, "release")} since ${day(state.first)}.`}</h1>
+          <p className="mt-5 text-ash">{within && `${plural(mine.length, "release")}. `}{n("completed")} went live{n("rolled-back") > 0 && `, ${n("rolled-back")} ${n("rolled-back") === 1 ? "was" : "were"} stopped and taken back before ${n("rolled-back") === 1 ? "it" : "they"} did harm`}.</p>
         </div>
         <div className="w-[320px] max-w-full"><Bars bars={bars} height={64} /></div>
       </header>
@@ -59,49 +54,71 @@ export function Releases({ state, refresh }: { state: State; refresh: () => void
         </Panel>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex rounded-xl border border-edge p-1">{filters.map(([key, label]) => <button key={key} onClick={() => setOnly(key)} className={cx("h-8 px-3.5 rounded-lg text-[13px] transition", only === key ? "bg-chalk text-ink font-medium" : "text-ash hover:text-chalk")}>{label}</button>)}</div>
-        <div className="relative w-[260px] ml-auto"><Search size={14} className="absolute left-3 top-2.5 text-smoke" /><Field value={find} onChange={(e) => setFind(e.target.value)} placeholder="Service, project, version or number" className="pl-8" /></div>
-      </div>
-
-      {waves.length === 0 ? <Empty>No release matches that.</Empty> : (
-        <div className="grid">
-          {waves.slice(0, 60).map((w) => {
-            const first = w.releases.at(-1)!, name = dayName(first.startedAt, at), heads = name !== shownDay;
-            shownDay = name;
-            const many = w.releases.length > 1, isOpen = open[w.key];
-            const back = w.releases.filter((r) => r.status === "rolled-back").length, live = w.releases.filter((r) => r.status === "completed").length;
-            const one = w.releases[0];
-            return (
-              <div key={w.key}>
-                {heads && <h2 className="mt-7 first:mt-0 mb-2 text-[15px] font-medium">{name}</h2>}
-                <div onClick={() => (many ? setOpen({ ...open, [w.key]: !isOpen }) : go(`releases/${one.id}`))} className={cx("grid grid-cols-[52px_minmax(0,1.2fr)_minmax(0,2fr)_20px] items-center gap-5 h-[52px] px-4 -mx-4 rounded-xl cursor-pointer row-hover", isOpen && "bg-white/[0.035]")}>
-                  <span className="font-mono text-[12px] text-smoke">{hhmm(first.startedAt)}</span>
-                  <span className="flex items-center gap-3 min-w-0">
-                    <Light mood={back ? "stopped" : live ? "live" : "past"} size={7} />
-                    <span className="truncate text-[14.5px] font-medium">{many ? w.project : one.service}</span>
-                    <span className="tag truncate">{many ? plural(w.releases.length, "service") : short(one.version.tag)}</span>
-                  </span>
-                  <span className={cx("truncate text-[13.5px]", back ? "text-stop" : "text-ash")}>{many ? (back ? `${live} went live, ${back} taken back` : live === w.releases.length ? `all went live` : `${live} went live`) : how(one)}</span>
-                  {many ? <ChevronDown size={15} className={cx("text-smoke transition-transform", isOpen && "rotate-180")} /> : <ChevronRight size={15} className="text-dust" />}
-                </div>
-                {many && isOpen && (
-                  <div className="ml-[72px] mb-3 border-l border-edge">
-                    {w.releases.map((r) => (
-                      <a key={r.id} href={`#/releases/${r.id}`} className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_20px] items-center gap-5 h-10 pl-5 pr-4 -mr-4 rounded-r-xl row-hover">
-                        <span className="flex items-center gap-3 min-w-0"><Light mood={mood(r)} size={6} /><span className="truncate text-[13.5px]">{r.service}</span><span className="tag truncate">{short(r.version.tag)}</span></span>
-                        <span className={cx("truncate text-[13px]", r.status === "rolled-back" ? "text-stop" : "text-smoke")}>{how(r)}</span>
-                        <ChevronRight size={14} className="text-dust" />
-                      </a>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      {within ? <Lanes state={state} releases={mine} at={at} /> : (
+        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(330px,1fr))]">
+          {projects.map((project) => <ProjectReleases key={project} project={project} releases={state.releases.filter((r) => projectOf(r.service) === project)} at={at} />)}
         </div>
       )}
     </div>
+  );
+}
+
+// ProjectReleases is one repository's shipping at a glance: how much, how
+// the last pushes ended, and what the newest one did.
+function ProjectReleases({ project, releases, at }: { project: string; releases: Release[]; at: number }) {
+  const waves = wavesOf(releases), shown = waves.slice(0, 16).reverse();
+  const back = releases.filter((r) => r.status === "rolled-back").length;
+  const moving = releases.some((r) => !r.finishedAt);
+  const newest = waves[0];
+  const said = !newest ? "nothing released yet"
+    : newest.some((r) => !r.finishedAt) ? "releasing now"
+    : newest.some((r) => r.status === "rolled-back") ? `${newest.length === 1 ? newest[0].service : plural(newest.filter((r) => r.status === "rolled-back").length, "service")} taken back ${ago(newest[0].startedAt, at)}`
+    : `${newest.length === 1 ? newest[0].service : `all ${newest.length}`} went live ${ago(newest[0].startedAt, at)}`;
+  return (
+    <a href={`#/releases?in=${encodeURIComponent(project)}`} className="group panel p-6 transition duration-300 hover:border-white/25 hover:-translate-y-0.5" style={moving ? { borderColor: "rgba(255,255,255,0.3)", boxShadow: "0 0 50px -22px rgba(255,255,255,0.5)" } : undefined}>
+      <div className="flex items-center gap-2 text-ash text-[13px]">{project !== byHand && <GitBranch size={13} />}<span className="truncate">{project}</span><ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition" /></div>
+      <div className="mt-5 flex items-end gap-3">
+        <span className="text-[56px] leading-[0.9] font-medium tracking-[-0.05em]"><Figure value={releases.length} /></span>
+        <span className="pb-1.5 text-smoke text-[13px]">{releases.length === 1 ? "release" : "releases"}{back > 0 && <span className="text-stop">, {back} taken back</span>}</span>
+      </div>
+      {/* the last pushes, oldest on the left: a mark for each, red when something of it was taken back */}
+      <div className="mt-6 flex items-end gap-[5px] h-7">
+        {shown.map((wave) => {
+          const bad = wave.some((r) => r.status === "rolled-back"), going = wave.some((r) => !r.finishedAt);
+          return <span key={wave[0].id} className={cx("w-[9px] rounded-[3px]", going && "animate-pulse")} style={{ height: 10 + Math.min(18, wave.length * 2), background: going ? "#fff" : bad ? "var(--color-stop)" : "rgba(255,255,255,0.8)", boxShadow: bad ? "0 0 8px var(--color-stop)" : undefined }} />;
+        })}
+        {shown.length === 0 && <span className="h-px w-full bg-edge self-center" />}
+      </div>
+      <p className="mt-4 text-[13px]" style={{ color: moving ? "#fff" : newest?.some((r) => r.status === "rolled-back") ? "var(--color-stop)" : "var(--color-smoke)" }}>{said}</p>
+    </a>
+  );
+}
+
+// Lanes is a project's releases as its services lived them: one lane for
+// each service, its releases along it from the oldest to the newest, each
+// one a mark that opens the release.
+function Lanes({ state, releases, at }: { state: State; releases: Release[]; at: number }) {
+  const services = [...new Set(releases.map((r) => r.service))].sort((a, b) => state.services.findIndex((s) => s.name === a) - state.services.findIndex((s) => s.name === b));
+  return (
+    <Panel className="px-6 py-3">
+      {services.map((name) => {
+        const own = releases.filter((r) => r.service === name), shown = own.slice(0, 22).reverse(), newest = own[0];
+        return (
+          <div key={name} className="grid grid-cols-[minmax(150px,220px)_minmax(0,1fr)_minmax(0,300px)] items-center gap-6 h-[58px] border-b border-edge last:border-0">
+            <a href={`#/services/${name}`} className="truncate text-[14.5px] font-medium hover:underline">{name}</a>
+            <div className="flex items-center gap-[6px] overflow-hidden">
+              {shown.map((r) => (
+                <Tip key={r.id} text={<span><span className="font-mono">{short(r.version.tag)}</span>, {day(r.startedAt)} {clock(r.startedAt).slice(0, 5)}: {how(r)}</span>}>
+                  <a href={`#/releases/${r.id}`} className={cx("shrink-0 w-[14px] h-[22px] rounded-[4px] transition hover:scale-125", !r.finishedAt && "animate-pulse")} style={{ background: markColor(r), boxShadow: mood(r) === "stopped" ? "0 0 8px var(--color-stop)" : r === newest && mood(r) === "live" ? "0 0 10px rgba(255,255,255,0.5)" : undefined }} aria-label={`${r.id}: ${how(r)}`} />
+                </Tip>
+              ))}
+            </div>
+            <a href={`#/releases/${newest.id}`} className={cx("truncate text-right text-[13px] hover:text-chalk", newest.status === "rolled-back" ? "text-stop" : "text-smoke")}>{how(newest)}, {ago(newest.startedAt, at)}</a>
+          </div>
+        );
+      })}
+      {services.length === 0 && <Empty>Nothing of it was released yet.</Empty>}
+    </Panel>
   );
 }
 
@@ -120,7 +137,7 @@ export function ReleasePage({ state, id, refresh }: { state: State; id: string; 
   }).filter((c) => c.points.length > 0);
   return (
     <div className="grid gap-5">
-      <a href="#/releases" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit"><ArrowLeft size={13} /> Releases</a>
+      <a href={`#/releases?in=${encodeURIComponent(state.services.find((x) => x.name === r.service)?.origin?.path || byHand)}`} className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit"><ArrowLeft size={13} /> {state.services.find((x) => x.name === r.service)?.origin?.path || "Releases"}</a>
       <header className="animate-rise">
         <div className="flex flex-wrap items-center gap-3">
           <StateChip mood={feel}>{moodWord(r)}</StateChip>

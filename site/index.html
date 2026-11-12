@@ -30,12 +30,6 @@
     <div class="sky" aria-hidden="true">
       <div class="ground"><div class="floor"></div></div>
       <i class="horizon"></i>
-      <i class="stone left" style="--x:-46vw;--w:4.2vw;--t:30vh;--b:35vh;--z:.35"></i>
-      <i class="stone left" style="--x:-34vw;--w:6.5vw;--t:47vh;--b:22vh;--z:.7"></i>
-      <i class="stone left near" style="--x:-52vw;--w:11vw;--t:74vh;--b:-6vh;--z:1.5"></i>
-      <i class="stone right" style="--x:41vw;--w:4.6vw;--t:33vh;--b:33vh;--z:.4"></i>
-      <i class="stone right" style="--x:29vw;--w:6vw;--t:42vh;--b:24vh;--z:.65"></i>
-      <i class="stone right near" style="--x:43vw;--w:12vw;--t:66vh;--b:-8vh;--z:1.6"></i>
       <div class="eclipse"><i class="flare"></i><i class="disc"></i></div>
     </div>
     <div class="hero-copy">
@@ -78,60 +72,44 @@
 <section class="split" id="service">
   <div>
     <h2>A service says what it is. RAS works out the rest.</h2>
-    <p><code>ras attach</code> reads the repository, its Dockerfiles and its Compose file, and drafts this file with the reason for every line. You review it and commit it. From then on a push is a release.</p>
+    <p><code>ras attach</code> reads the repository, its Dockerfiles and its Compose file, and drafts this file with the reason for every line, and what it couldn't tell. You review it and commit it. From then on a push is a release.</p>
     <dl>
       <dt>No pipeline to write</dt><dd>RAS proposes the pipeline too: build, check, hand over.</dd>
       <dt>Secrets are born on the machine</dt><dd>A password a service needs is made where it runs. RAS never sees it.</dd>
       <dt>Jobs before, after and on a clock</dt><dd>A migration before traffic, a test after it, a digest every night.</dd>
     </dl>
   </div>
-  <div class="sheets">
-    <pre class="sheet ghost" data-depth=".22" aria-hidden="true">services:
-  cart:
-    build: ./src
-    ports: ["7070"]
-    environment:
-      CACHE_URL: redis://redis:6379/0
-  redis:
-    image: redis:7.4-alpine</pre>
-    <pre class="sheet ghost two" data-depth="-.16" aria-hidden="true">FROM mcr.microsoft.com/dotnet/sdk:10.0
-WORKDIR /app
-COPY . .
-RUN dotnet publish -c Release
-EXPOSE 7070</pre>
-    <pre class="sheet" data-depth=".05"><b>ras.yaml</b>service: cart
-build: { dockerfile: src/Dockerfile, context: src }
-listens:
-  port: 7070
-  health: /healthz
-jobs:
-  migrate: { dockerfile: Dockerfile.migrate, when: before }
-  digest:  { dockerfile: Dockerfile.digest, every: 24h }
-trial: { rate: 50, for: 30s, on: [staging] }
-settings:
-  CACHE_URL: { from: redis, as: "redis://{address}/0" }
-  DB_PASSWORD: { secret: db-password, generate: true }</pre>
+  <div class="file">
+    <p><code>ras.yaml</code>, and why each line is what it is</p>
+    <ol>
+      <li><code>service: shop-cart</code><span>The repository, then the name Compose gives it.</span></li>
+      <li><code>alias: cart</code><span>What its neighbours in that file already call it.</span></li>
+      <li><code>build: { dockerfile: src/Dockerfile, context: src }</code><span>src/Dockerfile is the service's Dockerfile, so the build is the image it describes.</span></li>
+      <li><code>listens: { port: 7070 }</code><span>compose.yaml exposes its port 7070.</span></li>
+      <li><code>CACHE_URL: { from: redis, as: "redis://{address}/0" }</code><span>Compose points it at redis, so on each stage it is given that service's address.</span></li>
+      <li><code>DB_PASSWORD: { secret: db-password, generate: true }</code><span>Its name says it is a secret, and the value Compose falls back to is for a developer's machine, so each machine makes its own.</span></li>
+      <li class="asks"><code>settings</code><span>compose.yaml gives it more settings from a file that isn't read here. Write them here, the secret ones as secrets.</span></li>
+    </ol>
   </div>
 </section>
 
-<section class="split flip" id="agents">
-  <div>
-    <h2>People and agents come in through the same door.</h2>
-    <p>An agent acts as itself, over MCP, only inside a grant and always with a reason. What it does sits in the ledger beside what you do. It holds no key to any machine.</p>
+<section class="agents" id="agents">
+  <div class="split">
+    <div>
+      <h2>People and agents come in through the same door.</h2>
+      <p>An agent acts as itself, over MCP, only inside a grant and always with a reason. What it does sits in the ledger beside what you do. It holds no key to any machine.</p>
+    </div>
     <div class="may">
       <ul><li>pause a release</li><li>object to one</li><li>run a drill</li><li>release on request</li><li>attach a repository</li></ul>
       <ul class="never"><li>approve</li><li>skip a wait</li><li>add a machine</li><li>change a grant</li></ul>
     </div>
   </div>
-  <div class="sheets">
-    <div class="sheet grant" data-depth=".1">
-      <b>release-reviewer</b><span>an agent</span>
-      <p>may <em>pause</em> and <em>object</em> on <em>cart</em></p>
-      <p>until a person takes it back</p>
-      <p class="said">release.paused, by release-reviewer: "p95 on canary doubled since the last version"</p>
-      <p class="said no">action.denied, approve: an agent may never approve</p>
-    </div>
-  </div>
+  <ol class="log">
+    <li><time>14:02</time><b>release-reviewer</b><span>paused cart on canary</span><q>p95 doubled since the last version</q></li>
+    <li class="no"><time>14:02</time><b>release-reviewer</b><span>asked to approve production</span><i>Refused. An agent may never approve.</i></li>
+    <li><time>14:09</time><b>a person</b><span>resumed cart</span><q>one slow request, not the version</q></li>
+    <li><time>14:31</time><b>a person</b><span>approved production</span></li>
+  </ol>
 </section>
 
 <section class="record" id="ledger">

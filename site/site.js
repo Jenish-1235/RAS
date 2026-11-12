@@ -20,7 +20,7 @@ function size() {
   canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;
   pen.setTransform(dpr, 0, 0, dpr, 0, 0);
   pen.fillStyle = "#fff";
-  motes = Array.from({ length: Math.round(innerWidth * innerHeight / 9000) }, () => ({ x: Math.random(), y: Math.random(), z: .15 + Math.random() * .85 }));
+  if (!motes.length) motes = Array.from({ length: Math.round(innerWidth * innerHeight / 9000) }, () => ({ x: Math.random(), y: Math.random(), z: .15 + Math.random() * .85 }));
 }
 function dust(t) {
   pen.clearRect(0, 0, innerWidth, innerHeight);
@@ -49,7 +49,7 @@ const trip = $(".journey"), comet = $(".comet"), person = $(".person");
 const gates = $$(".gate"), stops = [$(".origin"), ...gates], beats = $$(".beats li");
 const centre = (el) => el.offsetLeft + el.offsetWidth / 2;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-function journey() {
+function journey(back) {
   const p = through(trip), [build, staging, canary, production] = stops.map(centre), door = (canary + production) / 2;
   // First a version that goes all the way, then one that is taken back at canary.
   const way = p < .86
@@ -60,7 +60,7 @@ function journey() {
   const [t0, x0] = way[i - 1], [t1, x1] = way[i];
   const asks = p >= .56 && p < .7, worse = p >= .9, bad = worse && p < .975, done = p >= .86;
   comet.style.translate = `${x0 + (x1 - x0) * ease(within(p, t0, t1))}px 0`;
-  comet.style.setProperty("--way", x1 < x0 ? -1 : 1);
+  comet.style.setProperty("--way", (x1 < x0) !== back ? -1 : 1);
   comet.style.color = asks ? "var(--wait)" : worse ? "var(--stop)" : "";
   comet.style.opacity = done ? within(p, .86, .87) * (1 - within(p, .97, .995)) : within(p, 0, .03);
   person.style.translate = `${door}px 0`;
@@ -89,19 +89,10 @@ function slide() {
   chain.style.setProperty("--slide", `${-q * Math.max(0, chain.offsetWidth - innerWidth)}px`);
 }
 
-// Things that float sit at a depth, and move against the page by it.
-const floats = $$("[data-depth]").map((el) => ({ el, depth: +el.dataset.depth, home: el.closest("section") }));
-function drift() {
-  for (const { el, depth, home } of floats) {
-    const r = home.getBoundingClientRect();
-    el.style.translate = `0 ${(r.top + r.height / 2 - innerHeight / 2) * depth}px`;
-  }
-}
-
 const hero = $(".hero"), sky = $(".sky"), floor = $(".floor");
-function scene() {
+function scene(back) {
   hero.style.setProperty("--h", through(hero).toFixed(4));
-  light(); journey(); slide(); drift();
+  light(); journey(back); slide();
 }
 let seen = -1;
 function frame(t) {
@@ -110,12 +101,12 @@ function frame(t) {
     sky.style.setProperty("--mx", mx.toFixed(3)); sky.style.setProperty("--my", my.toFixed(3));
     floor.style.setProperty("--run", ((scrollY * .9 + t * .012) % 46).toFixed(1));
   }
-  if (scrollY !== seen) { seen = scrollY; scene(); }
+  if (scrollY !== seen) { const back = scrollY < seen; seen = scrollY; scene(back); }
   dust(t);
   requestAnimationFrame(frame);
 }
 addEventListener("pointermove", (e) => { tx = e.clientX / innerWidth * 2 - 1; ty = e.clientY / innerHeight * 2 - 1; });
-addEventListener("resize", () => { size(); seen = -1; if (still) { scene(); dust(0); } });
+addEventListener("resize", () => { size(); seen = -1; if (still) { scene(false); dust(0); } });
 size();
-if (still) { scene(); dust(0); addEventListener("scroll", () => { scene(); dust(0); }, { passive: true }); }
+if (still) { scene(false); dust(0); addEventListener("scroll", () => { scene(scrollY < seen); seen = scrollY; dust(0); }, { passive: true }); }
 else requestAnimationFrame(frame);

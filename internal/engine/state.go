@@ -37,6 +37,7 @@ const (
 	evCompleted       = "release.completed"
 	evGrantCreated    = "grant.created"
 	evGrantRevoked    = "grant.revoked"
+	evJobStarted      = "job.started"
 	evJobRan          = "job.ran"
 	evJobFailed       = "job.failed"
 	evDenied          = "action.denied"
@@ -87,6 +88,7 @@ type state struct {
 	acted    map[string]int        // changes made, by actor
 	denied   map[string]int        // requests refused, by actor
 	ran      map[due]int64         // the last run of each scheduled job that ended, well or not
+	started  map[due]int64         // the run of each scheduled job that started and hasn't ended
 	trials   map[string][]TrialRun // by service: every load test that ended, oldest first
 }
 
@@ -104,6 +106,7 @@ func newState() *state {
 		acted:    map[string]int{},
 		denied:   map[string]int{},
 		ran:      map[due]int64{},
+		started:  map[due]int64{},
 		trials:   map[string][]TrialRun{},
 	}
 }
@@ -168,8 +171,14 @@ func (s *state) apply(e ledger.Event) error {
 		}
 		s.attached = append(s.attached, *p.Attached)
 		return nil
+	case evJobStarted:
+		s.started[due{driver.Workload{Target: p.Target, Service: e.Service}, p.Job}] = p.Slot
 	case evJobRan, evJobFailed:
-		s.ran[due{driver.Workload{Target: p.Target, Service: e.Service}, p.Job}] = p.Slot
+		key := due{driver.Workload{Target: p.Target, Service: e.Service}, p.Job}
+		s.ran[key] = p.Slot
+		if s.started[key] <= p.Slot {
+			delete(s.started, key)
+		}
 		return nil
 	case evHostInvited:
 		s.invites = append(s.invites, *p.Invite)

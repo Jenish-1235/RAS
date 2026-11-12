@@ -102,7 +102,6 @@ type Engine struct {
 	trouble  map[string]string         // why a release can't move right now, by release
 	failures map[string]int            // forward steps refused in a row, by release
 	applying map[string]time.Time      // when a target began moving to the current step, by release
-	running  map[due]int64             // the run of each scheduled job that has started and not ended
 	judged   map[string]time.Time      // when a release's metrics were last read
 	trend    map[string][]Reading      // check numbers over time, by release
 	health   map[string]Health         // how each service is doing against its promise
@@ -117,7 +116,6 @@ func New(cfg Config) (*Engine, error) {
 		latest:   map[string][]gates.Result{},
 		trouble:  map[string]string{},
 		failures: map[string]int{},
-		running:  map[due]int64{},
 		applying: map[string]time.Time{},
 		judged:   map[string]time.Time{},
 		trend:    map[string][]Reading{},

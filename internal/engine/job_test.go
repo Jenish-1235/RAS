@@ -570,3 +570,38 @@ func TestARestartDuringAFirstDeployTellsTheTargetAgain(t *testing.T) {
 		t.Fatalf("after the restart the target was told %+v, want the version being deployed", forgetful.applied)
 	}
 }
+
+func TestAScheduledRunStillGoingAfterARestartIsFinishedBeforeTheNext(t *testing.T) {
+	ctx, now := context.Background(), start
+	log := ledger.Memory()
+	config := func(target driver.Driver) engine.Config {
+		return engine.Config{
+			Services: []engine.Service{{Name: "api", ReleaseOn: "push", Path: []engine.StageSpec{{Name: "production", Target: "vms", Steps: []engine.Step{toFull}}}}},
+			Actors:   []policy.Actor{you, ci}, Ledger: log, Drivers: map[string]driver.Driver{"vms": target},
+		}
+	}
+	busy := &scripted{job: &driver.Pending{Detail: "host a is running it"}}
+	before, err := engine.New(config(busy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"digest": "img-digest"}, Jobs: []engine.Job{{Name: "digest", Every: 3600}}}
+	if err := before.Adopt(you, digest, now); err != nil {
+		t.Fatal(err)
+	}
+	before.Tick(ctx, now)
+	if len(busy.jobs) == 0 {
+		t.Fatal("the scheduled run was never asked for")
+	}
+	first := busy.jobs[0].ID
+
+	// RAS starts again after the next run is due, while the first still goes.
+	after, err := engine.New(config(busy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.Tick(ctx, now.Add(2*time.Hour))
+	if asked := busy.jobs[len(busy.jobs)-1].ID; asked != first {
+		t.Fatalf("after the restart %s was asked for, want %s, still going, finished first: runs never overlap", asked, first)
+	}
+}

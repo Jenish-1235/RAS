@@ -21,6 +21,7 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	defer e.forget()
 	defer e.schedule(ctx, now)
 	// A release takes several moves in a row when nothing makes it wait.
 	for range 64 {
@@ -35,6 +36,31 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) {
 		}
 		if !moved {
 			return
+		}
+	}
+}
+
+// keptTrends is how many ended releases keep their check numbers in
+// memory, for their pages to draw.
+const keptTrends = 50
+
+// forget lets go of what was kept in memory for releases that have ended:
+// all of it, except the numbers of the last few, which their pages show.
+// The caller holds mu.
+func (e *Engine) forget() {
+	ended := 0
+	for i := len(e.state.releases) - 1; i >= 0; i-- {
+		r := e.state.releases[i]
+		if r.isActive() {
+			continue
+		}
+		delete(e.judged, r.ID)
+		delete(e.failures, r.ID)
+		delete(e.trouble, r.ID)
+		delete(e.applying, r.ID)
+		delete(e.latest, r.ID)
+		if ended++; ended > keptTrends {
+			delete(e.trend, r.ID)
 		}
 	}
 }

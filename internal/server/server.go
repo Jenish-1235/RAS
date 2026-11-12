@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,8 @@ const (
 // Builds is where a build handed to RAS is put. It returns the build's
 // SHA-256 and size.
 type Builds interface {
+	// Put's error says TooLarge() true for a build over limit, the sender's
+	// to fix; any other is the store's own trouble.
 	Put(r io.Reader, limit int64) (sum string, size int64, err error)
 }
 
@@ -222,8 +225,15 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	_ = control.SetReadDeadline(s.now().Add(uploadTime))
 	_ = control.SetWriteDeadline(s.now().Add(uploadTime + time.Minute))
 	sum, size, err := s.builds.Put(http.MaxBytesReader(w, r.Body, maxBuild+1), maxBuild)
-	if err != nil {
-		s.Fail(w, http.StatusBadRequest, "invalid", "RAS couldn't take that build: "+err.Error()+".")
+	var over *http.MaxBytesError
+	var big interface{ TooLarge() bool }
+	switch {
+	case errors.As(err, &over) || (errors.As(err, &big) && big.TooLarge()):
+		s.Fail(w, http.StatusBadRequest, "invalid", fmt.Sprintf("A build is at most %d MB.", maxBuild>>20))
+		return
+	case err != nil:
+		// RAS's own trouble, such as a full disk: its details stay in the log.
+		s.failWith(w, err)
 		return
 	}
 	s.Write(w, http.StatusOK, map[string]any{"sha256": sum, "size": size})

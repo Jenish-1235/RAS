@@ -16,7 +16,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - The issuer must be the GitLab's address and the audience must be RAS's address. A token issued for another service is refused, so a job's token for RAS is of no use anywhere else, and the other way round.
 - A token must carry an expiry. Clocks may disagree by 30 seconds (`leeway`).
 - `Verify` reports whether the branch is protected and decides nothing about it. What an unprotected branch may do is the caller's rule.
-- Keys are fetched once and used for 10 minutes (`keysFor`). A key ID that isn't known triggers a new fetch at most once a minute (`refetchAfter`), so made-up tokens can't turn into a stream of requests to GitLab.
+- Keys are fetched once and used for 10 minutes (`keysFor`). A key ID that isn't known triggers a new fetch at most once a minute (`refetchAfter`), so made-up tokens can't turn into a stream of requests to GitLab. GitLab is asked at most once a minute whether it answers or not: one that is down costs one wait, not one for every pipeline.
 - When GitLab doesn't answer, a key already known keeps working.
 - The fetch has a 10 second timeout and reads at most 1 MB. A token longer than 16 KB is refused unread.
 - The clock is injected through `NewIdentity`.

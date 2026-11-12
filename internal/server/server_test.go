@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -33,6 +34,11 @@ func newAPI(t *testing.T) http.Handler {
 
 func newServer(t *testing.T) *server.Server {
 	t.Helper()
+	return newServerWith(t, nil)
+}
+
+func newServerWith(t *testing.T, builds server.Builds) *server.Server {
+	t.Helper()
 	sim := simulator.New(100)
 	actors := []policy.Actor{{ID: "you", Name: "You", Kind: policy.Person}, {ID: "ci", Name: "ci", Kind: policy.CI}, {ID: "bot", Name: "bot", Kind: policy.Agent}}
 	e, err := engine.New(engine.Config{
@@ -47,7 +53,7 @@ func newServer(t *testing.T) *server.Server {
 	}
 	tokens := map[string]policy.Actor{hash("person-token"): actors[0], hash("ci-token"): actors[1], hash("agent-token"): actors[2]}
 	now := func() time.Time { return time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC) }
-	return server.New(e, nil, tokens, now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return server.New(e, builds, tokens, now, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func do(api http.Handler, method, path, token, body string) (int, string) {
@@ -273,5 +279,24 @@ func TestAReviewMustSayGoOrNoGo(t *testing.T) {
 	api := newAPI(t)
 	if code, body := do(api, http.MethodPost, "/api/releases/r-0001/review", "person-token", `{"note": "looked fine"}`); code != http.StatusBadRequest || !strings.Contains(body, "go (true) or no-go (false)") {
 		t.Fatalf("a review that said neither got %d %s, want it refused, not taken as an objection", code, body)
+	}
+}
+
+// store is a build store that fails as it is told to.
+type store struct{ err error }
+
+func (s store) Put(io.Reader, int64) (string, int64, error) { return "", 0, s.err }
+
+type tooLarge struct{}
+
+func (tooLarge) Error() string  { return "the build is larger than 1 MB" }
+func (tooLarge) TooLarge() bool { return true }
+
+func TestABuildTooLargeIsTheSendersToFixAndAFullDiskIsRASsOwn(t *testing.T) {
+	for err, want := range map[error]int{tooLarge{}: http.StatusBadRequest, errors.New("write /var/lib/ras/builds/incoming-1: no space left on device"): http.StatusInternalServerError} {
+		code, body := do(newServerWith(t, store{err: err}).Routes(), http.MethodPost, "/api/artifacts?service=links", "ci-token", "build")
+		if code != want || strings.Contains(body, "/var/lib") {
+			t.Errorf("a store that said %q was answered %d %s, want %d and nothing of RAS's own", err, code, body, want)
+		}
 	}
 }

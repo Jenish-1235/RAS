@@ -26,7 +26,7 @@ The HTTP surface: the JSON API. It holds no rules. Layer: surface.
 - Used by: `cmd/ras`, which builds it, adds the MCP, host and forge routes to its mux, and serves it.
 
 ## Gotchas
-- `upload` is not wrapped by `handle`. It authenticates and asks `engine.AllowUpload` itself, and it must keep doing both.
+- `upload` is not wrapped by `handle`. It authenticates and asks `engine.AllowUpload` itself, and it must keep doing both. A build over the limit is answered 400; any other failure of the store is RAS's own, answered 500 with its details kept in the log.
 - A stored build is not a ledger event. The version push that names it is.
 - `GET /healthz` needs no token. Nothing but the API is served here: the screen people watch RAS on is `internal/ui`, mounted by `cmd/ras`.
 - The read routes and `POST /api/rehearsals` check the token only, so any actor with a token can read everything.

@@ -173,6 +173,11 @@ func (e *Engine) Adopt(actor policy.Actor, v Version, now time.Time) error {
 	if _, exists := e.state.version(v.Service, v.Tag); exists {
 		return invalid("%s %s was already pushed.", v.Service, v.Tag)
 	}
+	// An adopted version runs its scheduled jobs and is what later
+	// releases fall back to, so it is held to what any version is.
+	if err := e.wellFormed(v, svc); err != nil {
+		return err
+	}
 	for _, r := range e.state.releases {
 		if r.Service == v.Service && r.isActive() {
 			return invalid("%s has a release under way. Adopt a version when nothing is moving.", v.Service)

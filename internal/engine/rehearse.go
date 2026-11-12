@@ -244,6 +244,12 @@ func (pretend) Apply(context.Context, driver.Workload, driver.Split) error { ret
 // and can't know what a real job would do.
 func (pretend) Run(context.Context, driver.Workload, driver.Job) error { return nil }
 
+// Try measures what a steady version would: the rehearsal shows where a
+// load test comes in the order of things, and can't know its numbers.
+func (pretend) Try(context.Context, driver.Workload, driver.Trial) (driver.Measure, error) {
+	return driver.Measure{Requests: 1000, P50: 20, P95: 50, P99: 80}, nil
+}
+
 func (p pretend) Sample(_ context.Context, _ driver.Workload, version string, _ time.Duration) (driver.Sample, error) {
 	if version != "" && p.bad[version] {
 		return driver.Sample{Requests: 1_000_000, ErrorRate: 50, P95: 5000}, nil

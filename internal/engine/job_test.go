@@ -439,3 +439,63 @@ func TestALoadTestThatCouldNeverRunIsRefusedWhenItIsHandedOver(t *testing.T) {
 		}
 	}
 }
+
+func TestNothingAVersionHoldsCanStopTheEngine(t *testing.T) {
+	ctx := context.Background()
+	// "load test" is RAS's own step, so no job may be called that.
+	e := stepped(t, &scripted{}, toFull)
+	posing := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"load test": "img"}, Jobs: []engine.Job{{Name: "load test"}}}
+	if _, err := e.PushVersion(ctx, ci, posing, start); !isKind(err, engine.Invalid) {
+		t.Fatalf("got %v, want a job named like RAS's own step refused", err)
+	}
+	// An adopted version is held to what a pushed one is.
+	often := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"digest": "img"}, Jobs: []engine.Job{{Name: "digest", Every: 1}}}
+	if err := e.Adopt(you, often, start); !isKind(err, engine.Invalid) {
+		t.Fatalf("got %v, want a job every second refused", err)
+	}
+}
+
+func TestARehearsalGoesThroughALoadTest(t *testing.T) {
+	staging := &scripted{measure: driver.Measure{Requests: 600, P50: 8, P95: 20, P99: 31}}
+	e := platform(t, ledger.Memory(), staging, &scripted{})
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
+		t.Fatal(err)
+	}
+	v := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080, Health: "/healthz"}, OnRequest: true,
+		Trial: &engine.Trial{Path: "/healthz", Rate: 30, Seconds: 20, On: []string{"staging"}}}
+	if _, err := e.PushVersion(context.Background(), ci, v, start); err != nil {
+		t.Fatal(err)
+	}
+	rehearsal, err := e.Rehearse(context.Background(), "api", "1.0.0", start)
+	if err != nil || rehearsal.Healthy.Outcome != engine.Completed {
+		t.Fatalf("the healthy rehearsal ended %s, %v; want it through the load test to the end", rehearsal.Healthy.Outcome, err)
+	}
+}
+
+// applyOnly is a target that moves traffic and does nothing else.
+type applyOnly struct{}
+
+func (applyOnly) Apply(context.Context, driver.Workload, driver.Split) error { return nil }
+
+func TestATargetChangedUnderAReleasePausesItAndStopsNothing(t *testing.T) {
+	ctx, now := context.Background(), start
+	log := ledger.Memory()
+	before := platform(t, log, &scripted{job: &driver.Pending{Detail: "running"}}, &scripted{})
+	if _, err := before.Attach(you, []engine.Service{{Name: "api"}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	v := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"migrate": "img-migrate"}, Jobs: []engine.Job{{Name: "migrate"}}}
+	if _, err := before.PushVersion(ctx, ci, v, now); err != nil {
+		t.Fatal(err)
+	}
+	before.Tick(ctx, now)
+	// RAS starts again with settings where staging runs no jobs.
+	after := platform(t, log, applyOnly{}, &scripted{})
+	for i := range 6 {
+		after.Tick(ctx, now.Add(time.Duration(i+1)*time.Second))
+	}
+	view, _ := after.Snapshot(you, now.Add(time.Minute), nil)
+	if r := view.Releases[0]; r.Status != engine.Paused {
+		t.Fatalf("the release is %s, want it paused for a person", r.Status)
+	}
+}

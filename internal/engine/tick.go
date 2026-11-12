@@ -225,7 +225,12 @@ func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now t
 	job := driver.Job{ID: fmt.Sprintf("%s/%s/%d", r.ID, st.Name, st.Step), Name: name, Image: v.Parts[name], Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 
-	err := e.cfg.Drivers[st.Target].(driver.Jobs).Run(ctx, workload, job)
+	// The settings may have changed under a release that is under way.
+	runner, runs := e.cfg.Drivers[st.Target].(driver.Jobs)
+	if !runs {
+		return e.stumble(r, fmt.Sprintf("Can't run the %s job on %s", name, st.Target), errors.New("the target runs no jobs"), now)
+	}
+	err := runner.Run(ctx, workload, job)
 	var pending *driver.Pending
 	var rejected *driver.Rejected
 	switch {
@@ -254,8 +259,13 @@ func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now t
 func (e *Engine) runTrial(ctx context.Context, r *Release, st *Stage, i int, now time.Time) bool {
 	v, _ := e.state.version(r.Service, r.Version.Tag)
 	t := v.Trial
+	// The settings may have changed under a release that is under way.
+	trier, tries := e.cfg.Drivers[st.Target].(driver.Trier)
+	if t == nil || !tries {
+		return e.stumble(r, fmt.Sprintf("Can't put %s under load on %s", r.Version.Tag, st.Target), errors.New("the target runs no load tests, or the version asks for none"), now)
+	}
 	trial := driver.Trial{ID: fmt.Sprintf("%s/%s/trial", r.ID, st.Name), Path: t.Path, Rate: t.Rate, Seconds: t.Seconds, Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
-	measure, err := e.cfg.Drivers[st.Target].(driver.Trier).Try(ctx, driver.Workload{Target: st.Target, Service: r.Service}, trial)
+	measure, err := trier.Try(ctx, driver.Workload{Target: st.Target, Service: r.Service}, trial)
 	var pending *driver.Pending
 	var rejected *driver.Rejected
 	switch {

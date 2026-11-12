@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -15,8 +16,65 @@ import (
 	"github.com/Jenish-1235/ras/internal/manifest"
 )
 
-// composeFiles are where a repository's Compose file is looked for, in order.
-var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
+// composeName is what a Compose file is called: compose.yaml or
+// docker-compose.yml, with a word in the middle or not (compose.prod.yaml).
+// An override is merged into the file beside it by Compose, and is not a
+// file of its own.
+var composeFile = regexp.MustCompile(`^(docker-)?compose(\.([A-Za-z0-9_-]+))?\.ya?ml$`)
+
+// findCompose returns the Compose file that says best how the repository
+// runs, and every other one it has. It looks through the whole
+// repository, past what isn't its own code, and keeps only files with
+// services. It prefers, in order: one named or kept for production, one
+// with a plain name, one for a developer's machine, and last one for
+// tests, CI or an example; the nearer the root, the better.
+func findCompose(repo fs.FS) (string, []string) {
+	var found []string
+	_ = fs.WalkDir(repo, ".", func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil // what can't be read counts as absent
+		case entry.IsDir():
+			if base := entry.Name(); name != "." && (strings.HasPrefix(base, ".") || slices.Contains(notCode, base) || strings.Count(name, "/") >= maxDepth+3) {
+				return fs.SkipDir
+			}
+		case composeFile.MatchString(entry.Name()) && !strings.Contains(entry.Name(), "override"):
+			var file compose
+			if yaml.Unmarshal([]byte(read(repo, name)), &file) == nil && len(file.Services) > 0 {
+				found = append(found, name)
+			}
+		}
+		return nil
+	})
+	if len(found) == 0 {
+		return "", nil
+	}
+	slices.SortStableFunc(found, func(a, b string) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(strings.Count(a, "/"), strings.Count(b, "/")), cmp.Compare(a, b))
+	})
+	return found[0], found[1:]
+}
+
+// rank orders Compose files by how surely they say how the service runs:
+// 0 for production, 1 for a plain one, 2 for one that runs it on a
+// developer's machine, 3 for tests, CI or an example.
+func rank(file string) int {
+	words := strings.Split(strings.ToLower(file), "/")
+	middle := composeFile.FindStringSubmatch(words[len(words)-1])[3]
+	words = append(words[:len(words)-1], middle)
+	named := func(of ...string) bool {
+		return slices.ContainsFunc(words, func(w string) bool { return slices.Contains(of, w) })
+	}
+	switch {
+	case named("prod", "production"):
+		return 0
+	case named("test", "tests", "ci", "e2e", "example", "examples"):
+		return 3
+	case middle == "" && !named("dev", "development", "local"):
+		return 1
+	}
+	return 2
+}
 
 // apart is the folder that holds the manifests of the services with no
 // folder of their own: one that is only an image, or one built from a
@@ -313,9 +371,9 @@ func alone(value string) string {
 
 // dotenv reads the NAME=value lines of the .env file at the root, which
 // Compose reads beside its file.
-func dotenv(repo fs.FS) map[string]string {
+func dotenv(repo fs.FS, dir string) map[string]string {
 	env := map[string]string{}
-	for _, line := range strings.Split(read(repo, ".env"), "\n") {
+	for _, line := range strings.Split(read(repo, path.Join(dir, ".env")), "\n") {
 		name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if ok && !strings.HasPrefix(name, "#") {
 			env[strings.TrimSpace(name)] = strings.Trim(strings.TrimSpace(value), `"'`)
@@ -339,7 +397,10 @@ type composed struct {
 // which image it is, how it is started, what it needs and what it keeps.
 // A service that runs only under a profile is a tool and is left out.
 func composeDrafts(repo fs.FS, name string) []Draft {
-	c := composed{file: first(repo, composeFiles...), env: dotenv(repo), called: map[string]string{}, shares: map[string]int{}}
+	chosen, others := findCompose(repo)
+	// Compose reads .env, and every path in its file, from the file's folder.
+	dir := path.Dir(chosen)
+	c := composed{file: chosen, env: dotenv(repo, dir), called: map[string]string{}, shares: map[string]int{}}
 	var file compose
 	if c.file == "" || yaml.Unmarshal([]byte(read(repo, c.file)), &file) != nil {
 		return nil // one that can't be read counts as absent
@@ -352,7 +413,7 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 		if b := s.Build; b != nil && len(s.Profiles) == 0 {
 			b.Context, _ = filled(b.Context, c.env)
 			b.Dockerfile, _ = filled(b.Dockerfile, c.env)
-			b.Context, b.Dockerfile = path.Clean(b.Context), path.Clean(b.Dockerfile)
+			b.Context, b.Dockerfile = path.Join(dir, b.Context), path.Clean(b.Dockerfile)
 			if b.Dockerfile == "." {
 				b.Dockerfile = "Dockerfile"
 			}
@@ -372,7 +433,11 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 	}
 	var drafts []Draft
 	for _, local := range slices.Sorted(maps.Keys(c.called)) {
-		drafts = append(drafts, c.draft(repo, local, file.Services[local]))
+		d := c.draft(repo, local, file.Services[local])
+		if len(others) > 0 {
+			d.Asks = append(d.Asks, fmt.Sprintf("compose: RAS read %s. %s %s Compose too: say if one of them says better how this runs where it is released.", c.file, strings.Join(others, ", "), map[bool]string{true: "is", false: "are"}[len(others) == 1]))
+		}
+		drafts = append(drafts, d)
 	}
 	return drafts
 }
@@ -513,7 +578,7 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 		switch {
 		case mount.scratch():
 			because("%s gives it %s as scratch space that ends with its container; a release's container has its own", c.file, mount.target)
-		case s.Build != nil && path.Clean(mount.source) == s.Build.Context:
+		case s.Build != nil && path.Join(path.Dir(c.file), mount.source) == s.Build.Context:
 			because("%s mounts its code from %s for a developer's machine; its image already holds it", c.file, mount.source)
 		case !mount.kept():
 			ask("%s mounts %s from where Compose runs into its container. A release can't rely on that: build what it needs into the image.", c.file, mount.source)

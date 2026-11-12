@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -387,5 +388,43 @@ func TestACheckNameIsAlwaysOneAManifestTakes(t *testing.T) {
 		if _, ok := d.Manifest.Checks["net-test"]; !ok {
 			t.Fatalf("checks are %v, want the .NET test named net-test", slices.Collect(maps.Keys(d.Manifest.Checks)))
 		}
+	}
+}
+
+func TestAComposeFileIsFoundWhereverItIsKept(t *testing.T) {
+	local := `services:
+  postgres:
+    image: postgres:16-alpine
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+  control:
+    build: {context: ../.., dockerfile: deploy/Dockerfile}
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://app:app@postgres:5432/app}
+`
+	repo := files(map[string]string{
+		"deploy/Dockerfile":                 "FROM golang\nEXPOSE 8080\n",
+		"deploy/local/docker-compose.yml":   local,
+		"e2e/compose.yaml":                  "services:\n  runner:\n    image: alpine:3\n",
+		"vendor/lib/compose.yaml":           "services:\n  nothing:\n    image: alpine:3\n",
+		"deploy/local/compose.override.yml": "services:\n  control:\n    environment: {DEBUG: \"1\"}\n",
+	})
+	drafts := byService(t, repo, "app")
+	control, ok := drafts["app"] // built from the repository's root, so named after it
+	if !ok || drafts["app-postgres"].Manifest.Image != "postgres:16-alpine" {
+		t.Fatalf("drafted %v, want the services of the Compose file kept in deploy/local", slices.Collect(maps.Keys(drafts)))
+	}
+	if built := path.Join(control.Dir, control.Manifest.Build.Dockerfile); built != "deploy/Dockerfile" || control.Manifest.Listens.Port != 8080 {
+		t.Errorf("control is built from %s and listens on %d, want the paths read from the Compose file's own folder", built, control.Manifest.Listens.Port)
+	}
+	asks := strings.Join(control.Asks, "\n")
+	if !strings.Contains(asks, "RAS read deploy/local/docker-compose.yml. e2e/compose.yaml is Compose too") || strings.Contains(asks, "vendor") || strings.Contains(asks, "override") {
+		t.Errorf("asks:\n%s\nwant the other Compose file named, and nothing from vendor or an override", asks)
+	}
+
+	// One for production is preferred to one for a developer's machine.
+	repo["deploy/prod/compose.yaml"] = &fstest.MapFile{Data: []byte("services:\n  web:\n    image: nginx:1.27\n    ports: [\"80:80\"]\n")}
+	if _, ok := byService(t, repo, "app")["app-web"]; !ok {
+		t.Error("the Compose file for production was passed over")
 	}
 }

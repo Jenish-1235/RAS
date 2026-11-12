@@ -67,7 +67,7 @@ func (Docker) Running(ctx context.Context, service string) (version, revision st
 	out, err := docker(ctx, 30*time.Second, "inspect", "--format",
 		`{{.State.Running}} {{index .Config.Labels "`+versionLabel+`"}} {{index .Config.Labels "`+revisionLabel+`"}}`, name)
 	if err != nil {
-		if strings.Contains(err.Error(), "No such") {
+		if absent(err) {
 			return "", "", nil
 		}
 		return "", "", err
@@ -92,7 +92,7 @@ func (Docker) Up(ctx context.Context, service string) (bool, int, error) {
 	}
 	out, err := docker(ctx, 30*time.Second, "inspect", "--format", `{{.State.Running}} {{.RestartCount}}`, name)
 	if err != nil {
-		if strings.Contains(err.Error(), "No such") {
+		if absent(err) {
 			return false, 0, nil
 		}
 		return false, 0, err
@@ -151,10 +151,10 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 
 	// Stop gives the service its ten seconds to finish what it is doing.
 	// Neither step fails the switch when there was no container to begin with.
-	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !strings.Contains(err.Error(), "No such") {
+	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !absent(err) {
 		return err
 	}
-	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !strings.Contains(err.Error(), "No such") {
+	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !absent(err) {
 		return err
 	}
 	_, err = docker(ctx, time.Minute, args...)
@@ -187,7 +187,7 @@ func (d Docker) Finish(ctx context.Context, id, service, job, image string, how 
 			return fmt.Errorf("the %s job ran while the agent was away and ended with %s", job, code)
 		}
 		return nil
-	} else if !strings.Contains(err.Error(), "No such") {
+	} else if !absent(err) {
 		return err
 	}
 	settings, done, err := d.surroundings(ctx, service, how)
@@ -209,10 +209,10 @@ func (Docker) Remove(ctx context.Context, service string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !strings.Contains(err.Error(), "No such") {
+	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !absent(err) {
 		return err
 	}
-	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !strings.Contains(err.Error(), "No such") {
+	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !absent(err) {
 		return err
 	}
 	return nil
@@ -396,6 +396,10 @@ func kept(file string, generate bool) (string, error) {
 	}
 	return "", fmt.Errorf("%s couldn't be read back after it was made", file)
 }
+
+// absent reports whether docker said there is no such container. Docker
+// writes it "No such" or, from version 29, "no such".
+func absent(err error) bool { return strings.Contains(strings.ToLower(err.Error()), "no such") }
 
 // plainName is a name RAS gives a service or a job: lower-case letters,
 // digits and dashes.

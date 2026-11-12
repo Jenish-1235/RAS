@@ -17,7 +17,7 @@ func fakeDocker(t *testing.T, present bool) (calls func() []string) {
 	t.Helper()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
-	inspect := `echo "Error: No such object" >&2; exit 1`
+	inspect := `echo "error: no such object: $3" >&2; exit 1` // as Docker 29 says it
 	if present {
 		inspect = `echo running`
 	}

@@ -1,6 +1,6 @@
 // Targets, agents and the ledger.
 import { useState } from "react";
-import { ArrowLeft, ArrowUpRight, Bot, Copy, Link2, Plus, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, Copy, Link2, Plus, Search } from "lucide-react";
 import { call, useEvents, useVerified, type Agent, type Event, type State, type Target } from "../lib/api";
 import { clock, day, digest, list, plural, span } from "../lib/format";
 import { Button, cx, Empty, Field, Figure, Light, Modal, Panel, PanelHead, Tip } from "../components/ui";
@@ -332,8 +332,7 @@ export function Ledger({ state, by }: { state: State; by: string }) {
   return (
     <div className="grid gap-9">
       <header className="animate-rise pt-6">
-        <div className="flex items-center gap-2 mb-4" style={{ color: broken ? "var(--color-stop)" : "var(--color-go)" }}>{broken ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}<span className="text-[13px]">{!check ? "Checking the chain…" : broken ? "The chain is broken" : "The chain checks out"}</span></div>
-        <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[16em]">{broken ? `The ledger doesn't check out: ${check!.problem}.` : `${plural(check?.events ?? state.events, "event")} since ${day(state.first)}. Nothing was changed or removed.`}</h1>
+        <h1 className={cx("text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[16em]", broken && "text-stop")}>{broken ? `The ledger doesn't check out: ${check!.problem}.` : `${plural(check?.events ?? state.events, "event")} since ${day(state.first)}. Nothing was changed or removed.`}</h1>
         <p className="mt-5 text-ash max-w-[46em]">Every change to RAS is one of these, in order. Each carries the hash of the one before it, so the record can't be edited quietly.</p>
       </header>
 

@@ -22,4 +22,7 @@ chmod 755 /usr/local/share/ras/cli/ras-*
 # drops to the ras user, so the service gets the variable and nothing else can.
 umask 077
 printf 'CLOUDFLARE_API_TOKEN=%s\n' "$(aws ssm get-parameter --name "${parameter}" --with-decryption --region "${region}" --query Parameter.Value --output text)" > /etc/ras/env
+# What a person put on this machine by hand, such as a chat's webhook, is
+# kept across updates: it is in no bucket and no parameter.
+if [ -f /etc/ras/extra.env ]; then cat /etc/ras/extra.env >> /etc/ras/env; fi
 systemctl restart ras

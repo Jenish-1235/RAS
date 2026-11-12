@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAS: how it is built and what it does</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #080808; --coal: #0f0f0f; --slate: #161616; --edge: rgba(255,255,255,.08); --rim: rgba(255,255,255,.16);
+    --chalk: #f4f4f3; --ash: #a1a1a0; --smoke: #6a6a69; --go: #3ddc97; --wait: #ffb020; --stop: #ff5f5f;
+    --sans: "Geist", ui-sans-serif, system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, "SF Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; background: var(--ink); }
+  body { margin: 0; color: var(--chalk); font: 400 16px/1.65 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  .frame { display: grid; grid-template-columns: 248px minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+  nav { position: sticky; top: 0; height: 100vh; padding: 36px 20px; border-right: 1px solid var(--edge); display: flex; flex-direction: column; gap: 4px; }
+  nav .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; font-weight: 600; letter-spacing: .06em; }
+  nav a { text-decoration: none; color: var(--ash); padding: 6px 10px; border-radius: 8px; font-size: 14px; }
+  nav a:hover { color: var(--chalk); background: rgba(255,255,255,.05); }
+  nav .foot { margin-top: auto; color: var(--smoke); font-size: 12.5px; line-height: 1.5; }
+  main { padding: 72px 64px 140px; min-width: 0; }
+  section { padding-top: 96px; }
+  section:first-child { padding-top: 0; }
+  h1 { font-size: clamp(40px, 5.2vw, 68px); line-height: 1.04; letter-spacing: -.045em; font-weight: 500; margin: 0; max-width: 13em; }
+  h2 { font-size: clamp(28px, 3vw, 38px); line-height: 1.12; letter-spacing: -.035em; font-weight: 500; margin: 0 0 18px; max-width: 20em; }
+  h3 { font-size: 17px; font-weight: 500; margin: 0 0 6px; letter-spacing: -.01em; }
+  p { margin: 0 0 16px; color: var(--ash); max-width: 46em; }
+  p.lead { font-size: 20px; line-height: 1.5; color: var(--chalk); max-width: 36em; margin-top: 26px; }
+  b, strong { color: var(--chalk); font-weight: 500; }
+  code { font-family: var(--mono); font-size: .88em; color: var(--chalk); background: rgba(255,255,255,.06); padding: .1em .38em; border-radius: 5px; }
+  .panel { position: relative; background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.008)); border: 1px solid var(--edge); border-radius: 16px; }
+  .panel::before { content: ""; position: absolute; inset: 0 16px auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.24), transparent); }
+  .diagram { margin: 28px 0 10px; padding: 28px 20px; overflow-x: auto; background-image: radial-gradient(rgba(255,255,255,.055) 1px, transparent 1px); background-size: 22px 22px; }
+  .diagram .mermaid { display: flex; justify-content: center; min-width: 640px; }
+  .arch { display: grid; grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1.55fr) 120px minmax(0, 1fr); gap: 0; align-items: center; padding: 30px 28px; }
+  .col { display: grid; gap: 12px; align-content: center; }
+  .head { font: 400 12px var(--mono); color: var(--smoke); }
+  .box { border: 1px solid var(--rim); border-radius: 12px; background: rgba(8,8,8,.85); padding: 12px 14px; }
+  .box b { display: block; font-size: 14.5px; }
+  .box span { display: block; font-size: 12.5px; line-height: 1.45; color: var(--ash); margin-top: 2px; }
+  .box.engine { border-color: rgba(255,255,255,.55); box-shadow: 0 0 44px -14px rgba(255,255,255,.45); padding: 18px 16px; }
+  .box.quiet { border-color: var(--edge); }
+  .box.next { border-style: dashed; border-color: var(--smoke); }
+  .box.next b { color: var(--ash); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pair.three { grid-template-columns: 1fr 1fr 1fr; }
+  .wire { display: grid; grid-template-rows: repeat(3, 1fr); gap: 28px; padding: 0 8px; text-align: center; align-content: center; }
+  .wire span { display: block; font: 400 10.5px/1.3 var(--mono); color: var(--smoke); margin-bottom: -22px; }
+  .wire i { display: block; height: 1px; background: var(--ash); position: relative; }
+  .wire i::after { content: ""; position: absolute; right: -1px; top: -3.5px; border: 4px solid transparent; border-left-color: var(--ash); border-right: 0; }
+  .wire i.back::after { right: auto; left: -1px; border-left: 0; border-right: 4px solid var(--ash); border-left-color: transparent; }
+  .wire i.dash { background: none; border-top: 1px dashed var(--smoke); }
+  .wire i.dash::after { border-left-color: var(--smoke); }
+  .life { display: grid; gap: 14px; padding: 28px; }
+  .lane { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 16px; align-items: center; }
+  .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px 34px; }
+  .flow b { position: relative; display: grid; align-content: center; font-weight: 500; font-size: 14px; border: 1px solid var(--rim); border-radius: 10px; background: rgba(8,8,8,.85); padding: 9px 14px; }
+  .flow b small { display: block; font-weight: 400; font-size: 12px; color: var(--ash); }
+  .flow b + b::before { content: ""; position: absolute; left: -27px; top: 50%; width: 20px; height: 1px; background: var(--ash); }
+  .flow b + b::after { content: ""; position: absolute; left: -11px; top: calc(50% - 3.5px); border: 4px solid transparent; border-left-color: var(--ash); border-right: 0; }
+  .flow b.ask { border-color: var(--wait); color: var(--wait); box-shadow: 0 0 30px -10px var(--wait); border-radius: 999px; }
+  .flow b.done { border-color: var(--go); color: var(--go); border-radius: 999px; }
+  .flow b.fail { border-color: rgba(255,95,95,.6); color: var(--stop); }
+  .flow b.fail small { color: var(--ash); }
+  .caption { font-size: 13.5px; color: var(--smoke); margin: 0 0 8px; }
+  pre { margin: 24px 0; padding: 22px 24px; overflow-x: auto; font: 400 13.5px/1.7 var(--mono); color: var(--chalk); }
+  pre .c { color: var(--smoke); }
+  pre .k { color: #fff; font-weight: 500; }
+  .four { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 30px 0; border-top: 1px solid var(--edge); }
+  .four div { padding: 20px 22px 22px 0; border-bottom: 1px solid var(--edge); }
+  .four div + div { padding-left: 22px; border-left: 1px solid var(--edge); }
+  .four p { font-size: 14.5px; margin: 0; }
+  .steps { counter-reset: step; display: grid; gap: 0; margin: 28px 0; border-top: 1px solid var(--edge); }
+  .steps > div { counter-increment: step; display: grid; grid-template-columns: 56px minmax(0, 1fr) minmax(0, 1.25fr); gap: 20px; align-items: baseline; padding: 18px 0; border-bottom: 1px solid var(--edge); }
+  .steps > div::before { content: counter(step); font: 500 15px var(--mono); color: var(--smoke); }
+  .steps p { margin: 0; font-size: 15px; }
+  .steps code { white-space: nowrap; }
+  .rows { margin: 26px 0; border-top: 1px solid var(--edge); }
+  .rows > div { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; padding: 18px 0; border-bottom: 1px solid var(--edge); }
+  .rows h3 { margin: 0; }
+  .rows ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; color: var(--ash); font-size: 15px; }
+  .rows li { padding-left: 18px; position: relative; }
+  .rows li::before { content: ""; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--chalk); box-shadow: 0 0 8px rgba(255,255,255,.5); }
+  .rows li.next::before { background: transparent; border: 1px solid var(--smoke); box-shadow: none; }
+  .rows li.next { color: var(--smoke); }
+  .why { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; margin: 26px 0; }
+  .why div { padding: 22px 0; border-top: 1px solid var(--edge); }
+  .why p { margin: 0; font-size: 15.5px; }
+  .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 28px 0; }
+  .figures div { padding: 22px; }
+  .figures b { display: block; font-size: 44px; line-height: 1; letter-spacing: -.045em; font-weight: 500; }
+  .figures span { display: block; margin-top: 10px; font-size: 13.5px; color: var(--ash); }
+  .legend { display: flex; gap: 22px; font-size: 13.5px; color: var(--smoke); margin-top: 14px; }
+  .legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; background: var(--chalk); box-shadow: 0 0 8px rgba(255,255,255,.5); }
+  .legend i.next { background: transparent; border: 1px solid var(--smoke); box-shadow: none; }
+  @media (max-width: 980px) {
+    .frame { grid-template-columns: minmax(0, 1fr); }
+    nav { display: none; }
+    main { padding: 40px 20px 96px; }
+    .four, .figures, .why { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .four div + div { padding-left: 0; border-left: 0; }
+    .steps > div, .rows > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .steps > div::before { display: none; }
+    .arch { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .wire { display: none; }
+    .lane { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="frame">
+<nav>
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#f4f4f3"/><path d="M7 16h18" stroke="#8a8a89" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="16" r="3.4" fill="#080808"/><circle cx="16" cy="16" r="3.4" fill="#080808"/><circle cx="24" cy="16" r="3.4" fill="#f4f4f3" stroke="#080808" stroke-width="2"/></svg>
+    RAS
+  </div>
+  <a href="#what">What it is</a>
+  <a href="#use">Using it</a>
+  <a href="#built">How it is built</a>
+  <a href="#release">A release's life</a>
+  <a href="#machines">Machines</a>
+  <a href="#manifest">The manifest</a>
+  <a href="#does">What it does</a>
+  <a href="#why">Why it is good to use</a>
+  <a href="#proof">Proven so far</a>
+  <a href="#next">What comes next</a>
+  <div class="foot">Release Any System.<br>One Go binary: an API, an MCP endpoint, a command line and a screen.</div>
+</nav>
+<main>
+
+<section id="what">
+  <h1>Developers push. RAS does the rest, and writes down every step.</h1>
+  <p class="lead">RAS is a release engineering control plane a team runs itself. A repository says what its services are in one small file. From then on every push is checked, built, released stage by stage, watched, load tested, and rolled back by itself when it is worse than what ran before.</p>
+  <p>People, pipelines and AI agents all go through the same door, the same permission check and the same record. Nothing a team already has needs to move: not its code layout, not its Dockerfiles, not its machines.</p>
+  <div class="four">
+    <div><h3>Platform</h3><p>Where code runs: the stages, the machines behind them, and RAS's own record.</p></div>
+    <div><h3>Manifest</h3><p><code>ras.yaml</code> in the service's folder. It names no machine, no path on a host, no container flag.</p></div>
+    <div><h3>Version</h3><p>One build, pinned by its digest, together with what its manifest said at that commit.</p></div>
+    <div><h3>Release</h3><p>One version moving along the stages, each move an event in the ledger.</p></div>
+  </div>
+</section>
+
+<section id="use">
+  <h2>Three commands to set it up. After that, only <code>git push</code>.</h2>
+  <div class="steps">
+    <div><p><code>ras init</code></p><p>Once, on the machine that will be the RAS server. It writes the settings, makes the first person's token and starts the service.</p></div>
+    <div><p><code>ras host add</code> then <code>ras join</code></p><p>For each machine. A person asks for a one-time code; the machine makes its own token and joins. RAS only ever sees the token's hash.</p></div>
+    <div><p><code>ras attach</code></p><p>In a repository. With no manifest yet, RAS reads the Compose file or the Dockerfiles and opens a merge request with a drafted <code>ras.yaml</code> for each service, saying what it guessed and what it couldn't tell. Once merged, the project's pipeline is RAS's.</p></div>
+    <div><p><code>git push</code></p><p>Checks, build, hand-over, release. The pipeline holds no deploy credential: it proves who it is with a short-lived token the forge signs.</p></div>
+  </div>
+</section>
+
+<section id="built">
+  <h2>One binary. Everyone asks the same engine, and the engine writes it down before it is true.</h2>
+  <div class="panel diagram arch">
+    <div class="col">
+      <span class="head">Who asks</span>
+      <div class="box"><b>People</b><span>the command line and the screen</span></div>
+      <div class="box"><b>Pipelines</b><span><code>ras release</code>, vouched for by the forge</span></div>
+      <div class="box"><b>Agents</b><span>MCP tools, under a person's grant</span></div>
+    </div>
+    <div class="wire"><span>ask</span><i></i><span>hand over</span><i></i><span>ask</span><i></i></div>
+    <div class="col core">
+      <span class="head">RAS, one Go binary</span>
+      <div class="pair"><div class="box"><b>HTTP API</b></div><div class="box"><b>MCP endpoint</b></div></div>
+      <div class="box engine"><b>Engine</b><span>releases, stages, steps. It checks, records one event, and only then is it true.</span></div>
+      <div class="pair three"><div class="box"><b>Policy</b><span>who may do this?</span></div><div class="box"><b>Gates</b><span>is it healthy?</span></div><div class="box"><b>Ledger</b><span>hash-chained events</span></div></div>
+      <div class="box quiet"><b>News to the team's chat</b><span>started, waiting for approval, rolled back and why, live</span></div>
+    </div>
+    <div class="wire"><span>calls in, is told</span><i class="back"></i><span>states what should run</span><i></i><span>next</span><i class="dash"></i></div>
+    <div class="col">
+      <span class="head">Where code runs</span>
+      <div class="box"><b>Machines</b><span><code>ras agent</code> on each; secrets stay there</span></div>
+      <div class="box"><b>Cloudflare Workers</b><span>versions and traffic splits</span></div>
+      <div class="box next"><b>Kubernetes</b><span>a cluster joins like a machine</span></div>
+    </div>
+  </div>
+  <p class="caption">Everything drawn solid exists today. Kubernetes is designed and next.</p>
+  <p>The state of RAS is the replay of its ledger. A command checks, then appends one event; only applying an event changes state. A restart replays the events and carries on in the middle of a release.</p>
+  <div class="panel diagram"><pre class="mermaid">
+flowchart LR
+  S["Surfaces<br/>API, MCP, CLI, screen"] --> C["Core<br/>engine, gates, policy,<br/>ledger, manifest, plan"]
+  A["Adapters<br/>drivers, forges, chats"] --> C
+  W["cmd/ras<br/>wires them together"] -.-> S
+  W -.-> A
+  </pre></div>
+  <p class="caption">Imports point one way. Rules live in the core; a surface only translates, so the API, MCP and command line can't disagree. A new place to run code is one new adapter behind a port of one to three methods.</p>
+</section>
+
+<section id="release">
+  <h2>A release is a line through stages. Any step that fails takes it back.</h2>
+  <div class="panel diagram life">
+    <div class="lane"><span class="head">the pipeline</span><div class="flow"><b>git push</b><b>checks<small>lint and tests</small></b><b>build<small>image pinned by digest</small></b><b>hand over<small>the version and its manifest</small></b></div></div>
+    <div class="lane"><span class="head">staging</span><div class="flow"><b>migrate job</b><b>traffic 100%<small>hold and watch</small></b><b>load test<small>against the version before</small></b><b>smoke job</b></div></div>
+    <div class="lane gate"><span class="head"></span><div class="flow"><b class="ask">a person approves</b></div></div>
+    <div class="lane"><span class="head">production</span><div class="flow"><b>migrate job</b><b>10%<small>hold and watch</small></b><b>50%</b><b>100%</b><b class="done">live on every stage</b></div></div>
+    <div class="lane"><span class="head"></span><div class="flow"><b class="fail">a check, a job or the load test fails<small>every stage it touched goes back by itself, and why is recorded</small></b></div></div>
+  </div>
+  <p>Each stage's steps are done in order. A traffic step moves a share of requests to the new version and holds it there while RAS reads how it answers. A job is an image built with the service and run to its end: a migration before traffic, a test after. The load test is RAS itself driving requests at the new version and holding the result against the last version that passed.</p>
+  <p>A step is asked for under one name until it ends, so a crash or a timeout in the middle repeats nothing. Going back never reruns a job.</p>
+</section>
+
+<section id="machines">
+  <h2>Machines call in. RAS never reaches into one.</h2>
+  <div class="panel diagram"><pre class="mermaid">
+sequenceDiagram
+  participant A as ras agent, on the machine
+  participant R as RAS
+  participant D as Docker, on the machine
+  A->>R: this is what I run, and how it answers
+  R-->>A: this is what you should run
+  A->>D: pull the image by its digest
+  A->>D: start it with settings, and secrets kept on this machine
+  A->>A: ask its health page, look for the text it must show
+  A->>R: running, or rejected and why
+  Note over A,R: RAS holds no credential for a machine and opens no connection to one
+  </pre></div>
+  <p>Secrets are born on the machine and stay there, in files only root reads. A manifest names a secret; the machine fills it in, makes it when it is allowed to, or refuses the version and says where the value goes. A secret can sit inside a larger value, such as a database address, and is written in on the machine.</p>
+</section>
+
+<section id="manifest">
+  <h2>What a service is, in one file its team reviews like code.</h2>
+<pre class="panel"><span class="k">service</span>: cart
+<span class="k">build</span>:
+  dockerfile: src/Dockerfile          <span class="c"># anywhere in the repository; nothing has to move</span>
+<span class="k">checks</span>:
+  test: { image: golang:1.26, run: [go test ./...] }
+<span class="k">listens</span>:
+  port: 7070                          <span class="c"># inside its container; leave listens out for a worker</span>
+  health: /healthz
+  expect: Cart is ready               <span class="c"># a text that page must show</span>
+<span class="k">jobs</span>:
+  migrate: { dockerfile: Dockerfile.migrate, when: before }   <span class="c"># before the new version takes traffic</span>
+  smoke:   { dockerfile: Dockerfile.smoke, when: after }      <span class="c"># a test of it, once it has</span>
+  digest:  { dockerfile: Dockerfile.digest, every: 24h }      <span class="c"># on a schedule, against the live version</span>
+<span class="k">trial</span>: { rate: 50, for: 30s, on: [staging] }   <span class="c"># load test every new version, held against the one before</span>
+<span class="k">settings</span>:
+  LOG_LEVEL: info
+  CATALOG_ADDR: { from: catalog }                             <span class="c"># another service's address; the platform knows it</span>
+  PAYMENT_KEY: { secret: payment-key }                        <span class="c"># a person puts it on the machine</span>
+  DATABASE_URL: { secret: db-password, generate: true, as: "postgres://cart:{secret}@db/cart" }
+<span class="k">needs</span>: [cart-db]                      <span class="c"># live on a stage before this starts there</span>
+<span class="k">release</span>: on-request                  <span class="c"># built and checked on every push; goes out when someone asks</span></pre>
+  <p>A key RAS doesn't know is an error that names the key. A service that is only an image someone else made says <code>image:</code> in place of <code>build:</code>, and may say <code>command:</code>, <code>data:</code> (a folder that outlives every release) and <code>alias:</code> (the name its neighbours already use for it, such as <code>db</code>).</p>
+</section>
+
+<section id="does">
+  <h2>What RAS does today, and what is next.</h2>
+  <div class="legend"><span><i></i>built and tested</span><span><i class="next"></i>designed or planned</span></div>
+  <div class="rows">
+    <div><h3>Describe</h3><ul>
+      <li>A manifest per service, read strictly; a repository of many services, each in its own folder</li>
+      <li>Drafts written for you from a Compose file or from Dockerfiles, with every guess explained and every gap asked about</li>
+      <li>Checks drafted from the code: Python, Node, Go, Java and .NET</li>
+    </ul></div>
+    <div><h3>Build</h3><ul>
+      <li>One pipeline served by RAS for every attached GitLab project; each run builds only the services that changed since RAS last took a build of them</li>
+      <li>Images pinned by digest; a ready-made image pinned the same way</li>
+      <li>Pipelines hold no RAS token: the forge signs who they are</li>
+      <li class="next">GitHub as a forge</li>
+    </ul></div>
+    <div><h3>Release</h3><ul>
+      <li>Stages with traffic steps, holds and checks on error rate and latency against the version before</li>
+      <li>Jobs before and after a stage's traffic, on the stages they belong on</li>
+      <li>A load test of every new version, rolled back when it fails or is slower than the last one</li>
+      <li>Approval by a person before a stage; release on push or on request</li>
+      <li>Rollback by itself, stage by stage, with the reason recorded; pause, resume and roll back by hand</li>
+      <li>Start order across services: a stage waits until what the service needs is live there</li>
+      <li>Rehearsal of a release against pretend targets, and drills that release a deliberately broken build to prove the checks catch it</li>
+    </ul></div>
+    <div><h3>Run</h3><ul>
+      <li>Web services, workers with no port, ready-made images, services that keep data, scheduled jobs</li>
+      <li>Settings as values, addresses of other services, and secrets that never leave the machine</li>
+      <li>A network of its own for each repository's services on a machine, so names such as <code>db</code> reach the right one</li>
+      <li>Machines and VMs through an agent; Cloudflare Workers</li>
+      <li class="next">Kubernetes: a cluster joins the way a machine does, so k3s, EKS, GKE and AKS are the same</li>
+      <li class="next">A router on each machine: no gap when a version switches, and every service reachable from every machine</li>
+      <li class="next">ECS, and a team's own infrastructure change as a step with approval</li>
+    </ul></div>
+    <div><h3>Operate</h3><ul>
+      <li>A screen in the binary: what is moving, what runs where, every release with its numbers charted, machines, agents, the ledger</li>
+      <li>A command line for people and pipelines; an HTTP API; an MCP endpoint for agents</li>
+      <li>News to a team's chat: started, waiting for approval, rolled back and why, live</li>
+      <li>Health of every service against the promise it made, with its error budget</li>
+      <li class="next">Sign-in with the forge in place of a pasted token</li>
+      <li class="next">Judging on a team's own metrics, not only probes</li>
+    </ul></div>
+    <div><h3>Trust</h3><ul>
+      <li>Every change is one event in a hash-chained ledger, with who did it; a refused request is recorded too</li>
+      <li>Deny by default: people may act, pipelines may only hand over builds, agents may do only what a live grant names and must say why</li>
+      <li>An agent can never approve, end a wait, add a machine or change a grant</li>
+      <li>RAS holds no credential for a machine; machines and pipelines make their own tokens and RAS keeps only hashes</li>
+      <li class="next">Backup and a second server that can take over</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="why">
+  <h2>Why it is good to use.</h2>
+  <div class="why">
+    <div><h3>It speaks in sentences</h3><p>Every release has one sentence that says where it is and why: "Holding production at 10% for 0:13 more. Then 50%." The screen, the command line, the chat and an agent all read the same one.</p></div>
+    <div><h3>It never guesses in a pipeline</h3><p>RAS drafts a manifest once, tells you what it guessed, and from then on follows only what your repository holds. What it can't tell, it asks.</p></div>
+    <div><h3>Nothing of yours has to move</h3><p>A Dockerfile can be anywhere. A Compose file is read as it is. The names your code already uses for its neighbours keep working.</p></div>
+    <div><h3>Going back is the default</h3><p>A version that fails a check, a job or a load test is taken back by itself, and the stages it never reached are never touched.</p></div>
+    <div><h3>Agents are first-class and on a leash</h3><p>An agent uses the same engine as a person, under a grant a person gave for named services and a set time. Everything it does, and everything it was refused, is in the ledger.</p></div>
+    <div><h3>The record can't be edited quietly</h3><p>Each event carries the hash of the one before. One command checks the whole chain, and the screen shows the result on every page.</p></div>
+    <div><h3>It is one binary</h3><p>Server, command line, machine agent and screen are the same file, with one dependency. It runs on a network with no way out.</p></div>
+    <div><h3>It stays out of the way of traffic</h3><p>RAS states what should run and where. If RAS is down, nothing that runs is affected; releases simply wait.</p></div>
+  </div>
+</section>
+
+<section id="proof">
+  <h2>Proven on real machines, with real projects.</h2>
+  <div class="figures">
+    <div class="panel"><b>24</b><span>services live across three stages</span></div>
+    <div class="panel"><b>57</b><span>releases, 10 of them stopped and taken back</span></div>
+    <div class="panel"><b>735</b><span>events in a ledger whose chain checks out</span></div>
+    <div class="panel"><b>243</b><span>tests, run with the race detector</span></div>
+  </div>
+  <div class="rows">
+    <div><h3>An eleven-service shop</h3><ul><li>Google's Online Boutique, five languages, attached in one step and released through staging, canary and two production machines; a checkout completes end to end</li></ul></div>
+    <div><h3>A voting app</h3><ul><li>A web page, a worker with no port, a database and a cache, reaching each other by the names their code already uses; votes cast through the page are counted by the worker</li></ul></div>
+    <div><h3>A first adopter's service</h3><ul><li>A real service with its cache, its bridge and four machine-made secrets, released on request by an agent under a one-hour grant, with nothing of the service changed but three small files</li></ul></div>
+    <div><h3>A feed reader</h3><ul><li>Miniflux built from source: a migration before traffic, a database that keeps its data, a password shared inside a database address, a cleanup job every five minutes and a load test in every release</li></ul></div>
+  </div>
+</section>
+
+<section id="next">
+  <h2>What comes next, in order.</h2>
+  <div class="steps">
+    <div><p>Kubernetes</p><p>An agent inside the cluster calls in to RAS, so RAS holds no cluster credential and every kind of cluster is the same. A lab cluster is ready for it.</p></div>
+    <div><p>The router</p><p>A small proxy beside the agent on each machine owns the service ports: a switch with no gap, a real canary on one machine, and every service reachable from every machine.</p></div>
+    <div><p>More places and forges</p><p>ECS, a team's infrastructure change as a step with approval, and GitHub.</p></div>
+    <div><p>Running RAS itself</p><p>Sign-in with the forge, backup and a second server, upgrades with no hand work.</p></div>
+    <div><p>The screen, then the film</p><p>A further pass on the screen, a two-minute film of RAS at work, and a landing page.</p></div>
+  </div>
+</section>
+
+</main>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+<script>
+  mermaid.initialize({
+    startOnLoad: true, theme: "base", securityLevel: "strict",
+    flowchart: { curve: "basis", nodeSpacing: 34, rankSpacing: 46, htmlLabels: true, padding: 14 },
+    sequence: { actorMargin: 90, messageMargin: 34, mirrorActors: false },
+    themeVariables: {
+      darkMode: true, background: "#0f0f0f", fontFamily: "Geist, system-ui, sans-serif", fontSize: "14px",
+      primaryColor: "#171717", primaryBorderColor: "#4a4a49", primaryTextColor: "#f4f4f3",
+      secondaryColor: "#101010", tertiaryColor: "#0c0c0c", lineColor: "#8a8a89", textColor: "#a1a1a0",
+      clusterBkg: "#0b0b0b", clusterBorder: "#2c2c2b", edgeLabelBackground: "#0f0f0f", titleColor: "#a1a1a0",
+      actorBkg: "#171717", actorBorder: "#4a4a49", actorTextColor: "#f4f4f3", actorLineColor: "#3a3a39",
+      signalColor: "#a1a1a0", signalTextColor: "#f4f4f3", noteBkgColor: "#141414", noteBorderColor: "#3a3a39", noteTextColor: "#a1a1a0",
+    },
+  });
+</script>
+</body>
+</html>

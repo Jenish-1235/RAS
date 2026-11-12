@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { Check, Gauge, Hand, Minus, X } from "lucide-react";
 import { call, go, type Release, type Stage } from "../lib/api";
 import { mood, moodWord, short, span } from "../lib/format";
-import { Button, cx, Field, Modal, StateChip, Tip, tone } from "./ui";
+import { Button, cx, Field, Modal, StateChip, Tip } from "./ui";
 import { Ring } from "./charts";
 
 // Track is a release in one line: a stretch for each stage, a tick for
 // each step, and the release wherever its current step is.
 export function Track({ release, stretch = 64 }: { release: Release; stretch?: number }) {
-  const feel = mood(release), color = tone[feel];
+  const feel = mood(release);
   const top = 8, left = 6, width = left * 2 + release.stages.length * stretch;
   const asking = feel === "waiting" && release.status === "progressing" ? release.stages.findIndex((st) => st.status === "pending") : -1;
   return (
@@ -22,7 +22,7 @@ export function Track({ release, stretch = 64 }: { release: Release; stretch?: n
         if (stage.status === "completed") reached = to;
         else steps.forEach((s, j) => { if (s.state === "done" || s.state === "now") reached = at(j); });
         const failed = steps.findIndex((s) => s.state === "failed");
-        const lit = feel === "stopped" || feel === "past" ? "rgba(255,255,255,0.28)" : color === "#ffffff" ? "#fff" : feel === "waiting" ? "#fff" : "#fff";
+        const lit = feel === "stopped" || feel === "past" ? "rgba(255,255,255,0.28)" : "#fff";
         return (
           <g key={i}>
             <line x1={from} x2={to} y1={top} y2={top} stroke="rgba(255,255,255,0.12)" strokeWidth="2" strokeLinecap="round" />

@@ -1,15 +1,13 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, GitBranch, Search } from "lucide-react";
 import { type Check, type Service, type State } from "../lib/api";
-import { ago, list, plural, short, span, took } from "../lib/format";
+import { ago, byHand, list, plural, projectOf, short, span, took } from "../lib/format";
 import { cx, Empty, Field, Figure, Light, Panel, PanelHead, Tip } from "../components/ui";
 import { Bars, Lines, Ring, type Series } from "../components/charts";
 import { ReleaseIt, ReleaseRow } from "../components/flight";
 
 const healthMood = (s: Service) => (!s.health || s.health.state === "quiet" ? "past" : s.health.state === "healthy" ? "live" : s.health.state === "burning" ? "waiting" : "stopped");
 
-const byHand = "set up by hand";
-const projectOf = (s: Service) => s.origin?.path || byHand;
 const link = (within: string, on: string) => `#/services${within || on ? "?" : ""}${new URLSearchParams({ ...(within && { in: within }), ...(on && { on }) })}`;
 
 // Services is the system as its teams made it. The first view is the

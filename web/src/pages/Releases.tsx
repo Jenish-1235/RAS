@@ -1,12 +1,11 @@
 import { ArrowLeft, ArrowUpRight, GitBranch } from "lucide-react";
 import { useEvents, type Release, type State } from "../lib/api";
-import { ago, clock, day, mood, moodWord, plural, short, span, took } from "../lib/format";
+import { ago, byHand, clock, day, eventMood, mood, moodWord, plural, projectOf, short, span, took } from "../lib/format";
 import { cx, Empty, Figure, Light, Panel, PanelHead, StateChip, Tip } from "../components/ui";
 import { Bars, Lines, type Series } from "../components/charts";
 import { Acts, Flight, ReleaseRow } from "../components/flight";
 
 const DAY = 86400e3;
-const byHand = "set up by hand";
 // how says in a few words how a release ended, or where it is.
 const how = (r: Release) => (r.status === "completed" ? `went live in ${span(took(r))}` : r.status === "superseded" ? "replaced by a newer one" : !r.finishedAt ? r.explanation.brief || r.explanation.sentence : (r.explanation.brief || r.explanation.sentence).split(". ")[0].replace(/\.$/, ""));
 const markColor = (r: Release) => ({ moving: "#fff", waiting: "var(--color-wait)", live: "rgba(255,255,255,0.85)", stopped: "var(--color-stop)", past: "rgba(255,255,255,0.22)" }[mood(r)]);
@@ -28,14 +27,14 @@ function wavesOf(releases: Release[]) {
 // with its releases along time. What is under way sits on top.
 export function Releases({ state, refresh, within }: { state: State; refresh: () => void; within: string }) {
   const at = Date.parse(state.at);
-  const projectOf = (name: string) => state.services.find((s) => s.name === name)?.origin?.path || byHand;
-  const mine = state.releases.filter((r) => !within || projectOf(r.service) === within);
+  const projectNamed = (name: string) => projectOf(state.services.find((s) => s.name === name));
+  const mine = state.releases.filter((r) => !within || projectNamed(r.service) === within);
   const under = mine.filter((r) => !r.finishedAt);
   const n = (status: string) => mine.filter((r) => r.status === status).length;
   const days = Array.from({ length: 14 }, (_, i) => new Date(at - (13 - i) * DAY).toDateString());
   const count = (i: number, status: string) => mine.filter((r) => new Date(r.startedAt).toDateString() === days[i] && r.status === status).length;
   const bars = days.map((d, i) => ({ label: day(new Date(d).toISOString()), parts: [{ value: count(i, "completed"), color: "#f4f4f3", name: "went live" }, { value: count(i, "rolled-back"), color: "var(--color-stop)", name: "taken back" }] }));
-  const projects = [...new Set(state.services.map((s) => projectOf(s.name)))];
+  const projects = [...new Set(state.services.map((s) => projectNamed(s.name)))];
   return (
     <div className="grid gap-9">
       {within && <a href="#/releases" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Projects</a>}
@@ -56,7 +55,7 @@ export function Releases({ state, refresh, within }: { state: State; refresh: ()
 
       {within ? <Lanes state={state} releases={mine} at={at} /> : (
         <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(330px,1fr))]">
-          {projects.map((project) => <ProjectReleases key={project} project={project} releases={state.releases.filter((r) => projectOf(r.service) === project)} at={at} />)}
+          {projects.map((project) => <ProjectReleases key={project} project={project} releases={state.releases.filter((r) => projectNamed(r.service) === project)} at={at} />)}
         </div>
       )}
     </div>
@@ -122,7 +121,6 @@ function Lanes({ state, releases, at }: { state: State; releases: Release[]; at:
   );
 }
 
-const eventMood = (type: string) => (type.includes("failed") || type === "action.denied" || type.includes("rollback") || type.includes("rolled_back") || type === "stage.reverted" ? "stopped" : type === "release.completed" ? "live" : type === "gate.waiting" || type === "release.paused" ? "waiting" : "past");
 
 export function ReleasePage({ state, id, refresh }: { state: State; id: string; refresh: () => void }) {
   const r = state.releases.find((x) => x.id === id);

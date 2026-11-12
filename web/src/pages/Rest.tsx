@@ -2,12 +2,11 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, Copy, Link2, Plus, Search } from "lucide-react";
 import { call, useEvents, useVerified, type Agent, type Event, type State, type Target } from "../lib/api";
-import { clock, day, digest, list, plural, span } from "../lib/format";
+import { clock, day, digest, eventMood, list, plural, projectOf, span } from "../lib/format";
 import { Button, cx, Empty, Field, Figure, Light, Modal, Panel, PanelHead, Tip } from "../components/ui";
 
 // ---- targets ----
 
-const byHand = "set up by hand";
 const kindWords: Record<string, string> = { hosts: "machines", "cloudflare-workers": "Cloudflare Workers", simulator: "a pretend platform" };
 
 // Targets is where code runs: each group of machines, and each platform
@@ -71,11 +70,11 @@ function TargetPage({ state, target }: { state: State; target: Target }) {
   const [problem, setProblem] = useState("");
   const hosts = target.hosts || [], stages = stagesOf(state, target.name), made = target.kind === "hosts";
   const online = hosts.filter((h) => h.online).length;
-  const projectOf = (name: string) => state.services.find((s) => s.name === name)?.origin?.path || byHand;
+  const projectNamed = (name: string) => projectOf(state.services.find((s) => s.name === name));
   const command = invite ? `curl -fsSL ${location.origin}/join.sh | sudo sh -s -- ${invite.code}` : "";
   const grouped = (names: string[]) => {
     const groups = new Map<string, string[]>();
-    for (const name of names) groups.set(projectOf(name), [...(groups.get(projectOf(name)) || []), name]);
+    for (const name of names) groups.set(projectNamed(name), [...(groups.get(projectNamed(name)) || []), name]);
     return [...groups];
   };
   return (
@@ -276,7 +275,7 @@ function Record({ events, title, names, find }: { events: Event[] | null; title:
       {!events ? <Empty>Reading the ledger…</Empty> : shown.length === 0 ? <Empty>{typed ? "Nothing matches that." : "Nothing yet."}</Empty> : shown.map((e) => {
         const date = day(e.at), first = date !== last;
         last = date;
-        const bad = e.type === "action.denied" || e.type.includes("failed");
+        const bad = eventMood(e.type) === "stopped";
         return (
           <div key={e.seq}>
             {first && <div className="px-5 pt-4 pb-1.5 label">{date}</div>}

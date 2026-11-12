@@ -3,22 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Step = { weight?: number; run?: string; holdSeconds?: number };
-export type StepView = { weight?: number; run?: string; state: "done" | "now" | "next" | "failed" | "stopped" | "skipped"; endedAt?: string; seconds?: number };
+export type StepView = { weight?: number; run?: string; state: "done" | "now" | "next" | "failed" | "stopped" | "skipped"; seconds?: number };
 // noLimit: the check only compares, and there was nothing to compare with.
 export type Result = { metric: string; stable: number | null; candidate: number; limit: number; noLimit?: boolean; pass: boolean };
 export type Check = { metric: string; max?: number; maxIncreasePercent?: number };
 export type StageSpec = { name: string; target: string; steps: Step[]; checks?: Check[]; approval?: boolean; soakSeconds?: number };
-export type Stage = StageSpec & { status: "pending" | "progressing" | "completed" | "rolled-back" | "halted"; step: number; since?: string; startedAt?: string; completedAt?: string; approvedBy?: string; results?: Result[]; trial?: TrialRun };
+export type Stage = StageSpec & { status: "pending" | "progressing" | "completed" | "rolled-back" | "halted"; step: number; since?: string; startedAt?: string; approvedBy?: string; results?: Result[]; trial?: TrialRun };
 export type Measure = { requests: number; errorRate: number; p50: number; p95: number; p99: number };
 export type TrialRun = { release: string; tag: string; stage: string; at: string; passed: boolean; measure: Measure; before?: Measure };
 export type Health = { at: string; windowHours: number; requests: number; availability: number; p95: number; budgetLeft?: number; state: "healthy" | "burning" | "spent" | "quiet"; sentence: string };
-export type Service = { name: string; owner?: string; releaseOn: string; path: StageSpec[]; origin?: { id: string; path: string }; port?: number; live: string[]; latest?: string; commit?: string; waiting?: string; active?: string; health?: Health; slo?: { availability: number; windowDays: number }; proof?: { at: string; release: string; caught: boolean }; trials?: TrialRun[] };
+export type Service = { name: string; path: StageSpec[]; origin?: { id: string; path: string }; port?: number; live: string[]; latest?: string; commit?: string; waiting?: string; active?: string; health?: Health; proof?: { at: string; release: string; caught: boolean }; trials?: TrialRun[] };
 export type Reading = { at: string; stage: number; weight: number; results: Result[] };
 export type Release = {
   id: string; service: string; status: "progressing" | "paused" | "rolling-back" | "rolled-back" | "completed" | "superseded";
   version: { tag: string; commit?: string; ref?: string; pushedAt: string; pushedBy: string };
   startedBy: string; startedAt: string; finishedAt?: string; stages: Stage[]; steps: StepView[][];
-  explanation: { sentence: string; brief?: string; needs?: string; nextAt?: string }; actions: string[]; reading?: Result[]; trend?: Reading[];
+  explanation: { sentence: string; brief?: string; needs?: string; nextAt?: string }; actions: string[]; trend?: Reading[];
 };
 export type Host = { id: string; online: boolean; services?: Record<string, { version: string; state: string; detail?: string }> };
 export type Target = { name: string; kind: string; hosts?: Host[] };

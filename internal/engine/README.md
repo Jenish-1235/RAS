@@ -8,7 +8,7 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - `Version`: one immutable build, held by RAS (`Artifact`) or named by the target (`Ref`, `Refs`). `Parts` is what else was built with it, by name, such as a migration's image.
 - `Release`, `Stage`: one version moving along a path. The stage specs are copied into the release when it starts.
 - Commands: `PushVersion`, `Adopt`, `StartRelease`, `Drill`, `Approve`, `Pause`, `Resume`, `Rollback`, `SkipWait`, `Review`, `Retire`, `Attach`, `Invite`, `Join`, `Grant`, `Revoke`.
-- `Tick` moves releases. `Observe` measures services against their `Objective`. `Reassert` tells targets their split again after a start.
+- `Tick` moves releases. `Observe` measures services against their `Objective`. `Reassert` tells targets their split again after a start: what is live, and what each stage under way runs, a first deploy included.
 - Reads: `Snapshot` (a `View`, now or at a past moment), `Events`, `Ledger`, `VerifyLedger`, `Format`, `Rehearse`. A service in a `View` carries the commit its newest version was built from, which is what a pipeline measures the next push against.
 - `Explanation`: the one sentence about a release that every surface shows. `News` lists the events people are told as they happen (a release started, waiting for approval, paused, rolling back, rolled back, completed), after a given one; `Recorded` is the last event's number.
 - `Error` with a `Kind` (`Invalid`, `Denied`, `NotFound`): a refusal each surface maps to its own answer.
@@ -38,7 +38,7 @@ Owns releases: a service's path, the state of each release, and the rules for mo
 - Starting a release supersedes any release of the same service that is progressing or paused. A new stage waits while the service has a rollback under way.
 - A stage with nothing live goes straight to 100%: `apply` drops every traffic step but the last and keeps its jobs.
 - A step is first judged after a quarter of its hold. A failed check rolls back only when the new version served `MinRequests` (50 when unset). Too little traffic or an unreadable meter keeps the step holding.
-- `SkipWait` ends a soak or hold early. A failing check still rolls back, but a skipped hold passes with too little traffic to judge.
+- `SkipWait` ends a soak or hold early. A failing check still rolls back, and a skipped hold passes with too little traffic to judge, but never while its numbers can't be read.
 - `Apply` answers decide the move: `*driver.Pending` waits up to `applyTimeout` and then pauses, `*driver.Rejected` rolls back, any other error pauses after `maxApplyFailures` in a row. A rollback retries on every tick and never pauses.
 - A drill is refused while a release of the service is under way. One that passes every check is rolled back and recorded as `Proof{Caught: false}`; one a person stops, or that a push replaces, records no proof.
 - A release that is not a drill and starts while the service's error budget is `Spent` gets an approval on every stage. The reason is recorded in `Release.Guard`. A release that stands ready before a stage that needs approval records `gate.waiting` once, so people can be told and the wait measured.

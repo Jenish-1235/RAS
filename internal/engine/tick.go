@@ -187,6 +187,9 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 		}
 		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, ByCheck: true}) == nil
 	}
+	if len(st.Checks) > 0 && len(results) == 0 {
+		return false // its numbers couldn't be read, and a step never passes unjudged, a wait ended early or not
+	}
 	if elapsed < step.hold() && !st.HoldSkipped {
 		return false
 	}

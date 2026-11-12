@@ -312,6 +312,7 @@ func (e *Engine) Resume(actor policy.Actor, id, reason string, now time.Time) er
 		return invalid("%s isn't paused.", id)
 	}
 	e.failures[id] = 0
+	delete(e.applying, id) // a target that was still getting there is given its full time again
 	return e.emit(now, evResumed, actor.ID, r.Service, id, sentence(fmt.Sprintf("Resumed by %s", actor.Name), reason), payload{})
 }
 

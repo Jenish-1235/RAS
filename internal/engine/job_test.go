@@ -2,12 +2,14 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jenish-1235/ras/internal/engine"
+	"github.com/Jenish-1235/ras/internal/gates"
 	"github.com/Jenish-1235/ras/internal/ledger"
 	"github.com/Jenish-1235/ras/internal/policy"
 	"github.com/Jenish-1235/ras/pkg/driver"
@@ -497,5 +499,74 @@ func TestATargetChangedUnderAReleasePausesItAndStopsNothing(t *testing.T) {
 	view, _ := after.Snapshot(you, now.Add(time.Minute), nil)
 	if r := view.Releases[0]; r.Status != engine.Paused {
 		t.Fatalf("the release is %s, want it paused for a person", r.Status)
+	}
+}
+
+// unread is a meter that can't be read.
+type unread struct{}
+
+func (unread) Sample(context.Context, driver.Workload, string, time.Duration) (driver.Sample, error) {
+	return driver.Sample{}, errors.New("the metrics store is down")
+}
+
+func TestAWaitEndedEarlyNeverPassesAStepItsNumbersCantJudge(t *testing.T) {
+	ctx, now := context.Background(), start
+	e, err := engine.New(engine.Config{
+		Services: []engine.Service{{Name: "api", ReleaseOn: "push", Path: []engine.StageSpec{{Name: "production", Target: "vms", Steps: []engine.Step{toFull},
+			Checks: []gates.Check{{Metric: gates.ErrorRate, Max: 1}}}}}},
+		Actors: []policy.Actor{you, ci}, Ledger: ledger.Memory(),
+		Drivers: map[string]driver.Driver{"vms": &scripted{}}, Meters: map[string]driver.Meter{"vms": unread{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Adopt(you, engine.Version{Service: "api", Tag: "1.0.0", Ref: "old"}, now); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.PushVersion(ctx, ci, engine.Version{Service: "api", Tag: "1.1.0", Ref: "new"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Tick(ctx, now)
+	if err := e.SkipWait(you, r.ID, "we are in a hurry", now); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		e.Tick(ctx, now.Add(time.Duration(i+1)*time.Minute))
+	}
+	view, _ := e.Snapshot(you, now.Add(4*time.Minute), nil)
+	if st := view.Releases[0].Stages[0]; st.Status == engine.StageCompleted {
+		t.Fatal("production passed with no number read")
+	}
+}
+
+func TestARestartDuringAFirstDeployTellsTheTargetAgain(t *testing.T) {
+	ctx, now := context.Background(), start
+	log := ledger.Memory()
+	config := func(target driver.Driver) engine.Config {
+		return engine.Config{
+			Services: []engine.Service{{Name: "api", ReleaseOn: "push", Path: []engine.StageSpec{{Name: "production", Target: "vms", Steps: []engine.Step{toFull}}}}},
+			Actors:   []policy.Actor{you, ci}, Ledger: log, Drivers: map[string]driver.Driver{"vms": target},
+		}
+	}
+	before, err := engine.New(config(&scripted{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := before.PushVersion(ctx, ci, engine.Version{Service: "api", Tag: "1.0.0", Ref: "first"}, now); err != nil {
+		t.Fatal(err)
+	}
+	before.Tick(ctx, now) // the whole of production runs it, and holds
+	// RAS starts again; the target remembers nothing.
+	forgetful := &scripted{}
+	after, err := engine.New(config(forgetful))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := after.Reassert(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(forgetful.applied) == 0 || forgetful.applied[0].Stable != "first" {
+		t.Fatalf("after the restart the target was told %+v, want the version being deployed", forgetful.applied)
 	}
 }

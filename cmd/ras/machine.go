@@ -213,10 +213,17 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 	if err := machine.write("etc/ras/ras.json", 0o644, string(written)+"\n"); err != nil {
 		return err
 	}
-	if err := machine.offer(); err != nil {
-		return err
+	// The token is shown only once RAS runs. Until then the settings that
+	// hold its hash are taken away again on a failure, so init can be run
+	// again: left there, they would lock out the one person who may act.
+	err = machine.offer()
+	if err == nil {
+		err = machine.start(ctx, "ras.service", strings.ReplaceAll(serverUnit, "{program}", machine.program))
 	}
-	if err := machine.start(ctx, "ras.service", strings.ReplaceAll(serverUnit, "{program}", machine.program)); err != nil {
+	if err != nil {
+		if gone := os.Remove(filepath.Join(machine.root, "etc/ras/ras.json")); gone != nil {
+			return fmt.Errorf("%w; and /etc/ras/ras.json couldn't be taken away (%v): remove it before running ras init again", err, gone)
+		}
 		return err
 	}
 

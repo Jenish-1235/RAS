@@ -15,8 +15,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jenish-1235/ras/forges/gitlab"
+	"github.com/Jenish-1235/ras/internal/config"
 	"github.com/Jenish-1235/ras/internal/engine"
 	"github.com/Jenish-1235/ras/internal/policy"
 )
@@ -612,5 +614,24 @@ func TestAttachSaysWhenThereIsNothingToAttachAndWhichTokenItNeeds(t *testing.T) 
 	t.Setenv("GITLAB_TOKEN", "")
 	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "never sent to RAS") {
 		t.Fatalf("got %v, want to be told which token is needed and where it goes", err)
+	}
+}
+
+func TestWaitingForAReleaseEndsWhenItWaitsForAPerson(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		waiting := engine.ReleaseView{Release: engine.Release{ID: "r-0007", Status: engine.Progressing},
+			Explanation: engine.Explanation{Sentence: "Ready for production. Waiting for a person to approve.", Needs: "approval"}}
+		_ = json.NewEncoder(w).Encode(engine.View{Releases: []engine.ReleaseView{waiting}})
+	}))
+	defer server.Close()
+	var out bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := client{Client: config.Client{URL: server.URL, Token: "t"}, out: &out}
+	if err := c.follow(ctx, "r-0007"); err != nil {
+		t.Fatalf("got %v, want the pipeline's part done while a person is asked", err)
+	}
+	if !strings.Contains(out.String(), "goes on when a person approves") {
+		t.Fatalf("said %q", out.String())
 	}
 }

@@ -286,6 +286,12 @@ func (c client) follow(ctx context.Context, id string) error {
 				// A pipeline can't resume it, so waiting would only hold a runner.
 				return fmt.Errorf("release %s is paused and needs a person: `ras status` says why", id)
 			}
+			// A release that waits for a person to approve is going as it
+			// should; holding the pipeline until then would only turn it red.
+			if r.Explanation.Needs == "approval" {
+				fmt.Fprintf(c.out, "  It goes on when a person approves. The pipeline's part is done.\n")
+				return nil
+			}
 		}
 		select {
 		case <-ctx.Done():

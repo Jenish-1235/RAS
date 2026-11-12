@@ -66,8 +66,23 @@ func (w Webhook) Post(ctx context.Context, text, link, label string) error {
 	}
 	defer res.Body.Close()
 	said, _ := io.ReadAll(io.LimitReader(res.Body, 256))
-	if res.StatusCode/100 != 2 {
-		return fmt.Errorf("tell the chat: it answered %d: %s", res.StatusCode, strings.TrimSpace(string(said)))
+	switch status := res.StatusCode; {
+	case status/100 == 2:
+		return nil
+	case status/100 == 4 && status != http.StatusTooManyRequests && status != http.StatusRequestTimeout:
+		return &Refused{Status: status, Said: strings.TrimSpace(string(said))}
 	}
-	return nil
+	return fmt.Errorf("tell the chat: it answered %d: %s", res.StatusCode, strings.TrimSpace(string(said)))
+}
+
+// Refused is the chat saying it will never take this message, as it is:
+// sent again, it would be refused again. A chat that is busy or down is
+// not refusing.
+type Refused struct {
+	Status int
+	Said   string
+}
+
+func (r *Refused) Error() string {
+	return fmt.Sprintf("tell the chat: it refused the message with %d: %s", r.Status, r.Said)
 }

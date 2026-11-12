@@ -72,4 +72,13 @@ func TestTheChatIsToldTheNewsInOrderAndAgainAfterAFailure(t *testing.T) {
 	if late := announce(ctx, e, webhook, "", 0, now.Add(2*time.Hour), logger); late != told || len(posted) != 2 {
 		t.Fatalf("posted %q for news that was two hours old", posted)
 	}
+	// A message the chat refuses for good is passed over: the news after
+	// it is still told.
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		http.Error(w, "invalid_payload", http.StatusBadRequest)
+	}))
+	defer refusing.Close()
+	if past := announce(ctx, e, slack.Webhook{URL: refusing.URL}, "", 0, now, logger); past != told {
+		t.Fatalf("told up to %d, want past every message the chat refused, to %d", past, told)
+	}
 }

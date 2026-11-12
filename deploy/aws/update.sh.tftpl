@@ -21,8 +21,13 @@ chmod 755 /usr/local/share/ras/cli/ras-*
 # The token goes into a file only root can read. systemd reads it before it
 # drops to the ras user, so the service gets the variable and nothing else can.
 umask 077
-printf 'CLOUDFLARE_API_TOKEN=%s\n' "$(aws ssm get-parameter --name "${parameter}" --with-decryption --region "${region}" --query Parameter.Value --output text)" > /etc/ras/env
+# A token that can't be read stops the update and leaves the running RAS and
+# its settings as they are: written empty, it would stop RAS from starting.
+token=$(aws ssm get-parameter --name "${parameter}" --with-decryption --region "${region}" --query Parameter.Value --output text)
+[ -n "$token" ] || { echo "the Cloudflare token couldn't be read; nothing was changed" >&2; exit 1; }
+printf 'CLOUDFLARE_API_TOKEN=%s\n' "$token" > /etc/ras/env.new
 # What a person put on this machine by hand, such as a chat's webhook, is
 # kept across updates: it is in no bucket and no parameter.
-if [ -f /etc/ras/extra.env ]; then cat /etc/ras/extra.env >> /etc/ras/env; fi
+if [ -f /etc/ras/extra.env ]; then cat /etc/ras/extra.env >> /etc/ras/env.new; fi
+mv /etc/ras/env.new /etc/ras/env
 systemctl restart ras

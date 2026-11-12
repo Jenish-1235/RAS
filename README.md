@@ -286,7 +286,7 @@ Point an MCP client at `https://your-ras/mcp` with the agent's token. An agent w
 | `release-reviewer` | a release waits for approval and a second opinion is wanted |
 | `explain-a-rollback` | a release was taken back and someone asks what happened |
 
-An agent does only what a person's grant names, on the services it names, until it expires, and always says why: start a release, pause, resume, roll back, run a drill, review, or attach a repository's services. It can never approve, end a wait early, add a machine or change a grant. Every request, allowed or refused, is in the ledger.
+An agent does only what a person's grant names, on the services it names, until it expires or, for a grant made permanent, until a person takes it back, and always says why: start a release, pause, resume, roll back, run a drill, review, or attach a repository's services. It can never approve, end a wait early, add a machine or change a grant. Every request, allowed or refused, is in the ledger.
 
 ## How it's built
 

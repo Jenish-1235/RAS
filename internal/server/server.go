@@ -368,20 +368,25 @@ func (s *Server) grant(r *http.Request, actor policy.Actor) (any, error) {
 		Services []string
 		Actions  []policy.Action
 		Hours    int
+		// Permanent makes it last until a person takes it back. It has to
+		// be said: leaving the hours out is a mistake, not a wish.
+		Permanent bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if in.Hours < 1 || in.Hours > 24*90 {
-		return nil, &engine.Error{Kind: engine.Invalid, Msg: "A grant lasts between 1 hour and 90 days."}
+	if !in.Permanent && (in.Hours < 1 || in.Hours > 24*90) {
+		return nil, &engine.Error{Kind: engine.Invalid, Msg: "A grant lasts between 1 hour and 90 days, or says it is permanent."}
 	}
 	if len(in.Services) > 100 || len(in.Actions) > 20 {
 		return nil, &engine.Error{Kind: engine.Invalid, Msg: "A grant names at most 100 services and 20 actions."}
 	}
 	now := s.now()
-	return s.engine.Grant(actor, policy.Grant{
-		Agent: in.Agent, Services: in.Services, Actions: in.Actions, Expires: now.Add(time.Duration(in.Hours) * time.Hour),
-	}, now)
+	grant := policy.Grant{Agent: in.Agent, Services: in.Services, Actions: in.Actions}
+	if !in.Permanent {
+		grant.Expires = now.Add(time.Duration(in.Hours) * time.Hour)
+	}
+	return s.engine.Grant(actor, grant, now)
 }
 
 func (s *Server) revoke(r *http.Request, actor policy.Actor) (any, error) {

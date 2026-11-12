@@ -251,3 +251,20 @@ func TestACopyOfTheLedgerIsEnoughToStartRASAgain(t *testing.T) {
 		t.Fatal("a copy with a changed event checked out")
 	}
 }
+
+func TestAGrantIsPermanentOnlyWhenItSaysSo(t *testing.T) {
+	api := newAPI(t)
+	if code, body := do(api, http.MethodPost, "/api/grants", "person-token", `{"agent":"bot","services":["links"],"actions":["release.pause"]}`); code != http.StatusBadRequest || !strings.Contains(body, "or says it is permanent") {
+		t.Fatalf("a grant with no length: %d %s; want it refused, not made permanent by accident", code, body)
+	}
+	code, body := do(api, http.MethodPost, "/api/grants", "person-token", `{"agent":"bot","services":["links"],"actions":["release.pause"],"permanent":true}`)
+	if code != http.StatusOK || strings.Contains(body, `"expires"`) {
+		t.Fatalf("a permanent grant: %d %s; want it made, with no end", code, body)
+	}
+	if _, state := do(api, http.MethodGet, "/api/state", "person-token", ""); !strings.Contains(state, `"actions":["release.pause"]`) {
+		t.Fatalf("the grant isn't among the agent's live ones: %s", state[:min(len(state), 300)])
+	}
+	if code, events := do(api, http.MethodGet, "/api/events?limit=1", "person-token", ""); code != http.StatusOK || !strings.Contains(events, "until someone takes it back") {
+		t.Fatalf("the ledger says %s, want that it lasts until taken back", events)
+	}
+}

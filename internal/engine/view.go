@@ -159,7 +159,7 @@ func (e *Engine) Snapshot(actor policy.Actor, now time.Time, at *time.Time) (Vie
 		}
 		av := AgentView{Actor: a, Grants: []policy.Grant{}, Acted: s.acted[a.ID], Denied: s.denied[a.ID]}
 		for _, g := range s.grants {
-			if g.Agent == a.ID && g.Expires.After(now) {
+			if g.Agent == a.ID && g.Live(now) {
 				av.Grants = append(av.Grants, g)
 			}
 		}

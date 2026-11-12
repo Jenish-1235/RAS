@@ -102,3 +102,23 @@ func TestAnAgentAttachesOnlyAServiceAGrantNames(t *testing.T) {
 		t.Fatalf("a grant for every service no longer lets the agent pause: %v", err)
 	}
 }
+
+func TestAGrantWithNoEndLastsUntilItIsTakenBack(t *testing.T) {
+	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	bot := Actor{ID: "bot", Name: "release-agent", Kind: Agent}
+	forever := Grant{Agent: "bot", Services: []string{"links"}, Actions: []Action{Pause}}
+	if err := forever.Validate(now); err != nil {
+		t.Fatalf("a grant with no end was refused: %v", err)
+	}
+	ask := Request{Actor: bot, Action: Pause, Service: "links", Reason: "errors rose"}
+	if err := Decide(ask, []Grant{forever}, now.AddDate(5, 0, 0)); err != nil {
+		t.Fatalf("five years on, the grant no longer held: %v", err)
+	}
+	// It still gives only what it names, and never what no grant can give.
+	if err := Decide(Request{Actor: bot, Action: Rollback, Service: "links", Reason: "errors rose"}, []Grant{forever}, now); err == nil {
+		t.Fatal("a grant to pause let the agent roll back")
+	}
+	if err := Decide(Request{Actor: bot, Action: Approve, Service: "links", Reason: "looks fine"}, []Grant{forever}, now); err == nil {
+		t.Fatal("a permanent grant let an agent approve")
+	}
+}

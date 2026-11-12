@@ -107,10 +107,14 @@ type Grant struct {
 	Agent    string    `json:"agent"`
 	Services []string  `json:"services"`
 	Actions  []Action  `json:"actions"`
-	Expires  time.Time `json:"expires"`
+	Expires  time.Time `json:"expires,omitzero"` // when it ends; never, when left out: it lasts until a person takes it back
 	By       string    `json:"by"`
 	Created  time.Time `json:"created"`
 }
+
+// Live reports whether the grant still holds: it has no end, or its end
+// has not come.
+func (g Grant) Live(now time.Time) bool { return g.Expires.IsZero() || g.Expires.After(now) }
 
 // Validate reports a grant that gives nothing or gives too much.
 func (g Grant) Validate(now time.Time) error {
@@ -121,8 +125,8 @@ func (g Grant) Validate(now time.Time) error {
 		return errors.New("a grant needs at least one service")
 	case len(g.Actions) == 0:
 		return errors.New("a grant needs at least one action")
-	case !g.Expires.After(now):
-		return errors.New("a grant must expire in the future")
+	case !g.Live(now):
+		return errors.New("a grant ends in the future, or lasts until it is taken back")
 	}
 	for _, a := range g.Actions {
 		if !grantable(a) {
@@ -178,7 +182,7 @@ func decideAgent(req Request, grants []Grant, now time.Time) error {
 		return errors.New("an agent must say why; add a reason")
 	}
 	for _, g := range grants {
-		if g.Agent != req.Actor.ID || !g.Expires.After(now) {
+		if g.Agent != req.Actor.ID || !g.Live(now) {
 			continue
 		}
 		// Every service doesn't reach as far as ones that don't exist yet:

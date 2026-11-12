@@ -374,8 +374,11 @@ func (e *Engine) Grant(actor policy.Actor, g policy.Grant, now time.Time) (polic
 		}
 	}
 	g.ID, g.By, g.Created = fmt.Sprintf("g-%04d", len(e.events)+1), actor.ID, now
-	summary := fmt.Sprintf("%s let %s %s on %s until %s.", actor.Name, e.names[g.Agent],
-		joinActions(g.Actions), strings.Join(g.Services, ", "), g.Expires.UTC().Format("2 Jan 15:04 UTC"))
+	until := "until " + g.Expires.UTC().Format("2 Jan 15:04 UTC")
+	if g.Expires.IsZero() {
+		until = "until someone takes it back"
+	}
+	summary := fmt.Sprintf("%s let %s %s on %s %s.", actor.Name, e.names[g.Agent], joinActions(g.Actions), strings.Join(g.Services, ", "), until)
 	return g, e.emit(now, evGrantCreated, actor.ID, "", "", summary, payload{Grant: &g})
 }
 

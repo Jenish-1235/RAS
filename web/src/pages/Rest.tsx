@@ -141,7 +141,9 @@ function TargetPage({ state, target }: { state: State; target: Target }) {
 // ---- agents ----
 
 const may: Record<string, string> = { "release.start": "start a release", "release.pause": "pause", "release.resume": "resume", "release.rollback": "roll back", "release.drill": "run a drill", "release.review": "review a release", "service.attach": "attach" };
-const lengths = [[1, "an hour"], [4, "4 hours"], [8, "8 hours"], [24, "a day"], [168, "a week"]] as const;
+// How long a grant may last. 0 is for good: until a person takes it back.
+const lengths = [[1, "an hour"], [4, "4 hours"], [8, "8 hours"], [24, "a day"], [168, "a week"], [0, "until I take it back"]] as const;
+const endsAt = (g: Agent["grants"][number]) => (g.expires ? Date.parse(g.expires) : Infinity);
 
 // leaseWords says what a grant lets an agent do, as a sentence.
 const leaseWords = (g: Agent["grants"][number]) => `May ${list(g.actions.map((x) => may[x] || x))} on ${g.services.includes("*") ? "every service" : list(g.services)}`;
@@ -151,7 +153,7 @@ const leaseWords = (g: Agent["grants"][number]) => `May ${list(g.actions.map((x)
 // one step in.
 export function Agents({ state, refresh, who }: { state: State; refresh: () => void; who: string }) {
   const at = Date.parse(state.at);
-  const live = (a: Agent) => (a.grants || []).filter((g) => Date.parse(g.expires) > at);
+  const live = (a: Agent) => (a.grants || []).filter((g) => endsAt(g) > at);
   const agent = state.agents.find((a) => a.id === who);
   if (agent) return <AgentPage state={state} agent={agent} live={live(agent)} refresh={refresh} />;
   const granted = state.agents.filter((a) => live(a).length).length;
@@ -168,7 +170,7 @@ export function Agents({ state, refresh, who }: { state: State; refresh: () => v
             <a key={a.id} href={`#/agents?who=${encodeURIComponent(a.id)}`} className="group panel p-6 transition duration-300 hover:border-white/25 hover:-translate-y-0.5" style={first ? { borderColor: "rgba(255,176,32,0.4)", boxShadow: "0 0 50px -24px rgba(255,176,32,0.6)" } : undefined}>
               <div className="flex items-center gap-2 text-ash text-[13px]"><Bot size={14} /> agent<ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition" /></div>
               <div className="mt-4 text-[32px] leading-none font-medium tracking-[-0.035em] truncate">{a.name}</div>
-              <p className="mt-3 text-[13.5px] min-h-10" style={{ color: first ? "var(--color-wait)" : "var(--color-smoke)" }}>{first ? `${leaseWords(first)}, for ${span((Date.parse(first.expires) - at) / 1000)} more${leases.length > 1 ? `, and ${plural(leases.length - 1, "more grant")}` : ""}.` : "It can only read: no grant is live."}</p>
+              <p className="mt-3 text-[13.5px] min-h-10" style={{ color: first ? "var(--color-wait)" : "var(--color-smoke)" }}>{first ? `${leaseWords(first)}, ${first.expires ? `for ${span((endsAt(first) - at) / 1000)} more` : "until it is taken back"}${leases.length > 1 ? `, and ${plural(leases.length - 1, "more grant")}` : ""}.` : "It can only read: no grant is live."}</p>
               <div className="mt-5 flex gap-10">
                 <span><span className="block text-[30px] leading-none font-medium tracking-[-0.04em]"><Figure value={a.acted} /></span><span className="block mt-1.5 text-[12px] text-smoke">things done</span></span>
                 <span><span className="block text-[30px] leading-none font-medium tracking-[-0.04em]" style={{ color: a.denied ? "var(--color-stop)" : "var(--color-dust)" }}><Figure value={a.denied} /></span><span className="block mt-1.5 text-[12px] text-smoke">times refused</span></span>
@@ -202,15 +204,15 @@ function AgentPage({ state, agent, live, refresh }: { state: State; agent: Agent
       {live.length > 0 && (
         <div className="grid gap-3 xl:grid-cols-2">
           {live.map((g) => {
-            const whole = Date.parse(g.expires) - Date.parse(g.created), left = Date.parse(g.expires) - at;
+            const whole = endsAt(g) - Date.parse(g.created), left = endsAt(g) - at;
             return (
               <Panel key={g.id} className="p-5" style={{ borderColor: "rgba(255,176,32,0.35)" }}>
                 <div className="flex items-start gap-3">
                   <p className="text-[15px] leading-snug">{leaseWords(g)}.</p>
                   <Button className="ml-auto shrink-0" size="sm" kind="ghost" onClick={() => call("DELETE", `/api/grants/${g.id}`).then(refresh).catch(() => {})}>Take back</Button>
                 </div>
-                <div className="mt-4 h-1 rounded-full bg-white/8 overflow-hidden"><div className="h-full bg-wait rounded-full transition-all duration-1000" style={{ width: `${Math.max(0, (100 * left) / whole)}%`, boxShadow: "0 0 8px var(--color-wait)" }} /></div>
-                <div className="label mt-2">{span(left / 1000)} left, from {state.names[g.by] || g.by}</div>
+                {g.expires && <div className="mt-4 h-1 rounded-full bg-white/8 overflow-hidden"><div className="h-full bg-wait rounded-full transition-all duration-1000" style={{ width: `${Math.max(0, (100 * left) / whole)}%`, boxShadow: "0 0 8px var(--color-wait)" }} /></div>}
+                <div className="label mt-2">{g.expires ? `${span(left / 1000)} left` : "Until it is taken back"}, from {state.names[g.by] || g.by}</div>
               </Panel>
             );
           })}
@@ -227,14 +229,14 @@ function GrantForm({ state, agent, open, onClose, refresh }: { state: State; age
   const [actions, setActions] = useState<string[]>([]);
   const [services, setServices] = useState<string[]>([]);
   const [fresh, setFresh] = useState("");
-  const [hours, setHours] = useState(1);
+  const [hours, setHours] = useState<number>(1);
   const [problem, setProblem] = useState("");
   const flip = (set: string[], put: (next: string[]) => void, value: string) => put(set.includes(value) ? set.filter((x) => x !== value) : [...set, value]);
   const chip = (on: boolean) => cx("h-7 px-2.5 rounded-md border text-[12.5px] transition", on ? "border-white/70 bg-white text-ink" : "border-edge text-ash hover:border-white/30 hover:text-chalk");
   const attaches = actions.includes("service.attach");
   const send = async () => {
     try {
-      await call("POST", "/api/grants", { agent: agent.id, actions, services: [...services, ...(attaches ? fresh.split(/[\s,]+/).filter(Boolean) : [])], hours });
+      await call("POST", "/api/grants", { agent: agent.id, actions, services: [...services, ...(attaches ? fresh.split(/[\s,]+/).filter(Boolean) : [])], ...(hours ? { hours } : { permanent: true }) });
       setActions([]); setServices([]); setFresh(""); setProblem(""); onClose(); refresh();
     } catch (err) { setProblem((err as Error).message); }
   };
@@ -249,7 +251,8 @@ function GrantForm({ state, agent, open, onClose, refresh }: { state: State; age
         </div>
         <div>
           <div className="label mb-2">for</div>
-          <div className="flex gap-1.5">{lengths.map(([n, label]) => <button key={n} className={chip(hours === n)} onClick={() => setHours(n)}>{label}</button>)}</div>
+          <div className="flex flex-wrap gap-1.5">{lengths.map(([n, label]) => <button key={n} className={chip(hours === n)} onClick={() => setHours(n)}>{label}</button>)}</div>
+          {hours === 0 && <p className="mt-2 text-[12.5px] text-wait">It will hold until a person takes it back. It still gives only what is named here.</p>}
         </div>
         {problem && <p className="text-stop text-[13px]">{problem}</p>}
         <div className="flex justify-end gap-2"><Button kind="ghost" onClick={onClose}>Never mind</Button><Button kind="solid" onClick={send}>Grant it</Button></div>

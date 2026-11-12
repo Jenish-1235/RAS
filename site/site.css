@@ -11,7 +11,7 @@
   --d: min(88vw, 64vh, 660px); /* the eclipse */
   --g: clamp(84px, 13vw, 168px); /* a stage's ring */
   --gutter: max(20px, 6vw);
-  --h: 0; --mx: 0; --my: 0; --run: 0;
+  --h: 0; --mx: 0; --my: 0;
 }
 * { box-sizing: border-box; margin: 0; }
 html { background: var(--ink); color: var(--chalk); font: 17px/1.55 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased;  }
@@ -42,9 +42,6 @@ section { position: relative; padding: 18vh var(--gutter); }
 .hero { height: 230vh; padding: 0; }
 .stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
 .sky { position: absolute; inset: 0; }
-.ground { position: absolute; inset: 52% -40% 0; perspective: 900px; perspective-origin: 50% 0; -webkit-mask-image: linear-gradient(transparent, #000 55%); mask-image: linear-gradient(transparent, #000 55%); }
-.floor { position: absolute; inset: 0; height: 320%; transform-origin: 50% 0; transform: rotateX(63deg); overflow: hidden; }
-.floor::before { content: ""; position: absolute; inset: -46px 0 0; background: radial-gradient(circle, rgba(255, 255, 255, .6) 1.1px, transparent 1.7px) 50% 0 / 46px 46px; translate: 0 calc(var(--run) * 1px); }
 .horizon { position: absolute; left: 0; right: 0; top: 52%; height: 1px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5) 50%, transparent); box-shadow: 0 0 70px 14px rgba(255, 255, 255, .1); opacity: calc(1 - var(--h) * 2); }
 .eclipse, .dusk { position: absolute; left: 50%; top: 47%; width: var(--d); height: var(--d); margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2); }
 .eclipse { will-change: transform; scale: calc(1 + var(--h) * var(--h) * 6); translate: calc(var(--mx) * 8px) calc(var(--my) * 6px); }

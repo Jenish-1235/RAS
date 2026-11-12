@@ -22,8 +22,24 @@ function size() {
   pen.fillStyle = "#fff";
   if (!motes.length) motes = Array.from({ length: Math.round(innerWidth * innerHeight / 9000) }, () => ({ x: Math.random(), y: Math.random(), z: .15 + Math.random() * .85 }));
 }
+// The plain under the ring is rows of dots running towards the reader, the
+// nearer rows wider apart. It is drawn here, and not as a tilted layer,
+// because a browser may drop such a layer while it is out of sight.
+function plain(t, lift) {
+  const reach = innerHeight * .5, horizon = lift + innerHeight * .52, run = ((scrollY * .9 + t * .012) / 46) % 1;
+  for (let row = 1; row < 26; row++) {
+    const z = row - run, y = horizon + reach / z, gap = reach * .3 / z, middle = innerWidth / 2 - mx * 24 / z;
+    if (z < .4 || y > innerHeight + 4) continue;
+    pen.globalAlpha = Math.min(.6, (y - horizon) / innerHeight * 3);
+    for (let x = middle - Math.ceil(middle / gap) * gap; x < innerWidth + gap; x += gap) {
+      pen.beginPath(); pen.arc(x, y, Math.min(2.2, 1.8 / z + .35), 0, 7); pen.fill();
+    }
+  }
+}
 function dust(t) {
   pen.clearRect(0, 0, innerWidth, innerHeight);
+  const below = hero.getBoundingClientRect().bottom;
+  if (below > 0) plain(t, Math.min(0, below - innerHeight));
   for (const m of motes) {
     const y = (((m.y * innerHeight - scrollY * m.z * .3 - t * m.z * .004) % innerHeight) + innerHeight) % innerHeight;
     pen.globalAlpha = m.z * .55;
@@ -89,7 +105,7 @@ function slide() {
   chain.style.setProperty("--slide", `${-q * Math.max(0, chain.offsetWidth - innerWidth)}px`);
 }
 
-const hero = $(".hero"), sky = $(".sky"), floor = $(".floor");
+const hero = $(".hero"), sky = $(".sky");
 function scene(back) {
   hero.style.setProperty("--h", through(hero).toFixed(4));
   light(); journey(back); slide();
@@ -99,7 +115,6 @@ function frame(t) {
   mx += (tx - mx) * .06; my += (ty - my) * .06;
   if (hero.getBoundingClientRect().bottom > 0) {
     sky.style.setProperty("--mx", mx.toFixed(3)); sky.style.setProperty("--my", my.toFixed(3));
-    floor.style.setProperty("--run", ((scrollY * .9 + t * .012) % 46).toFixed(1));
   }
   if (scrollY !== seen) { const back = scrollY < seen; seen = scrollY; scene(back); }
   dust(t);

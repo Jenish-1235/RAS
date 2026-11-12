@@ -1,6 +1,20 @@
 // Charts drawn by hand, so each one is exactly what the page needs and
 // nothing is loaded from elsewhere.
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+
+// useWidth is how wide an element is now, so a chart is drawn at its true
+// size and its text is never stretched.
+function useWidth<T extends HTMLElement>(start: number) {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(start);
+  useEffect(() => {
+    if (!ref.current) return;
+    const watch = new ResizeObserver(([entry]) => setWidth(Math.max(240, Math.round(entry.contentRect.width))));
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
 
 const smooth = (points: [number, number][]) => points.reduce((d, [x, y], i) => {
   if (i === 0) return `M${x},${y}`;
@@ -39,7 +53,7 @@ export function Bars({ bars, height = 150 }: { bars: Bar[]; height?: number }) {
         {bars.map((bar, i) => {
           const total = bar.parts.reduce((sum, p) => sum + p.value, 0);
           return (
-            <div key={i} className="group relative flex-1 flex flex-col justify-end h-full" onMouseEnter={() => setOver(i)} onMouseLeave={() => setOver(null)}>
+            <div key={i} className="group relative flex-1 max-w-[44px] flex flex-col justify-end h-full" onMouseEnter={() => setOver(i)} onMouseLeave={() => setOver(null)}>
               <div className="flex flex-col-reverse rounded-[3px] overflow-hidden transition-all duration-500" style={{ height: `${(total / max) * 100}%`, minHeight: total ? 3 : 0, opacity: over === null || over === i ? 1 : 0.35 }}>
                 {bar.parts.filter((p) => p.value).map((p) => <div key={p.name} style={{ flex: p.value, background: p.color }} />)}
               </div>
@@ -63,15 +77,17 @@ export type Series = { name: string; color: string; points: [number, number][]; 
 // Lines is numbers over time, with the limit they must stay under.
 export function Lines({ series, limit, unit = "", height = 180, ticks }: { series: Series[]; limit?: number; unit?: string; height?: number; ticks?: (x: number) => string }) {
   const id = useId();
-  const width = 640, pad = { l: 44, r: 12, t: 12, b: 22 };
+  const [ref, width] = useWidth<HTMLDivElement>(640);
+  const pad = { l: 52, r: 14, t: 14, b: 22 };
   const all = series.flatMap((s) => s.points);
-  if (all.length === 0) return null;
   const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys, limit ?? 0) * 1.15 || 1;
+  const x0 = Math.min(...xs, 0), x1 = Math.max(...xs, 0), y1 = Math.max(...ys, limit ?? 0, 0) * 1.25 || 1;
   const X = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (width - pad.l - pad.r);
   const Y = (y: number) => height - pad.b - (y / y1) * (height - pad.t - pad.b);
+  const marks = x0 === x1 ? [x0] : [x0, (x0 + x1) / 2, x1];
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full" style={{ height }}>
+    <div ref={ref} className="w-full">
+    <svg width={width} height={height} className="block">
       <defs>{series.map((s, i) => <linearGradient key={i} id={`${id}-${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={s.color} stopOpacity="0.2" /><stop offset="1" stopColor={s.color} stopOpacity="0" /></linearGradient>)}</defs>
       {[0, 0.5, 1].map((f) => (
         <g key={f}>
@@ -98,8 +114,9 @@ export function Lines({ series, limit, unit = "", height = 180, ticks }: { serie
           </g>
         );
       })}
-      {ticks && [x0, (x0 + x1) / 2, x1].map((x, i) => <text key={i} x={X(x)} y={height - 5} textAnchor={i === 0 ? "start" : i === 2 ? "end" : "middle"} fontSize="10" className="fill-smoke font-mono">{ticks(x)}</text>)}
+      {ticks && marks.map((x, i) => <text key={i} x={X(x)} y={height - 5} textAnchor={i === 0 ? "start" : i === 2 ? "end" : "middle"} fontSize="10" className="fill-smoke font-mono">{ticks(x)}</text>)}
     </svg>
+    </div>
   );
 }
 

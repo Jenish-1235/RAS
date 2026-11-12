@@ -136,7 +136,7 @@ function UnderLoad({ service }: { service: Service }) {
           {stages.length > 1 && <span className="flex rounded-lg border border-edge p-0.5">{stages.map((name) => <button key={name} onClick={() => setStage(name)} className={`h-6 px-2 rounded-md text-[12px] ${name === stage ? "bg-white/10 text-chalk" : "text-smoke"}`}>{name}</button>)}</span>}
         </span>} />
       <div className="grid xl:grid-cols-[minmax(0,1fr)_260px]">
-        <div className="p-4"><Lines series={series} unit=" ms" height={200} ticks={(x) => short(runs[Math.round(x)]?.tag || "")} /></div>
+        <div className="p-4"><Lines series={series} unit="ms" height={200} ticks={(x) => short(runs[Math.round(x)]?.tag || "")} /></div>
         <div className="p-5 xl:border-l border-edge grid content-start gap-4">
           <div><div className="label">The newest, {ago(last.at)}</div><div className="font-mono text-[13px] mt-0.5" style={{ color: last.passed ? "#fff" : "var(--color-stop)" }}>{short(last.tag)}{!last.passed && ", rolled back"}</div></div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-3">

@@ -40,6 +40,6 @@ export const moodWord = (r: Release) => (r.status === "rolling-back" ? "Rolling 
 export const stepName = (s: Step | StepView) => (s.run ? s.run : `${s.weight}%`);
 export const took = (r: Release) => (r.finishedAt ? (Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000 : 0);
 // short keeps the part of a version's name that tells versions apart.
-export const short = (tag: string) => (tag.length > 22 ? tag.slice(9) : tag);
+export const short = (tag: string) => (/^\d{8}-/.test(tag) ? tag.slice(9) : tag.length > 24 ? `${tag.slice(0, 22)}…` : tag);
 export const digest = (version = "") => version.split("sha256:").pop()!.slice(0, 10);
 export const median = (values: number[]) => { const v = [...values].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 0; };

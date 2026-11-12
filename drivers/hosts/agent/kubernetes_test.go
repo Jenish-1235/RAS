@@ -120,6 +120,10 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 	if !strings.Contains(string(service), `"port":20001`) || !strings.Contains(string(service), `"targetPort":8080`) || !strings.Contains(string(service), `"ras.port":"20001"`) {
 		t.Errorf("the Service was stated as %s, want the platform's port leading to the container's", service)
 	}
+	// The name its neighbours use answers on the port their code asks.
+	if alias, _ := json.Marshal(fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"]); !strings.Contains(string(alias), `{"name":"c8080","port":8080,"targetPort":8080}`) {
+		t.Errorf("the name its neighbours use was stated as %s, want the container's own port under it", alias)
+	}
 	if fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"] == nil || len(fake.deleted) != 1 || !strings.HasSuffix(fake.deleted[0], "/services/old-name") {
 		t.Errorf("stated %d objects and took away %v, want the name its neighbours use added and the one it lost removed", len(fake.stated), fake.deleted)
 	}

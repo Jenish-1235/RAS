@@ -51,6 +51,11 @@ const (
 	dataSize = "5Gi"
 	// ownPolicy is the network policy of a namespace: who may reach its pods.
 	ownPolicy = "ras-own"
+	// shape names the way this agent lays a service out on a cluster. A
+	// service laid out another way is stated again, once, by the agent
+	// that knows the new way: nothing else would ever touch its Services.
+	shapeLabel = "ras.shape"
+	shape      = "2"
 )
 
 // locked is what every container RAS starts on a cluster is held to: it
@@ -210,6 +215,9 @@ func (k *Kubernetes) Running(ctx context.Context, service string) (version, revi
 	if err != nil || !found || d.Status.AvailableReplicas < 1 {
 		return "", "", err
 	}
+	if d.Metadata.Annotations[shapeLabel] != shape {
+		return d.Metadata.Annotations[versionLabel], "", nil // run, but not laid out the way it is now
+	}
 	return d.Metadata.Annotations[versionLabel], d.Metadata.Annotations[revisionLabel], nil
 }
 
@@ -273,7 +281,13 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 		if !ok || errOuter != nil || errInner != nil {
 			return fmt.Errorf("%s publishes %q, which is not a port mapping like 20000:8080", service, published)
 		}
+		// The platform's port is where RAS's addresses lead. The container's
+		// own port answers under the same names too, because that is what
+		// the code of its neighbours already asks, as it can on a machine.
 		ports = append(ports, map[string]any{"name": "p" + outer, "port": from, "targetPort": to})
+		if to != from {
+			ports = append(ports, map[string]any{"name": "c" + inner, "port": to, "targetPort": to})
+		}
 		container["ports"] = []map[string]any{{"containerPort": to}}
 		// Whether it listens is asked of every container. Whether it is
 		// ready is asked on its health page when it has one. A page that
@@ -310,7 +324,7 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 	}
 	if err := k.apply(ctx, "/apis/apps/v1/namespaces/"+ns+"/deployments/"+service, map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": service, "labels": labels, "annotations": map[string]string{versionLabel: image, revisionLabel: revision}},
+		"metadata": map[string]any{"name": service, "labels": labels, "annotations": map[string]string{versionLabel: image, revisionLabel: revision, shapeLabel: shape}},
 		"spec": map[string]any{
 			"replicas": 1, "strategy": strategy, "selector": map[string]any{"matchLabels": map[string]string{serviceLabel: service}},
 			"template": map[string]any{"metadata": map[string]any{"labels": map[string]string{serviceLabel: service}, "annotations": map[string]string{revisionLabel: revision}}, "spec": pod},

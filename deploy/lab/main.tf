@@ -50,7 +50,7 @@ locals {
     canary  = { type = "t4g.large", disk = 20, boot = "host" }
     # One machine that is a Kubernetes cluster (k3s), to release to. RAS
     # reaches its API inside the network, so it has no address of its own.
-    k8s = { type = "t4g.medium", disk = 30, boot = "k8s", address = false }
+    k8s = { type = "t4g.large", disk = 30, boot = "k8s", address = false }
   }
   addressed = { for name, machine in local.machines : name => machine if lookup(machine, "address", true) }
   # A public IP as a hostname, so each machine can get a real certificate

@@ -56,6 +56,13 @@ const (
 	// that knows the new way: nothing else would ever touch its Services.
 	shapeLabel = "ras.shape"
 	shape      = "2"
+	// A cluster needs a moment to let a new pod's address through its
+	// network policies. A service asks again and never notices; a job
+	// asks once, at its start, and would be refused. So a job's pod waits
+	// this long before the job starts, in the image the agent itself runs
+	// on, which the cluster already has.
+	settleImage   = "alpine:3.20"
+	settleSeconds = "8"
 )
 
 // locked is what every container RAS starts on a cluster is held to: it
@@ -587,7 +594,8 @@ func (k *Kubernetes) Finish(ctx context.Context, service, job, image string, how
 	}
 	name := fmt.Sprintf("%.24s-%.24s-%s", service, job, hex.EncodeToString(suffix))
 	pod := map[string]any{"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
-		"containers": []any{map[string]any{"name": "job", "image": image, "env": env, "securityContext": locked, "resources": asked}}}
+		"initContainers": []any{map[string]any{"name": "settle", "image": settleImage, "command": []string{"sleep", settleSeconds}, "securityContext": locked, "resources": asked}},
+		"containers":     []any{map[string]any{"name": "job", "image": image, "env": env, "securityContext": locked, "resources": asked}}}
 	if k.registry(ctx, ns) {
 		pod["imagePullSecrets"] = []map[string]string{{"name": registryName}}
 	}

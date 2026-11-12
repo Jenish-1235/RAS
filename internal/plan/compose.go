@@ -470,29 +470,30 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 	return drafts
 }
 
-// runsOnceFor returns the service a Compose service is a job of, or "":
-// one built from the same Dockerfile and folder that runs once, to its
-// end, because another waits for it to have done so or because it is never
-// restarted. Of several built the same way, it is a job of the one that
-// waits for it.
+// runsOnceFor returns the service a built Compose service is a job of, or
+// "": the built service that waits for it to have run to its end, whatever
+// it is built from; or, for one that is never restarted, the one other
+// service built from the same Dockerfile and folder. A migration is either.
 func runsOnceFor(file compose, local string) string {
 	s := file.Services[local]
 	if s.Build == nil {
 		return ""
 	}
-	var same []string
+	var waiting, same []string
 	for other, o := range file.Services {
-		if other != local && o.Build != nil && o.Build.file() == s.Build.file() && o.Build.Context == s.Build.Context {
+		switch {
+		case other == local || o.Build == nil:
+		case slices.Contains(o.DependsOn.completed, local):
+			waiting = append(waiting, other)
+		case o.Build.file() == s.Build.file() && o.Build.Context == s.Build.Context:
 			same = append(same, other)
 		}
 	}
-	slices.Sort(same)
-	for _, other := range same {
-		if slices.Contains(file.Services[other].DependsOn.completed, local) {
-			return other
-		}
-	}
-	if s.Restart == "no" && len(same) == 1 {
+	slices.Sort(waiting)
+	switch {
+	case len(waiting) > 0:
+		return waiting[0]
+	case s.Restart == "no" && len(same) == 1:
 		return same[0]
 	}
 	return ""
@@ -612,20 +613,30 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 	for _, once := range slices.Sorted(slices.Values(c.jobs[local])) {
 		run := c.file
 		job := strings.Trim(unnamed.ReplaceAllString(strings.ToLower(once), "-"), "-")
-		words, question := c.command(c.services[once].Command)
-		switch {
-		case question != "":
-			ask("jobs.%s.command: %s", job, question)
-			continue
-		case words == nil:
-			ask("jobs.%s: %s runs it once with the same build and no command of its own, so RAS can't tell how it differs from the service. Say its command.", job, run)
-			continue
-		}
+		built := c.services[once].Build
 		if d.Manifest.Jobs == nil {
 			d.Manifest.Jobs = map[string]manifest.Job{}
 		}
-		d.Manifest.Jobs[job] = manifest.Job{Command: words, When: manifest.Before}
-		because("jobs.%s: %s runs the same build once, to its end, before the service starts, so it runs before each stage's traffic moves, with the service's own image and settings", job, run)
+		if mine := s.Build; mine != nil && built.file() != mine.file() {
+			// A program of its own: its Dockerfile, built where the service is.
+			if built.Context != mine.Context {
+				ask("jobs.%s: %s builds it from %s and the service from %s; a job is built from the service's folder. Build both from one.", job, run, built.Context, mine.Context)
+			}
+			d.Manifest.Jobs[job] = manifest.Job{Dockerfile: toward(d.Dir, built.file()), When: manifest.Before}
+			because("jobs.%s: %s runs it once, to its end, before the service starts, so it runs before each stage's traffic moves, with the service's settings", job, run)
+		} else {
+			words, question := c.command(c.services[once].Command)
+			switch {
+			case question != "":
+				ask("jobs.%s.command: %s", job, question)
+				continue
+			case words == nil:
+				ask("jobs.%s: %s runs it once with the same build and no command of its own, so RAS can't tell how it differs from the service. Say its command.", job, run)
+				continue
+			}
+			d.Manifest.Jobs[job] = manifest.Job{Command: words, When: manifest.Before}
+			because("jobs.%s: %s runs the same build once, to its end, before the service starts, so it runs before each stage's traffic moves, with the service's own image and settings", job, run)
+		}
 		for key := range c.services[once].Environment {
 			if _, shared := s.Environment[key]; !shared {
 				ask("jobs.%s: %s gives it %s, which the service doesn't have. A job runs with its service's settings: give the service that setting, or say why the job needs its own.", job, run, key)

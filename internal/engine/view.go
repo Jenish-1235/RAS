@@ -315,11 +315,25 @@ func headline(v View) string {
 
 // Events returns the newest events first, at most limit of them: all of
 // them, or only those of one release, or only those one actor caused. at,
-// when given, leaves out what was recorded after that moment.
-func (e *Engine) Events(release, actor string, limit int, at *time.Time) []ledger.Event {
+// when given, leaves out what was recorded after that moment. Anyone may
+// read what happened; only who may read the whole ledger gets what each
+// event holds beyond its sentence.
+func (e *Engine) Events(reader policy.Actor, release, actor string, limit int, at *time.Time) []ledger.Event {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	out := e.history(release, actor, limit, at)
+	// Reading the whole ledger is never granted, so no grant and no
+	// moment can change the answer.
+	if policy.Decide(policy.Request{Actor: reader, Action: policy.LedgerRead}, nil, time.Time{}) != nil {
+		for i := range out {
+			out[i].Data = nil
+		}
+	}
+	return out
+}
 
+// history is Events for the engine's own use. The caller holds mu.
+func (e *Engine) history(release, actor string, limit int, at *time.Time) []ledger.Event {
 	out := []ledger.Event{}
 	for i := len(e.events) - 1; i >= 0 && len(out) < limit; i-- {
 		ev := e.events[i]
@@ -353,11 +367,15 @@ func (e *Engine) News(after int64) []ledger.Event {
 }
 
 // Ledger returns every event recorded, oldest first: all that RAS knows,
-// and all a second RAS needs to know the same.
-func (e *Engine) Ledger() []ledger.Event {
+// and all a second RAS needs to know the same. Only a person may have it,
+// and a refusal is recorded.
+func (e *Engine) Ledger(actor policy.Actor, now time.Time) ([]ledger.Event, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return slices.Clone(e.events)
+	if err := e.allow(actor, policy.LedgerRead, "", "", now); err != nil {
+		return nil, err
+	}
+	return slices.Clone(e.events), nil
 }
 
 // Recorded returns the number of the last event recorded, or 0.

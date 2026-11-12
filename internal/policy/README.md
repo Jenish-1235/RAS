@@ -17,10 +17,12 @@ Decides who may do what. A missing rule means no. Layer: core.
 - `Attach`, which puts a service under RAS, can be granted to an agent, and only by name: a grant for every service (`*`) doesn't reach a service that doesn't exist yet. Like everything an agent does, it needs a reason.
 - A grant ends at a moment, or has no end and lasts until a person takes it back (`Grant.Live`). The API makes one permanent only when asked to in so many words; a grant with no length is refused.
 - `HostInvite`, which lets a machine join, is for people only as well.
+- `Change`, attaching again a service that is attached already with a different description, is for people only: the description holds the approvals and checks that guard its releases, so an agent that may attach could otherwise take them away.
+- `LedgerRead`, reading every event with all it holds, is for people only. Agents and pipelines still read what happened, without what each event holds beyond its sentence.
 - An actor with `Services` set may act on those services and no other, whatever its kind. A project's pipeline is tied this way to the services built from that project.
-- An agent can never `Approve`, `SkipWait`, `GrantCreate` or `GrantRevoke`, whatever its grants say.
+- An agent can never `Approve`, `SkipWait`, `GrantCreate`, `GrantRevoke`, `HostInvite`, `Change` or `LedgerRead`, whatever its grants say.
 - For any other action an agent must give a reason and hold a grant that has not expired and names both the action and the service. A service of `*` means every service.
-- Only `ReleaseStart`, `Pause`, `Resume`, `Rollback`, `Drill` and `Review` can be put in a grant.
+- Only `ReleaseStart`, `Pause`, `Resume`, `Rollback`, `Drill`, `Review` and `Attach` can be put in a grant.
 - An actor of any other kind is refused everything except `Read`.
 - The package is pure: no state and no I/O, and the time comes in as `now`.
 

@@ -121,7 +121,9 @@ func (e *Engine) rehearse(ctx context.Context, svc Service, v Version, events []
 	// sandbox is this function's own, so its state can be read directly.
 	r = sandbox.state.release(r.ID)
 
-	history := sandbox.Events(r.ID, "", 10_000, nil)
+	sandbox.mu.Lock()
+	history := sandbox.history(r.ID, "", 10_000, nil)
+	sandbox.mu.Unlock()
 	slices.Reverse(history)
 	run := Run{Outcome: r.Status, Seconds: int(end.Sub(now).Seconds()), Approvals: approvals}
 	for _, ev := range history {

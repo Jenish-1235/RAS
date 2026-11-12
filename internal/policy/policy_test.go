@@ -33,6 +33,10 @@ func TestDecide(t *testing.T) {
 		{"an agent can never approve", Request{Actor: agent, Action: Approve, Service: "links", Reason: "looks fine"}, false},
 		{"an agent can never skip a wait", Request{Actor: agent, Action: SkipWait, Service: "links", Reason: "hurry"}, false},
 		{"an agent can never change grants", Request{Actor: agent, Action: GrantCreate, Reason: "need more"}, false},
+		{"an agent can never change how a service is released", Request{Actor: agent, Action: Change, Service: "links", Reason: "faster"}, false},
+		{"an agent can never read the whole ledger", Request{Actor: agent, Action: LedgerRead, Reason: "audit"}, false},
+		{"a pipeline can never read the whole ledger", Request{Actor: pipeline, Action: LedgerRead}, false},
+		{"a person may read the whole ledger", Request{Actor: person, Action: LedgerRead}, true},
 		{"anyone may look", Request{Actor: agent, Action: Read}, true},
 		{"an unknown kind of actor gets nothing", Request{Actor: Actor{Kind: "robot"}, Action: Pause, Service: "links"}, false},
 	}

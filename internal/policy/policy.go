@@ -2,9 +2,10 @@
 //
 // People may do everything. A CI pipeline may only push versions. An agent
 // may do only what a live grant names, must always say why, and can never
-// approve, skip a wait, add a machine or touch grants, whatever its grants
-// say. It may attach a service only when a grant names that very service.
-// An actor tied to named services may act on no other.
+// approve, skip a wait, add a machine, touch grants, change how an attached
+// service is released or read the whole ledger, whatever its grants say. It
+// may attach a service only when a grant names that very service. An actor
+// tied to named services may act on no other.
 package policy
 
 import (
@@ -51,9 +52,16 @@ const (
 	Review       Action = "release.review"
 	Retire       Action = "service.retire"
 	Attach       Action = "service.attach"
-	HostInvite   Action = "host.invite"
-	GrantCreate  Action = "grant.create"
-	GrantRevoke  Action = "grant.revoke"
+	// Change is attaching again a service that is attached already, with a
+	// different path, approvals, checks, origin or objective: it changes
+	// what guards the service's releases.
+	Change Action = "service.change"
+	// LedgerRead is reading every event with all it holds: the whole
+	// history of every service, and what a second RAS starts from.
+	LedgerRead  Action = "ledger.read"
+	HostInvite  Action = "host.invite"
+	GrantCreate Action = "grant.create"
+	GrantRevoke Action = "grant.revoke"
 )
 
 // Phrase is the action as it reads in a sentence: "asked to roll back".
@@ -83,6 +91,10 @@ func (a Action) Phrase() string {
 		return "retire a service"
 	case Attach:
 		return "attach a service"
+	case Change:
+		return "change how a service is released"
+	case LedgerRead:
+		return "read the whole ledger"
 	case HostInvite:
 		return "add a machine"
 	case GrantCreate, GrantRevoke:
@@ -177,6 +189,10 @@ func decideAgent(req Request, grants []Grant, now time.Time) error {
 		return errors.New("only a person can change what agents may do")
 	case HostInvite:
 		return errors.New("only a person can add a machine")
+	case Change:
+		return errors.New("only a person can change how an attached service is released")
+	case LedgerRead:
+		return errors.New("only a person can read the whole ledger")
 	}
 	if strings.TrimSpace(req.Reason) == "" {
 		return errors.New("an agent must say why; add a reason")

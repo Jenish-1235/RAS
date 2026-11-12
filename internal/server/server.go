@@ -149,7 +149,7 @@ func (s *Server) state(r *http.Request, actor policy.Actor) (any, error) {
 	return view, nil
 }
 
-func (s *Server) events(r *http.Request, _ policy.Actor) (any, error) {
+func (s *Server) events(r *http.Request, actor policy.Actor) (any, error) {
 	at, err := moment(r)
 	if err != nil {
 		return nil, err
@@ -158,27 +158,27 @@ func (s *Server) events(r *http.Request, _ policy.Actor) (any, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	return s.engine.Events(r.URL.Query().Get("release"), r.URL.Query().Get("actor"), limit, at), nil
+	return s.engine.Events(actor, r.URL.Query().Get("release"), r.URL.Query().Get("actor"), limit, at), nil
 }
 
 // ledger answers with the whole ledger, one event to a line, exactly as
 // RAS keeps it: a copy of it is a backup, and a RAS started on the copy
-// knows everything this one knew. Only a person may take it: it holds
-// the whole history of every service.
+// knows everything this one knew. Who may take it is policy's to say.
 func (s *Server) ledger(w http.ResponseWriter, r *http.Request) {
 	actor, refusal, ok := s.who(r)
 	if !ok {
 		s.unauthorized(w, refusal)
 		return
 	}
-	if actor.Kind != policy.Person {
-		s.Fail(w, http.StatusForbidden, "denied", "Only a person can take a copy of the ledger.")
+	events, err := s.engine.Ledger(actor, s.now())
+	if err != nil {
+		s.failWith(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	lines := json.NewEncoder(w)
-	for _, event := range s.engine.Ledger() {
+	for _, event := range events {
 		if err := lines.Encode(event); err != nil {
 			return // the reader has gone; it checks the chain of what it got
 		}

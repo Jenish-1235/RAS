@@ -193,3 +193,56 @@ func TestAMachineJoinsWithTheCodeAPersonMadeAndWithNothingElse(t *testing.T) {
 		t.Fatalf("joining with a guessed code: %d %s, want it refused", code, body)
 	}
 }
+
+func TestACopyOfTheLedgerIsEnoughToStartRASAgain(t *testing.T) {
+	api := newAPI(t)
+	if code, body := do(api, http.MethodPost, "/api/versions", "ci-token", `{"service":"links","tag":"1.0.0","ref":"sim:err=0.2,p95=80"}`); code != http.StatusOK {
+		t.Fatalf("push: %d %s", code, body)
+	}
+	if code, body := do(api, http.MethodPost, "/api/releases/r-0001/approve", "person-token", ""); code != http.StatusOK {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+
+	// Only a person takes the whole history.
+	if code, _ := do(api, http.MethodGet, "/api/ledger", "agent-token", ""); code != http.StatusForbidden {
+		t.Fatalf("an agent got %d for the whole ledger, want it refused", code)
+	}
+	code, copied := do(api, http.MethodGet, "/api/ledger", "person-token", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/ledger: %d", code)
+	}
+	var events []ledger.Event
+	for _, line := range strings.Split(strings.TrimSpace(copied), "\n") {
+		var event ledger.Event
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("a line of the copy can't be read: %v", err)
+		}
+		events = append(events, event)
+	}
+	if err := ledger.Verify(events); err != nil || len(events) < 3 {
+		t.Fatalf("the copy holds %d events and checks out as %v, want a chain that follows", len(events), err)
+	}
+
+	// A second RAS started on the copy knows what the first one knew: the
+	// release, where it stands and who approved it.
+	sim := simulator.New(100)
+	restored, err := engine.New(engine.Config{
+		Services: []engine.Service{{Name: "links", ReleaseOn: "push", Path: []engine.StageSpec{
+			{Name: "production", Target: "prod", Steps: []engine.Step{{Weight: 100, HoldSeconds: 10}}, Approval: true},
+		}}},
+		Actors: []policy.Actor{{ID: "you", Name: "You", Kind: policy.Person}, {ID: "ci", Name: "ci", Kind: policy.CI}}, Ledger: ledger.Memory(events...),
+		Drivers: map[string]driver.Driver{"prod": sim}, Meters: map[string]driver.Meter{"prod": sim},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := restored.Snapshot(policy.Actor{ID: "you", Kind: policy.Person}, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC), nil)
+	if err != nil || len(view.Releases) != 1 || view.Releases[0].ID != "r-0001" || view.Releases[0].Stages[0].ApprovedBy != "you" {
+		t.Fatalf("the second RAS knows %+v, %v; want the release and its approval", view.Releases, err)
+	}
+	// And the tamper check holds for a copy: one changed word breaks the chain.
+	events[1].Summary += " (edited)"
+	if ledger.Verify(events) == nil {
+		t.Fatal("a copy with a changed event checked out")
+	}
+}

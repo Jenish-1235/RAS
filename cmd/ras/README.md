@@ -14,6 +14,7 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - `runAttach`: `ras attach`. In a checkout, it reads the manifests, finds the project on GitLab with the person's own token, names the services to RAS at `POST /api/attachments` (with `-reason` when an agent attaches under a grant) and points the project's pipeline at RAS with `gitlab.Projects`.
 - `forge`: turns the settings' `forge` into what checks a pipeline's token and the actors the projects named there act as. A project that isn't named is looked up among the attached services (`engine.BuiltFrom`).
 - `token`: prints a new token and the SHA-256 that goes in the settings file.
+- `client.pull`: `ras ledger pull FILE`. It takes the whole ledger from a running RAS, checks that every event follows the one before it, refuses a copy shorter than the file it would replace, and only then replaces the file.
 - `runInit`: `ras init`, once on the server machine. It writes `/etc/ras/ras.json` (a group of machines and a stage for each name given, the GitLab, the first person by the hash of a new token), offers its own program under `/var/lib/ras-server/cli`, and starts `ras.service` as a user systemd makes for it. A machine that has the settings file is left alone.
 - `runJoin`: `ras join URL CODE`, on a machine. It makes the machine's token, sends RAS its hash with the code, keeps the token in `/etc/ras/agent.env` (mode 600) and starts `ras-agent.service`. `ras host add` asks RAS for the code and prints the line that runs this.
 

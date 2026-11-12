@@ -96,6 +96,7 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/state", s.handle(s.state))
 	mux.HandleFunc("GET /api/events", s.handle(s.events))
 	mux.HandleFunc("GET /api/ledger/verify", s.handle(s.verify))
+	mux.HandleFunc("GET /api/ledger", s.ledger)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { s.Write(w, http.StatusOK, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /api/services/{name}/format", s.handle(s.format))
 	mux.HandleFunc("POST /api/artifacts", s.upload)
@@ -158,6 +159,30 @@ func (s *Server) events(r *http.Request, _ policy.Actor) (any, error) {
 		limit = 100
 	}
 	return s.engine.Events(r.URL.Query().Get("release"), limit, at), nil
+}
+
+// ledger answers with the whole ledger, one event to a line, exactly as
+// RAS keeps it: a copy of it is a backup, and a RAS started on the copy
+// knows everything this one knew. Only a person may take it: it holds
+// the whole history of every service.
+func (s *Server) ledger(w http.ResponseWriter, r *http.Request) {
+	actor, refusal, ok := s.who(r)
+	if !ok {
+		s.unauthorized(w, refusal)
+		return
+	}
+	if actor.Kind != policy.Person {
+		s.Fail(w, http.StatusForbidden, "denied", "Only a person can take a copy of the ledger.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	lines := json.NewEncoder(w)
+	for _, event := range s.engine.Ledger() {
+		if err := lines.Encode(event); err != nil {
+			return // the reader has gone; it checks the chain of what it got
+		}
+	}
 }
 
 func (s *Server) verify(*http.Request, policy.Actor) (any, error) {

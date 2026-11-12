@@ -65,6 +65,7 @@ Use it (needs RAS_TOKEN, and RAS_URL if not http://127.0.0.1:7300)
   ras release approve|pause|resume|rollback|skip-wait RELEASE [-reason "..."]
   ras rehearse -service links [-version 1.4.0]
   ras ledger verify FILE        check that no recorded event was changed
+  ras ledger pull FILE          take a checked copy of a running RAS's whole ledger: the backup (needs RAS_URL and RAS_TOKEN)
 `
 
 func main() {
@@ -106,8 +107,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case "join":
 		return runJoin(ctx, args[1:], out)
 	case "ledger":
+		if len(args) == 3 && args[1] == "pull" {
+			settings, err := config.ClientFromEnv()
+			if err != nil {
+				return err
+			}
+			return client{settings, out}.pull(ctx, args[2])
+		}
 		if len(args) != 3 || args[1] != "verify" {
-			return fmt.Errorf("usage: ras ledger verify FILE")
+			return fmt.Errorf("usage: ras ledger verify FILE, or ras ledger pull FILE")
 		}
 		count, head, err := ledger.Check(args[2])
 		if err != nil {

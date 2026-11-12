@@ -20,6 +20,7 @@ import (
 	"github.com/Jenish-1235/ras/drivers/hosts"
 	"github.com/Jenish-1235/ras/internal/config"
 	"github.com/Jenish-1235/ras/internal/engine"
+	"github.com/Jenish-1235/ras/internal/ledger"
 	"github.com/Jenish-1235/ras/internal/manifest"
 )
 
@@ -441,6 +442,53 @@ func (c client) rehearse(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Fprintf(c.out, "Rehearsal of %s %s. Nothing was touched.\n\nIf it's healthy\n  %s\n\nIf it's broken\n  %s\n", r.Service, r.Version, r.Healthy.Answer, r.Broken.Answer)
+	return nil
+}
+
+// pull is `ras ledger pull FILE`: take a copy of a running RAS's whole
+// ledger. The copy is checked before it replaces the file: every event
+// must follow the one before it. A RAS started with the copy as its
+// ledger knows everything the first one knew, so this is the backup.
+func (c client) pull(ctx context.Context, file string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(c.URL, "/")+"/api/ledger", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("can't reach RAS at %s: %w", c.URL, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return answer(res, nil)
+	}
+	part := file + ".part"
+	copyTo, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(copyTo, res.Body)
+	if closeErr := copyTo.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("the copy was cut short: %w", err)
+	}
+	count, head, err := ledger.Check(part)
+	if err != nil {
+		return fmt.Errorf("the copy doesn't check out, so %s was left as it was: %w", file, err)
+	}
+	// A copy shorter than the one it would replace is never a newer one.
+	if had, _, err := ledger.Check(file); err == nil && had > count {
+		return fmt.Errorf("%s holds %d events and RAS sent %d; a ledger only grows, so it was left as it was", file, had, count)
+	}
+	if err := os.Rename(part, file); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Copied %d events to %s. Each one follows the one before it.\nLast event: %s\nTo restore, start RAS with this file as its ledger.\n", count, file, head)
 	return nil
 }
 

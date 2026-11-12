@@ -246,6 +246,17 @@ An agent starts in the cluster, makes its own token there and calls in. Each rep
 
 Every pod is held to what production expects without the manifest saying so: ready is asked on the health page and alive only on whether it listens; a container can gain no privilege and holds no token for the cluster; a namespace lets in only its own pods, RAS's agent, and a service of another repository whose settings name the address of the one it calls.
 
+### Backup and restore
+
+Everything RAS knows is its ledger: one file of events, each carrying the hash of the one before. A copy of that file is a complete backup.
+
+```
+ras ledger pull /backups/ras-ledger.jsonl     # from any machine, as a person; run it on a timer
+ras ledger verify /backups/ras-ledger.jsonl   # anywhere, any time
+```
+
+`pull` checks the copy before it replaces the file, and refuses a copy that is shorter than the one it has. To restore, put the file where the settings' `ledger` points and start RAS: it replays the events and carries on, in the middle of a release if it was in one. Machines and clusters call in again by themselves. While RAS is down, everything that runs keeps running; releases wait.
+
 ### Telling your team's chat
 
 RAS tells one channel what happens to releases: one that starts, stands ready and waits for approval, is paused, is rolled back and why, or goes live. Make an incoming webhook for the channel (Slack's, or Mattermost's, which takes the same), put its address in an environment variable of the server, and name that variable:

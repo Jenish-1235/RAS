@@ -345,6 +345,14 @@ func (e *Engine) News(after int64) []ledger.Event {
 	return out
 }
 
+// Ledger returns every event recorded, oldest first: all that RAS knows,
+// and all a second RAS needs to know the same.
+func (e *Engine) Ledger() []ledger.Event {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.events)
+}
+
 // Recorded returns the number of the last event recorded, or 0.
 func (e *Engine) Recorded() int64 {
 	e.mu.Lock()

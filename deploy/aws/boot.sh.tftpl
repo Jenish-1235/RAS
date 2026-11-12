@@ -23,6 +23,7 @@ EnvironmentFile=/etc/ras/env
 ExecStart=/usr/local/bin/ras serve -config /etc/ras/ras.json
 Restart=always
 RestartSec=2
+TimeoutStopSec=12min
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

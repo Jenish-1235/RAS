@@ -49,6 +49,10 @@ func Remote(address string) (forge, project string, ok bool) {
 	return scheme + "://" + host, path, true
 }
 
+// direct follows no redirect: the person's token travels in a header of
+// GitLab's own, which a redirect to another address would carry along.
+var direct = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // Project is one project on a GitLab.
 type Project struct {
 	ID     string // its number, which never passes to another project
@@ -156,7 +160,7 @@ func (p Projects) call(ctx context.Context, method, project string, in, out any)
 	}
 	req.Header.Set("PRIVATE-TOKEN", p.Token)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
+	res, err := direct.Do(req)
 	if err != nil {
 		return fmt.Errorf("can't reach GitLab at %s: %w", p.URL, err)
 	}

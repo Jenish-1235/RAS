@@ -50,7 +50,7 @@ On the machine that will be the RAS server, as root, with the `ras` program in `
 ras init -url https://ras.example.com -gitlab https://gitlab.example.com -stages staging,production
 ```
 
-It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token once. Put RAS behind TLS at that address; RAS itself listens on `127.0.0.1:7300`. Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set:
+It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token once. Put RAS behind TLS at that address; RAS itself listens on `127.0.0.1:7300`. RAS sends a token only over HTTPS, or over plain HTTP to the machine it runs on, so an `http://` address for RAS or for GitLab is refused. Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set:
 
 ```sh
 ras host add -target staging      # prints one line to run on the machine

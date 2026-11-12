@@ -325,6 +325,11 @@ func runClusterAgent(ctx context.Context, dir string, out io.Writer) error {
 	return a.Run(ctx)
 }
 
+// drainTime is how long a stopping RAS waits for the requests under way:
+// as long as the longest, a build's upload. The systemd unit gives it the
+// same before it is killed.
+const drainTime = 11 * time.Minute
+
 // serve runs the HTTP server and the engine's clock until ctx ends, then
 // stops both. told, when given, runs beside them: it keeps a chat told.
 func serve(ctx context.Context, listen string, e *engine.Engine, handler http.Handler, told func(context.Context)) error {
@@ -392,7 +397,9 @@ func serve(ctx context.Context, listen string, e *engine.Engine, handler http.Ha
 		return err
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	// A request under way is let finish: a build arriving, or one being
+	// uploaded to its targets, takes minutes, and cut off it is lost.
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTime)
 	defer cancel()
 	err := srv.Shutdown(shutdown)
 	working.Wait()

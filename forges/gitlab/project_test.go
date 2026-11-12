@@ -120,3 +120,21 @@ func TestAProposalIsABranchOfItsOwnAndAMergeRequestAndIsNeverMadeTwice(t *testin
 		t.Fatalf("got %v, want GitLab's reason passed on", err)
 	}
 }
+
+func TestAPersonsTokenIsNeverCarriedToWhereGitLabSendsIt(t *testing.T) {
+	var carried string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		carried = r.Header.Get("PRIVATE-TOKEN")
+		_, _ = io.WriteString(w, `{"id": 5, "path_with_namespace": "lab/shop"}`)
+	}))
+	defer elsewhere.Close()
+	forge := httptest.NewServer(http.RedirectHandler(elsewhere.URL+"/api/v4/projects/lab%2Fshop", http.StatusFound))
+	defer forge.Close()
+
+	if _, err := (Projects{URL: forge.URL, Token: "a-person's-token"}).Find(context.Background(), "lab/shop"); err == nil {
+		t.Fatal("a redirect was taken for GitLab's answer")
+	}
+	if carried != "" {
+		t.Fatalf("the token reached the address GitLab redirected to: %q", carried)
+	}
+}

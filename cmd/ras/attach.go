@@ -179,6 +179,10 @@ func remote(ctx context.Context, dir string) (forge, project string, err error) 
 	if !ok {
 		return "", "", fmt.Errorf("the origin of %s isn't the address of a project on a GitLab", dir)
 	}
+	// Your own GitLab token is sent there.
+	if err := config.Secure(forge); err != nil {
+		return "", "", fmt.Errorf("the origin of %s: %w", dir, err)
+	}
 	return forge, project, nil
 }
 

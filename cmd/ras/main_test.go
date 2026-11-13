@@ -545,6 +545,8 @@ func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesN
 		"Dockerfile":         "FROM scratch\nEXPOSE 8080\n",
 		"Dockerfile.migrate": "FROM scratch\n",
 		"Dockerfile.seed":    "FROM scratch\n",
+		// How it runs, which RAS reads the way the cluster would.
+		"k8s/shop.yaml": "kind: Deployment\nmetadata: {name: shop}\nspec:\n  template:\n    spec:\n      containers: [{image: shop, ports: [{containerPort: 8080}]}]\n",
 	})
 
 	said, err := say(t, "attach", "-dir", dir)
@@ -559,19 +561,23 @@ func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesN
 	}
 	files := hub.commit["actions"].([]any)
 	file := files[0].(map[string]any)
-	if len(files) != 1 || file["action"] != "create" || file["file_path"] != "ras.yaml" || !strings.Contains(file["content"].(string), "service: shop") {
+	if len(files) != 1 || file["action"] != "create" || file["file_path"] != "ras.yaml" || !strings.Contains(file["content"].(string), "service: shop") || !strings.Contains(file["content"].(string), "port: 8080") {
 		t.Fatalf("the commit adds %v, want the service's manifest, named after its project", files)
 	}
 	description := hub.request["description"].(string)
-	for _, want := range []string{"### shop (`ras.yaml`)", "listens.port: Dockerfile exposes 8080", "jobs.seed.when", "Answer these in the file before merging"} {
+	for _, want := range []string{"### shop (`ras.yaml`)", "listens.port: ", "jobs.seed.when", "What a person has to decide before merging", "### The repository\n\nWhat RAS read, and what it left out:\n- RAS read k8s"} {
 		if !strings.Contains(description, want) {
 			t.Errorf("the merge request says:\n%s\nwant it to say %q", description, want)
 		}
 	}
+	// What is about the repository comes before any one service, and only once.
+	if strings.Index(description, "### The repository") > strings.Index(description, "### shop") || strings.Count(description, "RAS read k8s") != 1 {
+		t.Errorf("the merge request says:\n%s\nwant what RAS read of the repository first, once", description)
+	}
 	if hub.request["target_branch"] != "main" || hub.request["source_branch"] != "ras/describe-services" {
 		t.Fatalf("the merge request is %v", hub.request)
 	}
-	for _, want := range []string{hub.URL + "/lab/shop/-/merge_requests/1", "to answer: jobs.seed.when", "Nothing is attached yet"} {
+	for _, want := range []string{hub.URL + "/lab/shop/-/merge_requests/1", "to decide: jobs.seed.when", "Nothing is attached yet"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("it said:\n%s\nwant it to say %q", said, want)
 		}

@@ -65,14 +65,15 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 
 	// Only what RAS can build is worth proposing: a draft with no
 	// Dockerfile behind it describes nothing.
-	drafts := slices.DeleteFunc(plan.Drafts(repo, path.Base(project.Path)), func(d plan.Draft) bool {
+	all, read := plan.Drafts(repo, path.Base(project.Path))
+	drafts := slices.DeleteFunc(all, func(d plan.Draft) bool {
 		return d.Manifest.Build.Dockerfile == "" && d.Manifest.Image == ""
 	})
 	switch {
 	case len(found) == 0 && len(drafts) == 0:
 		return fmt.Errorf("RAS found no service in %s: no %s and no Dockerfile", project.Path, manifest.File)
 	case len(found) == 0 || (*draft && len(drafts) > 0):
-		if err := request(ctx, out, projects, project, drafts); err != nil {
+		if err := request(ctx, out, projects, project, drafts, read); err != nil {
 			return err
 		}
 	case len(drafts) > 0:
@@ -114,12 +115,18 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // request opens the merge request that gives each drafted service its
-// manifest, and says where it is and what in it is still to be answered.
-func request(ctx context.Context, out io.Writer, projects gitlab.Projects, project gitlab.Project, drafts []plan.Draft) error {
+// manifest, and says where it is and what in it is still to be decided.
+// What RAS read of the repository as a whole comes first: it belongs to
+// no one service.
+func request(ctx context.Context, out io.Writer, projects gitlab.Projects, project gitlab.Project, drafts []plan.Draft, read []string) error {
 	proposal := gitlab.Proposal{Branch: proposed, Title: "Describe each service in a " + manifest.File, Files: map[string]string{}}
 	var body strings.Builder
 	fmt.Fprintf(&body, "RAS read this repository and drafted a `%s` for each service: what it is built from, what is checked before it is built, and where it listens.\n\n", manifest.File)
 	fmt.Fprintf(&body, "From the merge on, RAS follows these files and guesses nothing, so review them like code. Until then nothing about this project changes.\n")
+	if len(read) > 0 {
+		fmt.Fprintf(&body, "\n### The repository\n")
+		list(&body, "What RAS read, and what it left out", read)
+	}
 	for _, d := range drafts {
 		content, err := d.Manifest.Write()
 		if err != nil {
@@ -128,7 +135,7 @@ func request(ctx context.Context, out io.Writer, projects gitlab.Projects, proje
 		proposal.Files[d.File()] = string(content)
 		fmt.Fprintf(&body, "\n### %s (`%s`)\n", d.Manifest.Service, d.File())
 		list(&body, "What RAS guessed, and why", d.Guessed)
-		list(&body, "What RAS couldn't tell. Answer these in the file before merging", d.Asks)
+		list(&body, "What a person has to decide before merging", d.Asks)
 	}
 	proposal.Description = body.String()
 	address, fresh, err := projects.Propose(ctx, project, proposal)
@@ -143,7 +150,7 @@ func request(ctx context.Context, out io.Writer, projects gitlab.Projects, proje
 	for _, d := range drafts {
 		fmt.Fprintf(out, "  %-26s %s\n", d.Manifest.Service, d.File())
 		for _, ask := range d.Asks {
-			fmt.Fprintf(out, "      to answer: %s\n", ask)
+			fmt.Fprintf(out, "      to decide: %s\n", ask)
 		}
 	}
 	return nil

@@ -135,7 +135,7 @@ var (
 // image this repository doesn't build, such as a Redis, gets a draft of its
 // own. A service no workload runs gets none. Without such manifests the
 // drafts are returned as they are.
-func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
+func kubernetesDrafts(repo fs.FS, name string, built []Draft) ([]Draft, []string) {
 	sets := findKubernetes(repo)
 	score := func(s kubeSet) int {
 		n := 0
@@ -153,7 +153,7 @@ func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
 	// Manifests that run nothing built here, or only versions already
 	// released, describe someone else's release.
 	if len(sets) == 0 || score(sets[0]) == 0 {
-		return built
+		return built, nil
 	}
 	set := sets[0]
 
@@ -193,7 +193,7 @@ func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
 	slices.SortFunc(drafts, func(a, b Draft) int { return strings.Compare(a.Dir, b.Dir) })
 
 	// What the set leaves out is said, never dropped silently.
-	note := fmt.Sprintf("kubernetes: RAS read %s, which runs %d of the services this repository builds", set.from, score(set))
+	note := fmt.Sprintf("RAS read %s, which runs %d of the services this repository builds", set.from, score(set))
 	if len(sets) > 1 {
 		var others []string
 		for _, s := range sets[1:] {
@@ -204,11 +204,10 @@ func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
 	notes := []string{note}
 	for i, d := range built {
 		if !taken[i] && d.Manifest.Build.Dockerfile != "" {
-			notes = append(notes, fmt.Sprintf("kubernetes: %s runs nothing built from %s, so RAS drafted no manifest for it; write one if it is released", set.from, d.Dir))
+			notes = append(notes, fmt.Sprintf("%s runs nothing built from %s, so RAS drafted no manifest for it; write one if it is released", set.from, d.Dir))
 		}
 	}
-	drafts[0].Guessed = append(notes, drafts[0].Guessed...)
-	return drafts
+	return drafts, notes
 }
 
 // findKubernetes returns every folder of the repository that holds a

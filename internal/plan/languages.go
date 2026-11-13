@@ -82,7 +82,7 @@ func python(repo fs.FS) (string, []Step, []string) {
 	case glob(repo, "test_*.py", "*_test.py", "tests/test_*.py", "tests/*_test.py"):
 		steps = append(steps, step("test", "there are test files and no test runner is named, so RAS uses Python's own", run+"python -m unittest"))
 	default:
-		unknown = append(unknown, "RAS found no Python tests, so nothing checks this code before it is released.")
+		unknown = append(unknown, "RAS found no Python tests, so nothing checks this code before it is released: add tests to its checks, or merge knowing that.")
 	}
 	return "Python", steps, unknown
 }
@@ -132,7 +132,7 @@ func node(repo fs.FS) (string, []Step, []string) {
 	}
 	var unknown []string
 	if script := manifest.Scripts["test"]; script == "" || strings.Contains(script, "no test specified") {
-		unknown = append(unknown, `package.json has no "test" script, so nothing checks this code before it is released.`)
+		unknown = append(unknown, `package.json has no "test" script, so nothing checks this code before it is released: add tests to its checks, or merge knowing that.`)
 	}
 	return "Node", steps, unknown
 }
@@ -212,7 +212,7 @@ func java(repo fs.FS) (string, []Step, []string) {
 		version, versionWhy = m[1], build+" asks for Java "+m[1]
 	}
 	if !glob(repo, "src/test/java/*", "src/test/java/*/*", "src/test/java/*/*/*", "src/test/kotlin/*") {
-		return "Java", nil, []string{"RAS found no Java tests, so nothing checks this code before it is released."}
+		return "Java", nil, []string{"RAS found no Java tests, so nothing checks this code before it is released: add tests to its checks, or merge knowing that."}
 	}
 	command, tool := "mvn --batch-mode test", "pom.xml is at the root, so RAS runs Maven's tests"
 	switch {
@@ -248,7 +248,7 @@ func dotnet(repo fs.FS) (string, []Step, []string) {
 	tests, _ := fs.Glob(repo, "tests/*.csproj")
 	more, _ := fs.Glob(repo, "*[Tt]ests/*.csproj")
 	if tests = append(tests, more...); len(tests) == 0 {
-		return ".NET", nil, []string{"RAS found no .NET test project, so nothing checks this code before it is released."}
+		return ".NET", nil, []string{"RAS found no .NET test project, so nothing checks this code before it is released: add tests to its checks, or merge knowing that."}
 	}
 	return ".NET", []Step{{Name: "test", Image: "mcr.microsoft.com/dotnet/sdk:" + version, Commands: []string{"dotnet test " + tests[0]},
 		Why: tests[0] + " is a test project, so RAS runs it; " + versionWhy}}, nil

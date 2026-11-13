@@ -158,7 +158,8 @@ func TestSettingsTheProjectsOwnTestsSkipWithoutAreFound(t *testing.T) {
 		t.Fatalf("the tests skip without %v, want only the setting the project's own tests skip without", test.Skips)
 	}
 	// The draft asks for it: a test that skips passes.
-	asks := strings.Join(Drafts(repo(files), "x")[0].Asks, "\n")
+	drafts, _ := Drafts(repo(files), "x")
+	asks := strings.Join(drafts[0].Asks, "\n")
 	if !strings.Contains(asks, "checks.test: its tests read TEST_DATABASE_URL and skip without it") {
 		t.Fatalf("the draft asks:\n%s\nwant the setting asked for under the test's env", asks)
 	}

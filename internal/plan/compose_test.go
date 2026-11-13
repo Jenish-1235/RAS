@@ -27,7 +27,8 @@ func files(texts map[string]string) fstest.MapFS {
 func byService(t *testing.T, repo fstest.MapFS, name string) map[string]Draft {
 	t.Helper()
 	drafts := map[string]Draft{}
-	for _, d := range Drafts(repo, name) {
+	all, _ := Drafts(repo, name)
+	for _, d := range all {
 		drafts[d.Manifest.Service] = d
 	}
 	return drafts
@@ -252,7 +253,7 @@ services:
 }
 
 func TestAComposeFileThatCantBeReadCountsAsAbsent(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"compose.yaml": "services: [not, a, map",
 		"Dockerfile":   "FROM scratch\nEXPOSE 8080\n",
 	}), "api")
@@ -262,7 +263,7 @@ func TestAComposeFileThatCantBeReadCountsAsAbsent(t *testing.T) {
 }
 
 func TestAComposeServiceThatHasAManifestGetsNoDraft(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"compose.yaml":     "services:\n  db:\n    image: postgres:16\n  api:\n    build: ./api\n",
 		"api/Dockerfile":   "FROM scratch\n",
 		"ras/db/ras.yaml":  "service: shop-db\nimage: postgres:16\n",
@@ -294,7 +295,7 @@ func TestADraftHoldsNothingFromTheDotEnvFile(t *testing.T) {
 }
 
 func TestNoDraftLandsOutsideTheRepository(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"compose.yaml": "services:\n  ../../escape:\n    image: redis:7\n  app:\n    build: ../elsewhere\n",
 		"Dockerfile":   "FROM alpine\n",
 	}), "shop")
@@ -371,7 +372,7 @@ func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
 }
 
 func TestACheckNameIsAlwaysOneAManifestTakes(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"Dockerfile":             "FROM node\nEXPOSE 3000\n",
 		"package.json":           `{"scripts": {"test": "jest"}}`,
 		"app.csproj":             "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>",

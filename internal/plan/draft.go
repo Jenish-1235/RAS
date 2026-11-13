@@ -32,8 +32,11 @@ func (d Draft) File() string { return path.Join(d.Dir, manifest.File) }
 // services are; without one, every folder with a Dockerfile is a service.
 // name is the repository's: what a repository that is one service is
 // called, and what the names in its Compose file are put after.
-func Drafts(repo fs.FS, name string) []Draft {
-	drafts := composeDrafts(repo, name)
+//
+// notes say what RAS read of the repository as a whole and what it left
+// out, which belongs to no one service.
+func Drafts(repo fs.FS, name string) (drafts []Draft, notes []string) {
+	drafts = composeDrafts(repo, name)
 	if drafts == nil {
 		for _, s := range Services(repo) {
 			if s.Name == "" {
@@ -41,9 +44,9 @@ func Drafts(repo fs.FS, name string) []Draft {
 			}
 			drafts = append(drafts, draft(s))
 		}
-		drafts = kubernetesDrafts(repo, name, drafts)
+		drafts, notes = kubernetesDrafts(repo, name, drafts)
 	}
-	return slices.DeleteFunc(drafts, func(d Draft) bool { return has(repo, d.File()) })
+	return slices.DeleteFunc(drafts, func(d Draft) bool { return has(repo, d.File()) }), notes
 }
 
 // oneWayIn keeps the way in from outside to one service: a stage has one.

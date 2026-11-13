@@ -41,6 +41,7 @@ func Drafts(repo fs.FS, name string) []Draft {
 			}
 			drafts = append(drafts, draft(s))
 		}
+		drafts = kubernetesDrafts(repo, name, drafts)
 	}
 	return slices.DeleteFunc(drafts, func(d Draft) bool { return has(repo, d.File()) })
 }

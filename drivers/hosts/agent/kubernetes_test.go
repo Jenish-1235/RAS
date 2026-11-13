@@ -73,7 +73,8 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 	fake := &cluster{stated: map[string]map[string]any{}}
 	api := httptest.NewServer(fake)
 	defer api.Close()
-	k := &Kubernetes{API: api.URL}
+	// It was found in another project's namespace before this one took it over.
+	k := &Kubernetes{API: api.URL, homes: map[string]string{"shop": "ras-3"}}
 	ctx := context.Background()
 	how := hosts.Container{
 		Network: "ras-7", Owner: "7", Publish: []string{"20001:8080"}, Aliases: []string{"web"}, Probe: "/healthz",
@@ -82,6 +83,9 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 	}
 	if err := k.Replace(ctx, "shop", "registry.example.com/shop@sha256:"+strings.Repeat("a", 64), "rev1", how); err != nil {
 		t.Fatal(err)
+	}
+	if at := k.Reach(ctx, "shop", "http://127.0.0.1:20001/healthz"); at != "http://shop.ras-7.svc:20001/healthz" {
+		t.Fatalf("its health is asked at %q, want its name in the namespace it was just put in", at)
 	}
 
 	if fake.stated["PATCH /api/v1/namespaces/ras-7"] == nil {

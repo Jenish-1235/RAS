@@ -9,7 +9,7 @@ import (
 )
 
 func TestADraftKeepsApartWhatWasGuessedAndWhatMustBeAnswered(t *testing.T) {
-	drafts := Drafts(fstest.MapFS{
+	drafts, _ := Drafts(fstest.MapFS{
 		"go.mod":             {Data: []byte("module example.com/api\n\ngo 1.26\n")},
 		"main_test.go":       {Data: []byte("package main\n")},
 		"Dockerfile":         {Data: []byte("FROM scratch\nEXPOSE 8080\n")},
@@ -42,7 +42,8 @@ func TestADraftKeepsApartWhatWasGuessedAndWhatMustBeAnswered(t *testing.T) {
 }
 
 func TestADraftAsksForWhatNoFileShows(t *testing.T) {
-	d := Drafts(fstest.MapFS{"Dockerfile": {Data: []byte("FROM scratch\n")}}, "worker")[0]
+	all, _ := Drafts(fstest.MapFS{"Dockerfile": {Data: []byte("FROM scratch\n")}}, "worker")
+	d := all[0]
 	if asks := strings.Join(d.Asks, "\n"); !strings.Contains(asks, "listens.port: Dockerfile exposes no port") {
 		t.Fatalf("asks:\n%s\nwant the port asked for", asks)
 	}
@@ -52,7 +53,7 @@ func TestADraftAsksForWhatNoFileShows(t *testing.T) {
 }
 
 func TestAServiceThatHasAManifestGetsNoDraft(t *testing.T) {
-	drafts := Drafts(fstest.MapFS{
+	drafts, _ := Drafts(fstest.MapFS{
 		"src/cart/Dockerfile": {Data: []byte("FROM scratch\nEXPOSE 7070\n")},
 		"src/cart/ras.yaml":   {Data: []byte("service: cart\n")},
 		"src/mail/Dockerfile": {Data: []byte("FROM scratch\nEXPOSE 8080\n")},
@@ -69,7 +70,7 @@ func TestARepositoryWhoseDockerfilesAreKeptApartFromItsCodeIsOneService(t *testi
 		"packaging/docker/alpine/Dockerfile": {Data: []byte("FROM alpine\nEXPOSE 8080\n")},
 		"packaging/rpm/Dockerfile":           {Data: []byte("FROM fedora\n")},
 	}
-	drafts := Drafts(repo, "reader")
+	drafts, _ := Drafts(repo, "reader")
 	if len(drafts) != 1 || drafts[0].File() != "ras.yaml" {
 		t.Fatalf("drafts = %+v, want the repository as one service", drafts)
 	}
@@ -87,7 +88,7 @@ func TestARepositoryWhoseDockerfilesAreKeptApartFromItsCodeIsOneService(t *testi
 
 	// A folder with code of its own is a service, so nothing is merged.
 	repo["packaging/rpm/package.json"] = &fstest.MapFile{Data: []byte(`{"scripts":{"test":"node test.js"}}`)}
-	if drafts := Drafts(repo, "reader"); len(drafts) != 3 {
+	if drafts, _ := Drafts(repo, "reader"); len(drafts) != 3 {
 		t.Fatalf("drafted %d services, want each folder as its own once one of them holds code", len(drafts))
 	}
 }

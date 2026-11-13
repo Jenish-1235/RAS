@@ -703,29 +703,41 @@ func (k *Kubernetes) Remove(ctx context.Context, service string) error {
 }
 
 // door makes the service its stage's way in from outside, leading to the
-// container's port, or takes that away when port is 0. The way in is a
-// load balancer on port 80, as a cloud's cluster gives one and k3s does
-// on the node itself, and a policy that lets anyone reach that port of the
+// container's port, or closes it when port is 0. The way in is a load
+// balancer on port 80, as a cloud's cluster gives one and k3s does on the
+// node itself, and a policy that lets anyone reach that port of the
 // service's pods, and only that one: the rest of the namespace stays
-// closed.
+// closed. Closed, the policy lets nothing in, which leaves the namespace's
+// own policy as all there is: the agent may change a policy, not delete one.
 func (k *Kubernetes) door(ctx context.Context, service, ns string, port int) error {
 	name := service + doorSuffix
 	balancer := "/api/v1/namespaces/" + ns + "/services/" + name
 	policy := "/apis/networking.k8s.io/v1/namespaces/" + ns + "/networkpolicies/" + name
 	if port == 0 {
-		for _, path := range []string{balancer, policy} {
-			if err := k.do(ctx, http.MethodDelete, path, "", nil, nil); err != nil && !missing(err) {
-				return fmt.Errorf("close %s's way in: %w", service, err)
-			}
+		if err := k.do(ctx, http.MethodDelete, balancer, "", nil, nil); err != nil && !missing(err) {
+			return fmt.Errorf("close %s's way in: %w", service, err)
 		}
-		return nil
+		var open object
+		switch err := k.do(ctx, http.MethodGet, policy, "", nil, &open); {
+		case missing(err):
+			return nil // it never was the way in
+		case err != nil:
+			return fmt.Errorf("close %s's way in: %w", service, err)
+		}
 	}
 	pods := map[string]any{"matchLabels": map[string]string{serviceLabel: service}}
+	let := []map[string]any{}
+	if port != 0 {
+		let = append(let, map[string]any{"ports": []map[string]any{{"port": port}}})
+	}
 	if err := k.apply(ctx, policy, map[string]any{
 		"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]any{"name": name},
-		"spec": map[string]any{"podSelector": pods, "policyTypes": []string{"Ingress"}, "ingress": []map[string]any{{"ports": []map[string]any{{"port": port}}}}},
+		"spec": map[string]any{"podSelector": pods, "policyTypes": []string{"Ingress"}, "ingress": let},
 	}); err != nil {
-		return fmt.Errorf("open %s's way in: %w", service, err)
+		return fmt.Errorf("%s %s's way in: %w", map[bool]string{true: "open", false: "close"}[port != 0], service, err)
+	}
+	if port == 0 {
+		return nil
 	}
 	if err := k.apply(ctx, balancer, map[string]any{
 		"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": name},

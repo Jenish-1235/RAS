@@ -38,6 +38,12 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &body)
 		c.stated[r.Method+" "+path] = body
 		answer(map[string]any{})
+	case strings.Contains(path, "/networkpolicies/"):
+		if stated := c.stated["PATCH "+path]; stated != nil {
+			answer(stated)
+		} else {
+			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+		}
 	case strings.HasSuffix(path, "/secrets/ras-secrets"), strings.HasSuffix(path, "/secrets/ras-agent"):
 		http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
 	case path == "/api/v1/services" && query == "ras.port=20013":
@@ -166,13 +172,15 @@ func TestOnAClusterTheWayInFromOutsideIsALoadBalancerOnPort80(t *testing.T) {
 		t.Errorf("took away %v, want the way in kept", fake.deleted)
 	}
 
-	// It is taken away with the service.
+	// It is closed with the service: the load balancer goes, and the policy
+	// lets nothing in. The agent may change a policy, not delete one.
 	fake.deleted = nil
 	if err := k.Remove(context.Background(), "shop"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(fake.deleted, func(p string) bool { return strings.HasSuffix(p, "/services/shop-public") }) || !slices.ContainsFunc(fake.deleted, func(p string) bool { return strings.HasSuffix(p, "/networkpolicies/shop-public") }) {
-		t.Errorf("removing the service took away %v, want its way in with it", fake.deleted)
+	closed, _ := json.Marshal(fake.stated["PATCH /apis/networking.k8s.io/v1/namespaces/ras-7/networkpolicies/shop-public"])
+	if !slices.ContainsFunc(fake.deleted, func(p string) bool { return strings.HasSuffix(p, "/services/shop-public") }) || !strings.Contains(string(closed), `"ingress":[]`) || slices.ContainsFunc(fake.deleted, func(p string) bool { return strings.Contains(p, "/networkpolicies/") }) {
+		t.Errorf("removing the service took away %v and left the policy %s, want the load balancer gone and the policy letting nothing in", fake.deleted, closed)
 	}
 }
 

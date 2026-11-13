@@ -134,6 +134,8 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 		`"readinessProbe":{"failureThreshold":2,"httpGet":{"path":"/healthz","port":8080}`, `"livenessProbe":{"failureThreshold":3,"periodSeconds":10,"tcpSocket":{"port":8080}}`,
 		// It can gain no privilege, and holds no token for the cluster.
 		`"allowPrivilegeEscalation":false`, `"seccompProfile":{"type":"RuntimeDefault"}`, `"automountServiceAccountToken":false`, `"requests":{"cpu":"25m","memory":"64Mi"}`,
+		// A pod being stopped answers a little longer, while the cluster stops sending it traffic.
+		`"lifecycle":{"preStop":{"sleep":{"seconds":5}}}`,
 	} {
 		if !strings.Contains(string(stated), want) {
 			t.Errorf("the Deployment was stated as\n%s\nwant it to hold %s", stated, want)

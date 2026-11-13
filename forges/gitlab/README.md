@@ -8,7 +8,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - `Pipeline`: the project's ID and its full path today, the branch or tag, whether GitLab protects it, and who started the pipeline.
 - `Render(services, run)`: the pipeline for the services a run touches, as their manifests describe them: for each, its checks, its build and the hand-over to RAS.
 - `Remote(address)`: the GitLab a git remote is on and the project's path there, with any credentials in the address dropped.
-- `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID, path and default branch. `UsePipeline` sets its CI/CD configuration file and makes its ID lead the subject of its ID tokens. `Propose` puts new files on a branch of their own and opens the merge request for them.
+- `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID, path, default branch and whether its CI/CD is switched off. `UsePipeline` sets its CI/CD configuration file, makes its ID lead the subject of its ID tokens, and switches CI/CD on for the project's members when it was off, never widening who sees its pipelines. `Propose` puts new files on a branch of their own and opens the merge request for them.
 - `Entry(ras)`: the one pipeline every attached project shares. Its first job runs `ras plan -pipeline gitlab` and its second runs what that wrote.
 
 ## Rules

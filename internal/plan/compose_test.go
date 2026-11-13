@@ -506,13 +506,17 @@ func TestAComposeServicePublishedOnPort80IsTheWayInFromOutside(t *testing.T) {
   api:
     build: ./api
     ports: [{target: 3000, published: 3000}]
+  tls:
+    build: ./tls
+    ports: ["443:8443"]
 `,
-		"web/Dockerfile": "FROM scratch\n", "admin/Dockerfile": "FROM scratch\n", "api/Dockerfile": "FROM scratch\n",
+		"web/Dockerfile": "FROM scratch\n", "admin/Dockerfile": "FROM scratch\n", "api/Dockerfile": "FROM scratch\n", "tls/Dockerfile": "FROM scratch\n",
 	}), "shop")
 	if web := drafts["shop-web"].Manifest.Listens; !web.Public || web.Port != 8080 {
 		t.Errorf("web listens %+v, want it the way in, on its own port 8080", web)
 	}
-	for _, name := range []string{"shop-admin", "shop-api"} {
+	// What answers on 443 speaks TLS, and the way in is plain HTTP on 80.
+	for _, name := range []string{"shop-admin", "shop-api", "shop-tls"} {
 		if d := drafts[name].Manifest.Listens; d.Public {
 			t.Errorf("%s is the way in, but it is published only on the machine itself or on a port people don't open", name)
 		}

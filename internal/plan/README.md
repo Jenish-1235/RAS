@@ -31,7 +31,7 @@ Reads a repository and drafts the manifest of each service that has none. What R
 - A port comes from what the Compose file publishes or exposes, then from where its other services call it, then the Dockerfile, then what a well-known image listens on (`wellKnown`). A built service with none is drafted as answering on no port.
 - A setting whose whole value is a variable named like a secret becomes a secret: made by the machine when Compose had a fallback, put there by a person when it had none. A secret written out in the file is kept and asked about, so the services that share it still agree. A secret inside a larger value, such as a database's address, is drafted with `as`.
 - The package is pure: it reads an `fs.FS`, and runs nothing.
-- A service is drafted as its stages' way in from outside (`listens.public`) when a Kubernetes `LoadBalancer` sends it traffic, or Compose publishes it on port 80 or 443 to anyone (not only on `127.0.0.1`). A stage has one way in: when several services of a repository would be it, none is drafted as it and each asks which.
+- A service is drafted as its stages' way in from outside (`listens.public`) when a Kubernetes `LoadBalancer` sends it traffic, or Compose publishes it on port 80 to anyone (not only on `127.0.0.1`; port 443 speaks TLS, and the way in is plain HTTP). A stage has one way in: when several services of a repository would be it, none is drafted as it and each asks which.
 
 ## Connections
 - Imports: `internal/manifest`, for the manifest a draft is, and the YAML parser, for Compose files and Kubernetes manifests.

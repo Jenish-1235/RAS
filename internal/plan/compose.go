@@ -760,9 +760,11 @@ func (c composed) port(local string, s composeService, dockerfile, image string)
 	return 0, ""
 }
 
-// outside returns the port of the machine, 80 or 443, on which the
-// service is published to anyone, or "". A port published only on the
-// machine's own address is for the developer, not the world.
+// outside returns "80" when the service is published on the machine's
+// port 80 to anyone, or "". A port published only on the machine's own
+// address is for the developer, not the world. Port 443 doesn't count:
+// what answers there speaks TLS, and the way in RAS opens is plain HTTP
+// on port 80.
 func (c composed) outside(s composeService) string {
 	for _, published := range s.Ports {
 		written, _ := filled(string(published), c.env)
@@ -770,8 +772,8 @@ func (c composed) outside(s composeService) string {
 		if len(parts) < 2 || len(parts) == 3 && (parts[0] == "127.0.0.1" || parts[0] == "localhost") {
 			continue
 		}
-		if host := parts[len(parts)-2]; host == "80" || host == "443" {
-			return host
+		if parts[len(parts)-2] == "80" {
+			return "80"
 		}
 	}
 	return ""

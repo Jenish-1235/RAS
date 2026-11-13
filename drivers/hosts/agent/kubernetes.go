@@ -71,6 +71,17 @@ const (
 // runtime's default filter of system calls.
 var locked = map[string]any{"allowPrivilegeEscalation": false, "seccompProfile": map[string]string{"type": "RuntimeDefault"}}
 
+// drain holds a pod that is being stopped for a few seconds before its
+// program is told to stop. The cluster takes a pod off its Service at the
+// moment it tells it to stop, and those that send traffic learn of that a
+// moment later: a program that exits at once would turn that traffic away.
+// The cluster does the waiting itself, so it works for an image with no
+// shell or sleep in it.
+var drain = map[string]any{"preStop": map[string]any{"sleep": map[string]int{"seconds": drainSeconds}}}
+
+// drainSeconds is how long a pod that is being stopped still answers.
+const drainSeconds = 5
+
 // asked is what a container is given when its service doesn't say what it
 // needs: enough for the cluster to place it.
 var asked = map[string]any{"requests": map[string]string{"cpu": "25m", "memory": "64Mi"}}
@@ -289,7 +300,7 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 		return err
 	}
 	labels := map[string]string{serviceLabel: service}
-	container := map[string]any{"name": "app", "image": image, "env": env, "securityContext": locked, "resources": asked}
+	container := map[string]any{"name": "app", "image": image, "env": env, "securityContext": locked, "resources": asked, "lifecycle": drain}
 	if len(how.Command) > 0 {
 		container["args"] = how.Command
 	}

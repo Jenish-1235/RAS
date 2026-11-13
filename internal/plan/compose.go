@@ -171,11 +171,15 @@ type composePort string
 
 func (p *composePort) UnmarshalYAML(node *yaml.Node) error {
 	var long struct {
-		Target string `yaml:"target"`
+		Target    string `yaml:"target"`
+		Published string `yaml:"published"`
 	}
 	if node.Kind == yaml.MappingNode {
 		err := node.Decode(&long)
 		*p = composePort(long.Target)
+		if long.Published != "" {
+			*p = composePort(long.Published + ":" + long.Target)
+		}
 		return err
 	}
 	*p = composePort(node.Value)
@@ -472,7 +476,7 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 		}
 		drafts = append(drafts, d)
 	}
-	return drafts
+	return oneWayIn(drafts)
 }
 
 // runsOnceFor returns the service a built Compose service is a job of, or
@@ -596,6 +600,10 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 	switch d.Manifest.Listens.Port = port; {
 	case port != 0:
 		because("listens.port: %s", why)
+		if on := c.outside(s); on != "" {
+			d.Manifest.Listens.Public = true
+			because("listens.public: %s publishes it on port %s of the machine, so it is each stage's way in from outside", c.file, on)
+		}
 		if at := probed.FindStringSubmatch(s.Healthcheck.Test.String()); at != nil && (at[1] == "" || at[1] == strconv.Itoa(port)) {
 			d.Manifest.Listens.Health = max(at[2], "/")
 			because("listens.health: its health check in %s asks %s", c.file, d.Manifest.Listens.Health)
@@ -750,6 +758,25 @@ func (c composed) port(local string, s composeService, dockerfile, image string)
 		return port, fmt.Sprintf("the %s image listens on %d", kind, port)
 	}
 	return 0, ""
+}
+
+// outside returns "80" when the service is published on the machine's
+// port 80 to anyone, or "". A port published only on the machine's own
+// address is for the developer, not the world. Port 443 doesn't count:
+// what answers there speaks TLS, and the way in RAS opens is plain HTTP
+// on port 80.
+func (c composed) outside(s composeService) string {
+	for _, published := range s.Ports {
+		written, _ := filled(string(published), c.env)
+		parts := strings.Split(strings.SplitN(written, "/", 2)[0], ":")
+		if len(parts) < 2 || len(parts) == 3 && (parts[0] == "127.0.0.1" || parts[0] == "localhost") {
+			continue
+		}
+		if parts[len(parts)-2] == "80" {
+			return "80"
+		}
+	}
+	return ""
 }
 
 // setting turns one value of a service's environment into a setting. It

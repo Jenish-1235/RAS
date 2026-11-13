@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -38,6 +39,8 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &body)
 		c.stated[r.Method+" "+path] = body
 		answer(map[string]any{})
+	case strings.HasSuffix(path, "/secrets/ras-secrets") && c.crashes != "":
+		answer(map[string]any{"data": map[string]string{"db-password": base64.StdEncoding.EncodeToString([]byte("hunter2-very-secret"))}})
 	case strings.HasSuffix(path, "/secrets/ras-secrets"), strings.HasSuffix(path, "/secrets/ras-agent"):
 		http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
 	case path == "/api/v1/services" && query == "ras.port=20013":
@@ -71,7 +74,7 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}}}}},
 		}}})
 	case strings.HasSuffix(path, "/log") && r.URL.Query().Get("previous") == "true":
-		_, _ = io.WriteString(w, "panic: environment variable \"CART_ADDR\" not set\n\ngoroutine 1 [running]:\nmain.mustMapEnv(...)\n")
+		_, _ = io.WriteString(w, "panic: dial postgres://shop:hunter2-very-secret@db/shop: connection refused\n\ngoroutine 1 [running]:\nmain.connect(...)\n")
 	case strings.HasSuffix(path, "/log"):
 		_, _ = io.WriteString(w, "applying 0007_orders\nmigrate: column \"total\" already exists\n")
 	default:
@@ -160,12 +163,15 @@ func TestOnAClusterAPodThatKeepsCrashingSaysWhatItLastPrinted(t *testing.T) {
 	api := httptest.NewServer(&cluster{stated: map[string]map[string]any{}, crashes: image})
 	defer api.Close()
 	k := &Kubernetes{API: api.URL}
-	err := k.Replace(context.Background(), "shop", image, "rev1", hosts.Container{Network: "ras-7", Owner: "7", Publish: []string{"20001:8080"}})
-	if err == nil || err.Error() != `its pod can't start: it keeps crashing. It last printed: panic: environment variable "CART_ADDR" not set` {
-		t.Fatalf("err = %v, want why the program crashed, from the run that ended", err)
+	// What it printed is reported, and the password it was given is not.
+	how := hosts.Container{Network: "ras-7", Owner: "7", Publish: []string{"20001:8080"}, Secrets: []hosts.Secret{{Name: "DATABASE_URL", Key: "db-password", Form: "postgres://shop:{secret}@db/shop"}}}
+	err := k.Replace(context.Background(), "shop", image, "rev1", how)
+	want := "panic: dial postgres://shop:[secret db-password]@db/shop: connection refused"
+	if err == nil || err.Error() != "its pod can't start: it keeps crashing. It last printed: "+want {
+		t.Fatalf("err = %v, want why the program crashed, from the run that ended, with its secret hidden", err)
 	}
-	if said, err := k.Said(context.Background(), "shop"); err != nil || cause(said) != `panic: environment variable "CART_ADDR" not set` {
-		t.Fatalf("it said %q, %v; want what its crashed run printed", said, err)
+	if said, err := k.Said(context.Background(), "shop", how); err != nil || cause(said) != want || strings.Contains(said, "hunter2") {
+		t.Fatalf("it said %q, %v; want what its crashed run printed, with its secret hidden", said, err)
 	}
 }
 
@@ -245,7 +251,7 @@ func TestOnAClusterOnlyTheNewVersionsPodsSayWhetherItIsReady(t *testing.T) {
 	defer api.Close()
 	k := &Kubernetes{API: api.URL}
 	// The version before crash-loops on its way out; that is not this one failing.
-	if err := k.ready(context.Background(), "shop", "ras-7", "new", "r2"); err != nil {
+	if err := k.ready(context.Background(), "shop", "ras-7", "new", "r2", hosts.Container{}); err != nil {
 		t.Fatalf("got %v, want the new version ready once its rollout ends", err)
 	}
 }

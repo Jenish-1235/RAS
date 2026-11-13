@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -102,14 +103,35 @@ func (Docker) Up(ctx context.Context, service string) (bool, int, error) {
 	return running == "true", restarts, err
 }
 
+// Docker can say what a container printed: the agent reports why one
+// didn't come up in its own words.
+var _ Teller = Docker{}
+
 // Said returns the end of what the service's container printed, the run
-// before a restart included.
-func (Docker) Said(ctx context.Context, service string) (string, error) {
+// before a restart included, with its secrets' values hidden.
+func (d Docker) Said(ctx context.Context, service string, how hosts.Container) (string, error) {
 	name, err := containerName(service)
 	if err != nil {
 		return "", err
 	}
-	return docker(ctx, 10*time.Second, "logs", "--tail", "50", name)
+	output, err := docker(ctx, 10*time.Second, "logs", "--tail", "50", name)
+	return hidden(output, d.values(how)), err
+}
+
+// values returns the secrets how names that this machine keeps, by key.
+// One it doesn't have is left out: it is never made here.
+func (d Docker) values(how hosts.Container) map[string]string {
+	dir := cmp.Or(d.Secrets, secretsDir)
+	values := map[string]string{}
+	for _, s := range how.Secrets {
+		if !secretName.MatchString(how.Owner) || !secretName.MatchString(s.Key) {
+			continue
+		}
+		if value, err := kept(filepath.Join(dir, how.Owner, s.Key), false); err == nil {
+			values[s.Key] = value
+		}
+	}
+	return values
 }
 
 // Pull fetches an image. The registry login is the host's own.
@@ -207,6 +229,10 @@ func (d Docker) Finish(ctx context.Context, id, service, job, image string, how 
 	defer done()
 	// A job that is the service's own image, run another way, says how.
 	_, err = docker(ctx, jobLimit, append(append(append([]string{"run", "--rm", "--name", name}, settings...), image), how.Command...)...)
+	if err != nil {
+		// What the job printed is reported, so its secrets are taken out.
+		err = errors.New(hidden(err.Error(), d.values(how)))
+	}
 	if err != nil && ctx.Err() == nil {
 		// Over its time, or docker was cut off: what still runs is stopped.
 		_, _ = docker(context.WithoutCancel(ctx), time.Minute, "rm", "--force", name)

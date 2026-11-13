@@ -167,6 +167,12 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 		}
 		args = append(args, "--publish", p)
 	}
+	// The way in from outside is the machine's port 80, leading where the
+	// platform's port does.
+	if how.Public && len(how.Publish) > 0 {
+		_, inner, _ := strings.Cut(how.Publish[0], ":")
+		args = append(args, "--publish", "80:"+inner)
+	}
 	settings, done, err := d.surroundings(ctx, service, how)
 	if err != nil {
 		return err

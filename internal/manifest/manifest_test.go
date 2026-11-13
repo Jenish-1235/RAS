@@ -67,6 +67,7 @@ func TestAManifestThatCannotBeFollowedSaysWhichLineOfItIsWrong(t *testing.T) {
 		"service: cart\nlistens: {port: 7070}\n":                                                                             "build.dockerfile",
 		least + "replicas: 3\n":                                                                                              "replicas",
 		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070, health: healthz}\n":                           "listens.health",
+		"service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {public: true}\n":                                          "listens.public",
 		least + "checks: {test: {image: golang}}\n":                                                                          "checks.test",
 		least + "checks: {test: {image: golang, run: [go test], beside: [{name: db}]}}\n":                                    "checks.test.beside",
 		least + "jobs: {migrate: {dockerfile: Dockerfile.migrate}}\n":                                                        "jobs.migrate.when",

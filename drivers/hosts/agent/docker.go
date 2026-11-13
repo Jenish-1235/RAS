@@ -102,6 +102,16 @@ func (Docker) Up(ctx context.Context, service string) (bool, int, error) {
 	return running == "true", restarts, err
 }
 
+// Said returns the end of what the service's container printed, the run
+// before a restart included.
+func (Docker) Said(ctx context.Context, service string) (string, error) {
+	name, err := containerName(service)
+	if err != nil {
+		return "", err
+	}
+	return docker(ctx, 10*time.Second, "logs", "--tail", "50", name)
+}
+
 // Pull fetches an image. The registry login is the host's own.
 func (Docker) Pull(ctx context.Context, image string) error {
 	if !hosts.IsImage(image) {

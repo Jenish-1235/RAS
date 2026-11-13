@@ -179,6 +179,7 @@ type object struct {
 		Namespace         string
 		Generation        int64
 		Annotations       map[string]string
+		CreationTimestamp string // RFC 3339, so it sorts as text
 		DeletionTimestamp string
 	}
 	Data map[string]string
@@ -587,7 +588,17 @@ func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision str
 				continue
 			}
 			for _, c := range pod.Status.ContainerStatuses {
-				if w := c.State.Waiting; w != nil && slices.Contains([]string{"ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CrashLoopBackOff", "CreateContainerConfigError", "CreateContainerError"}, w.Reason) {
+				w := c.State.Waiting
+				switch {
+				case w == nil:
+				case w.Reason == "CrashLoopBackOff":
+					// The cluster only says it keeps restarting; the program
+					// said why, in the run that ended.
+					if said := cause(k.printed(ctx, ns, pod.Metadata.Name, true)); said != "" {
+						return fmt.Errorf("its pod can't start: it keeps crashing. It last printed: %s", said)
+					}
+					return fmt.Errorf("its pod can't start: %s: %s", w.Reason, strings.TrimSpace(w.Message))
+				case slices.Contains([]string{"ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError"}, w.Reason):
 					return fmt.Errorf("its pod can't start: %s: %s", w.Reason, strings.TrimSpace(w.Message))
 				}
 			}
@@ -601,6 +612,44 @@ func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision str
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// printed returns the end of what a pod's container printed: in the run
+// that ended before its last restart, or in the one going now. It is ""
+// when that can't be read.
+func (k *Kubernetes) printed(ctx context.Context, ns, pod string, ended bool) string {
+	var log string
+	path := "/api/v1/namespaces/" + ns + "/pods/" + pod + "/log?tailLines=50"
+	if ended {
+		path += "&previous=true"
+	}
+	if err := k.do(ctx, http.MethodGet, path, "", nil, &log); err != nil {
+		return ""
+	}
+	return log
+}
+
+// Said returns the end of what the service's newest pod printed, in the
+// run before its last restart when it has restarted.
+func (k *Kubernetes) Said(ctx context.Context, service string) (string, error) {
+	k.mu.Lock()
+	ns := k.homes[service]
+	k.mu.Unlock()
+	if ns == "" {
+		return "", fmt.Errorf("%s has not been put on this cluster", service)
+	}
+	pods, err := k.pods(ctx, ns, serviceLabel+"="+service)
+	if err != nil || len(pods) == 0 {
+		return "", err
+	}
+	newest := slices.MaxFunc(pods, func(a, b object) int {
+		return strings.Compare(a.Metadata.CreationTimestamp, b.Metadata.CreationTimestamp)
+	})
+	restarted := false
+	for _, c := range newest.Status.ContainerStatuses {
+		restarted = restarted || c.RestartCount > 0
+	}
+	return k.printed(ctx, ns, newest.Metadata.Name, restarted), nil
 }
 
 // Finish runs the service's job from image to its end as a Job in the

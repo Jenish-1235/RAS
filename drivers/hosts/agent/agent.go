@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -250,7 +251,7 @@ func (a *Agent) finish(ctx context.Context, id string, order hosts.JobOrder) {
 		status.Measure = &measure
 		a.log.Info("load test finished", "service", order.Service, "requests", measure.Requests, "p95", measure.P95, "errors", measure.ErrorRate)
 	} else if err := a.runJob(ctx, id, order); err != nil {
-		status = hosts.JobStatus{State: hosts.Failed, Detail: ending(err.Error())}
+		status = hosts.JobStatus{State: hosts.Failed, Detail: cause(err.Error())}
 		a.log.Error("job failed", "service", order.Service, "job", order.Name, "err", err)
 	} else {
 		a.log.Info("job finished", "service", order.Service, "job", order.Name)
@@ -362,15 +363,45 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	return true, a.answers(ctx, name, order.Run)
 }
 
-// ending returns the last line of what a job printed, which is where a job
-// says why it failed. The lines before it are its progress.
-func ending(output string) string {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	last := lines[len(lines)-1]
-	if len(last) > maxDetail {
-		last = last[:maxDetail] + "…"
+// exited is the line a program's runner adds when it ends, which says
+// nothing of why.
+var exited = regexp.MustCompile(`^exit status [0-9]+$`)
+
+// failing is how a line of output says something went wrong.
+var failing = regexp.MustCompile(`(?i)\b(error|exception|fail(ed|ure|s)?|refused|denied|not set|not found)\b`)
+
+// cause returns the line of what a program printed that says why it
+// stopped. Go says it first, in its panic; most others say it last, under
+// their progress, often above a stack of where it happened. A frame of
+// that stack is never the cause: it is indented, or names a goroutine or
+// how the program exited.
+func cause(output string) string {
+	var lines []string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimRight(line, " \r\t")
+		if line == "" || line != strings.TrimLeft(line, " \t") || strings.HasPrefix(line, "goroutine ") || exited.MatchString(line) {
+			continue
+		}
+		lines = append(lines, line)
 	}
-	return last
+	if len(lines) == 0 {
+		return ""
+	}
+	said := lines[len(lines)-1]
+	if i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ") }); i >= 0 {
+		said = lines[i]
+	} else {
+		for _, line := range slices.Backward(lines) {
+			if failing.MatchString(line) {
+				said = line
+				break
+			}
+		}
+	}
+	if len(said) > maxDetail {
+		said = said[:maxDetail] + "…"
+	}
+	return said
 }
 
 // answers waits for a service that was just started to pass its health check.
@@ -381,7 +412,7 @@ func (a *Agent) answers(ctx context.Context, name string, run hosts.Run) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("it didn't answer its health check within %s", a.StartTimeout)
+			return a.because(ctx, name, fmt.Errorf("it didn't answer its health check within %s", a.StartTimeout))
 		}
 		select {
 		case <-ctx.Done():
@@ -389,6 +420,30 @@ func (a *Agent) answers(ctx context.Context, name string, run hosts.Run) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// Teller is a way of running containers that can show what a service's
+// container last printed.
+type Teller interface {
+	Said(ctx context.Context, service string) (string, error)
+}
+
+// because adds to why a service didn't come up what the service itself
+// said, when the way it runs can show it: a crash's own words are what
+// tells a person what to fix.
+func (a *Agent) because(ctx context.Context, name string, err error) error {
+	teller, ok := a.Containers.(Teller)
+	if !ok {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if output, failed := teller.Said(ctx, name); failed == nil {
+		if said := cause(output); said != "" {
+			return fmt.Errorf("%w. It last printed: %s", err, said)
+		}
+	}
+	return err
 }
 
 // fetch downloads a release, checks its digest and unpacks it. A release

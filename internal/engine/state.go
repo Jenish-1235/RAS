@@ -90,6 +90,7 @@ type state struct {
 	ran      map[due]int64         // the last run of each scheduled job that ended, well or not
 	started  map[due]int64         // the run of each scheduled job that started and hasn't ended
 	trials   map[string][]TrialRun // by service: every load test that ended, oldest first
+	retired  map[string]bool       // services retired, with nothing of them left running, and not attached or released since
 }
 
 // due names a scheduled job of a service on one target.
@@ -108,6 +109,7 @@ func newState() *state {
 		ran:      map[due]int64{},
 		started:  map[due]int64{},
 		trials:   map[string][]TrialRun{},
+		retired:  map[string]bool{},
 	}
 }
 
@@ -160,11 +162,13 @@ func (s *state) apply(e ledger.Event) error {
 		return nil
 	case evAdopted:
 		s.versions[e.Service] = append(s.versions[e.Service], *p.Version)
+		delete(s.retired, e.Service)
 		for _, target := range p.Targets {
 			s.live[driver.Workload{Target: target, Service: e.Service}] = p.Version.Tag
 		}
 		return nil
 	case evAttached:
+		delete(s.retired, p.Attached.Name)
 		if i := slices.IndexFunc(s.attached, func(a Service) bool { return a.Name == p.Attached.Name }); i >= 0 {
 			s.attached[i] = *p.Attached
 			return nil
@@ -191,6 +195,14 @@ func (s *state) apply(e ledger.Event) error {
 		for _, target := range p.Targets {
 			delete(s.live, driver.Workload{Target: target, Service: e.Service})
 		}
+		// A target that kept running it, or one it couldn't be told about,
+		// still holds it.
+		s.retired[e.Service] = true
+		for w := range s.live {
+			if w.Service == e.Service {
+				delete(s.retired, e.Service)
+			}
+		}
 		return nil
 	case evPrepared:
 		versions := s.versions[e.Service]
@@ -210,6 +222,7 @@ func (s *state) apply(e ledger.Event) error {
 		return nil
 	case evReleaseStarted:
 		s.releases = append(s.releases, p.Release)
+		delete(s.retired, e.Service)
 		return nil
 	case evGrantCreated:
 		s.grants = append(s.grants, *p.Grant)

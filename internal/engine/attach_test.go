@@ -195,6 +195,45 @@ func TestAttachRefusesWhatCannotWorkAndThenAttachesNothing(t *testing.T) {
 	}
 }
 
+func TestARetiredServiceCanBeTakenOverByAnotherProject(t *testing.T) {
+	log := ledger.Memory()
+	e := platform(t, log, &scripted{}, &scripted{})
+	ctx, now := context.Background(), start
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.PushVersion(ctx, ci, engine.Version{Service: "cart", Tag: "1.0.0", Ref: "img"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, now, &you)
+
+	copied := &engine.Origin{ID: "9", Path: "lab/shop-copy"}
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: copied}}, "", now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "retire it first") {
+		t.Fatalf("got %v, want a running service kept by the project that builds it", err)
+	}
+	if err := e.Retire(ctx, you, "cart", "the shop moved to its copy", now); err != nil {
+		t.Fatal(err)
+	}
+	attached, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: copied}}, "", now)
+	if err != nil || attached[0].Port != 20000 {
+		t.Fatalf("attached %+v, %v; want the retired cart taken over, on the port it had", attached, err)
+	}
+
+	// The copy builds it from here on, after a restart too, and the old
+	// project can't take it back while it is the copy's.
+	e = platform(t, log, &scripted{}, &scripted{})
+	if _, services := e.BuiltFrom("5"); len(services) != 0 {
+		t.Errorf("lab/shop still builds %v", services)
+	}
+	if path, services := e.BuiltFrom("9"); path != "lab/shop-copy" || !slices.Equal(services, []string{"cart"}) {
+		t.Errorf("project 9 builds %v as %q, want cart from lab/shop-copy", services, path)
+	}
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}}, "", now); !isKind(err, engine.Invalid) {
+		t.Errorf("got %v, want the old project refused once the copy holds cart", err)
+	}
+}
+
 func TestAServiceWithoutAPathNeedsThePlatformToHaveOne(t *testing.T) {
 	e, err := engine.New(engine.Config{Actors: []policy.Actor{you}, Ledger: ledger.Memory(),
 		Drivers: map[string]driver.Driver{"production": &scripted{}}})

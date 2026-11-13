@@ -96,8 +96,10 @@ func (e *Engine) attachable(s Service, earlier []Service) error {
 	case slices.ContainsFunc(e.cfg.Services, func(fixed Service) bool { return fixed.Name == s.Name }):
 		return invalid("%s is in RAS's settings file. Take it out there first, then attach it.", s.Name)
 	}
-	if now, known := e.services[s.Name]; known && now.Origin != nil && (s.Origin == nil || s.Origin.ID != now.Origin.ID) {
-		return invalid("%s is already attached, built from %s. Two projects can't build one service.", s.Name, now.Origin.Path)
+	// A retired service runs nowhere, so another project may take it over:
+	// it keeps its port and its history, and is built from there on.
+	if now, known := e.services[s.Name]; known && now.Origin != nil && (s.Origin == nil || s.Origin.ID != now.Origin.ID) && !e.state.retired[s.Name] {
+		return invalid("%s is already attached, built from %s. Two projects can't build one service: retire it first if %s no longer does.", s.Name, now.Origin.Path, now.Origin.Path)
 	}
 	return nil
 }

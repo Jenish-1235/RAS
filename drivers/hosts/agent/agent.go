@@ -363,6 +363,23 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	return true, a.answers(ctx, name, order.Run)
 }
 
+// hidden returns what a program printed with each value it was given in
+// secret replaced by the secret's name. A program that fails to connect
+// often prints the address it was given, password and all, and what it
+// printed is reported. A value too short to be told from ordinary text is
+// left alone: no secret RAS makes is that short.
+func hidden(output string, secrets map[string]string) string {
+	for key, value := range secrets {
+		if len(value) >= minHidden {
+			output = strings.ReplaceAll(output, value, "[secret "+key+"]")
+		}
+	}
+	return output
+}
+
+// minHidden is the shortest secret value hidden is sure to find.
+const minHidden = 6
+
 // exited is the line a program's runner adds when it ends, which says
 // nothing of why.
 var exited = regexp.MustCompile(`^exit status [0-9]+$`)
@@ -412,7 +429,7 @@ func (a *Agent) answers(ctx context.Context, name string, run hosts.Run) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return a.because(ctx, name, fmt.Errorf("it didn't answer its health check within %s", a.StartTimeout))
+			return a.because(ctx, name, run, fmt.Errorf("it didn't answer its health check within %s", a.StartTimeout))
 		}
 		select {
 		case <-ctx.Done():
@@ -423,22 +440,23 @@ func (a *Agent) answers(ctx context.Context, name string, run hosts.Run) error {
 }
 
 // Teller is a way of running containers that can show what a service's
-// container last printed.
+// container last printed, with the values of the secrets how names taken
+// out: what it says goes to RAS, into the ledger and the pipeline's log.
 type Teller interface {
-	Said(ctx context.Context, service string) (string, error)
+	Said(ctx context.Context, service string, how hosts.Container) (string, error)
 }
 
 // because adds to why a service didn't come up what the service itself
 // said, when the way it runs can show it: a crash's own words are what
 // tells a person what to fix.
-func (a *Agent) because(ctx context.Context, name string, err error) error {
+func (a *Agent) because(ctx context.Context, name string, run hosts.Run, err error) error {
 	teller, ok := a.Containers.(Teller)
-	if !ok {
+	if !ok || run.Container == nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if output, failed := teller.Said(ctx, name); failed == nil {
+	if output, failed := teller.Said(ctx, name, *run.Container); failed == nil {
 		if said := cause(output); said != "" {
 			return fmt.Errorf("%w. It last printed: %s", err, said)
 		}

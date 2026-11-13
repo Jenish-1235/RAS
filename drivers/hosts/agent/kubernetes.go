@@ -369,7 +369,7 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 	if err := k.door(ctx, service, ns, door); err != nil {
 		return err
 	}
-	return k.ready(ctx, service, ns, image, revision)
+	return k.ready(ctx, service, ns, image, revision, how)
 }
 
 // surroundings makes sure the service's namespace is there, with the
@@ -579,7 +579,7 @@ func rolledOut(d object) bool {
 // ready waits until the cluster runs the Deployment as it was last stated,
 // and says why when a pod of that version can't start. Pods of the version
 // before, still on their way out, say nothing about this one.
-func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision string) error {
+func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision string, how hosts.Container) error {
 	deadline := time.Now().Add(rolloutLimit)
 	for {
 		var d object
@@ -604,7 +604,7 @@ func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision str
 				case w.Reason == "CrashLoopBackOff":
 					// The cluster only says it keeps restarting; the program
 					// said why, in the run that ended.
-					if said := cause(k.printed(ctx, ns, pod.Metadata.Name, true)); said != "" {
+					if said := cause(hidden(k.printed(ctx, ns, pod.Metadata.Name, true), k.values(ctx, ns, how))); said != "" {
 						return fmt.Errorf("its pod can't start: it keeps crashing. It last printed: %s", said)
 					}
 					return fmt.Errorf("its pod can't start: %s: %s", w.Reason, strings.TrimSpace(w.Message))
@@ -639,9 +639,33 @@ func (k *Kubernetes) printed(ctx context.Context, ns, pod string, ended bool) st
 	return log
 }
 
+// The cluster can say what a pod printed: the agent reports why one
+// didn't come up in its own words.
+var _ Teller = (*Kubernetes)(nil)
+
+// values returns the secrets how names that the namespace keeps, by key.
+// One that can't be read is left out.
+func (k *Kubernetes) values(ctx context.Context, ns string, how hosts.Container) map[string]string {
+	values := map[string]string{}
+	if len(how.Secrets) == 0 {
+		return values
+	}
+	var kept object
+	if err := k.do(ctx, http.MethodGet, "/api/v1/namespaces/"+ns+"/secrets/"+secretsName, "", nil, &kept); err != nil {
+		return values
+	}
+	for _, s := range how.Secrets {
+		if raw, err := base64.StdEncoding.DecodeString(kept.Data[s.Key]); err == nil && len(raw) > 0 {
+			values[s.Key] = string(raw)
+		}
+	}
+	return values
+}
+
 // Said returns the end of what the service's newest pod printed, in the
-// run before its last restart when it has restarted.
-func (k *Kubernetes) Said(ctx context.Context, service string) (string, error) {
+// run before its last restart when it has restarted, with its secrets'
+// values hidden.
+func (k *Kubernetes) Said(ctx context.Context, service string, how hosts.Container) (string, error) {
 	k.mu.Lock()
 	ns := k.homes[service]
 	k.mu.Unlock()
@@ -659,7 +683,7 @@ func (k *Kubernetes) Said(ctx context.Context, service string) (string, error) {
 	for _, c := range newest.Status.ContainerStatuses {
 		restarted = restarted || c.RestartCount > 0
 	}
-	return k.printed(ctx, ns, newest.Metadata.Name, restarted), nil
+	return hidden(k.printed(ctx, ns, newest.Metadata.Name, restarted), k.values(ctx, ns, how)), nil
 }
 
 // Finish runs the service's job from image to its end as a Job in the
@@ -709,7 +733,7 @@ func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string,
 		case j.Status.Succeeded > 0:
 			return nil
 		case j.Status.Failed > 0:
-			return errors.New(k.said(ctx, ns, name))
+			return errors.New(hidden(k.said(ctx, ns, name), k.values(ctx, ns, how)))
 		case time.Now().After(deadline):
 			return fmt.Errorf("the %s job didn't end within %s", job, jobLimit)
 		}

@@ -509,7 +509,7 @@ func (e *Engine) spec(service, tag, target string) driver.Spec {
 	if !ok || v.Listens == nil {
 		return driver.Spec{}
 	}
-	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Expect: v.Listens.Expect, Command: v.Command, Data: v.Data}
+	spec := driver.Spec{Port: v.Listens.Port, HostPort: e.services[service].Port, Health: v.Listens.Health, Expect: v.Listens.Expect, Public: v.Listens.Public, Command: v.Command, Data: v.Data}
 	spec.Owner, spec.Alias = e.owner(service), v.Alias
 	for _, s := range v.Settings {
 		at, provided := e.cfg.Provides[target][s.From]

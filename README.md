@@ -154,6 +154,8 @@ listens: { port: 6379 }
 data: /data                      # outlives every release, rollback and retirement
 ```
 
+The service people reach from outside, a shop's storefront say, is each stage's way in: `listens: { port: 8080, public: true }`. On machines it answers on port 80 too, and on a cluster on a load balancer. A stage has one way in, so a second service asking for it is refused.
+
 A worker, which answers on no port, leaves `listens` out and is healthy while it stays up. A service that needs another without taking its address says so, and one whose neighbours already know it by a name says that too:
 
 ```yaml

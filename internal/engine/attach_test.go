@@ -234,6 +234,39 @@ func TestARetiredServiceCanBeTakenOverByAnotherProject(t *testing.T) {
 	}
 }
 
+func TestOneServiceOfAStageIsItsWayInFromOutside(t *testing.T) {
+	staging, production := &scripted{}, &scripted{}
+	e := platform(t, ledger.Memory(), staging, production)
+	ctx, now := context.Background(), start
+	if _, err := e.Attach(you, []engine.Service{{Name: "front", Origin: storefront}, {Name: "admin", Origin: storefront}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	public := &engine.Listens{Port: 8080, Health: "/_healthz", Public: true}
+	r, err := e.PushVersion(ctx, ci, engine.Version{Service: "front", Tag: "1.0.0", Ref: "img", Listens: public}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, now, &you)
+	if spec := production.last().StableSpec; !spec.Public || spec.Port != 8080 {
+		t.Fatalf("production was told %+v, want the version as the way in from outside", spec)
+	}
+
+	// A second one on the same stages would take port 80 from the first.
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "admin", Tag: "1.0.0", Ref: "img", Listens: public}, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "front is the way in from outside on staging already") {
+		t.Fatalf("got %v, want a second way in refused", err)
+	}
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "admin", Tag: "1.0.1", Ref: "img", Listens: &engine.Listens{Public: true}}, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "answers on none") {
+		t.Fatalf("got %v, want a way in that leads to no port refused", err)
+	}
+	// Once the first is retired, the stage's way in is free.
+	if err := e.Retire(ctx, you, "front", "the admin screen is the site now", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "admin", Tag: "1.0.2", Ref: "img", Listens: public}, now); err != nil {
+		t.Fatalf("a way in on stages that have none was refused: %v", err)
+	}
+}
+
 func TestAServiceWithoutAPathNeedsThePlatformToHaveOne(t *testing.T) {
 	e, err := engine.New(engine.Config{Actors: []policy.Actor{you}, Ledger: ledger.Memory(),
 		Drivers: map[string]driver.Driver{"production": &scripted{}}})

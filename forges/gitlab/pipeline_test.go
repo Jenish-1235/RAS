@@ -2,8 +2,11 @@ package gitlab
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/Jenish-1235/ras/internal/manifest"
 )
@@ -92,6 +95,9 @@ func TestARunOnTheProtectedDefaultBranchChecksBuildsPushesAndHandsOver(t *testin
 	release := jobs["checkout release"]
 	if needs := release["needs"].([]any); len(needs) != 1 || needs[0] != "checkout build" {
 		t.Fatalf("the release needs %v, want its own build", needs)
+	}
+	if text := script(release); !strings.Contains(text, `sha256sum < /tmp/ras`) || !strings.Contains(text, `/cli/SHA256SUMS`) {
+		t.Fatalf("the release job runs\n%s\nwant the ras program checked against its checksum before it runs", text)
 	}
 	if text := script(release); !strings.Contains(text, `ras release -service 'checkout' -image "$(cat image-checkout.txt)" -part migrate="$(cat image-checkout-migrate.txt)" -wait`) {
 		t.Fatalf("the release runs:\n%s\nwant the image and its migration handed over by digest", text)
@@ -189,6 +195,12 @@ func TestTheSharedEntryPipelineNamesRASAndRunsWhatThePlanJobWrote(t *testing.T) 
 	}
 	if strings.Contains(entry, "{ras}") {
 		t.Fatal("the entry pipeline still has a placeholder")
+	}
+	var parsed struct {
+		Plan struct{ Script []string } `yaml:"plan"`
+	}
+	if err := yaml.Unmarshal([]byte(entry), &parsed); err != nil || !slices.ContainsFunc(parsed.Plan.Script, func(line string) bool { return strings.Contains(line, "sha256sum < /tmp/ras") }) {
+		t.Fatalf("the entry pipeline reads as %+v, %v; want YAML whose plan job checks the ras program before it runs it", parsed.Plan.Script, err)
 	}
 }
 

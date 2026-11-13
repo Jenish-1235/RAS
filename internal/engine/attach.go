@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -25,7 +27,9 @@ var originID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 // Attach puts services under RAS while it runs: what a settings file and a
 // restart did before. Each one is given a port of its own on the platform's
 // machines, which it keeps for good. Attaching a service again replaces how
-// it is described. Releases under way keep the path they started with.
+// it is described, and only a person may change that description: it holds
+// the approvals and checks that guard the service's releases. Releases
+// under way keep the path they started with.
 //
 // It returns the services with their gaps filled, in the order given.
 // Every one is checked before any is attached.
@@ -47,8 +51,14 @@ func (e *Engine) Attach(actor policy.Actor, services []Service, reason string, n
 		if err := e.attachable(s, services[:i]); err != nil {
 			return nil, err
 		}
-		if _, err := e.resolve(s); err != nil {
+		resolved, err := e.resolve(s)
+		if err != nil {
 			return nil, invalid("%s.", capitalize(err.Error()))
+		}
+		if was, known := e.services[s.Name]; known && !sameDescription(was, resolved) {
+			if err := e.allow(actor, policy.Change, s.Name, reason, now); err != nil {
+				return nil, err
+			}
 		}
 	}
 	attached := make([]Service, len(services))
@@ -90,6 +100,17 @@ func (e *Engine) attachable(s Service, earlier []Service) error {
 		return invalid("%s is already attached, built from %s. Two projects can't build one service.", s.Name, now.Origin.Path)
 	}
 	return nil
+}
+
+// sameDescription reports whether two descriptions of a service say the
+// same thing, leaving out the port, which attaching never changes. They are
+// compared as they are recorded, so a list left empty and a list left out
+// count as one.
+func sameDescription(a, b Service) bool {
+	a.Port, b.Port = 0, 0
+	left, errA := json.Marshal(a)
+	right, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(left, right)
 }
 
 // port returns the port of each machine a service is reached on: the one

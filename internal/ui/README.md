@@ -9,7 +9,7 @@ The screen people watch RAS on: one page and its files, kept in the binary and s
 ## Rules
 - The page holds no data and no rule. It reads `GET /api/state` and the other API calls with the reader's own token, shows what they say, and offers only the actions the API lists for that reader. What it may do is decided by the API, never here.
 - Nothing is fetched from anywhere else: scripts, styles and fonts are all in `app/`, so the screen works on a network with no way out.
-- The page is served with a policy that lets a browser load only RAS's own files and forbids inline script and style and being framed. Text reaches the page as text, never as markup.
+- The page is served with a policy that lets a browser load only RAS's own files and forbids inline script and being framed. A style the page writes itself (the dialogs' scroll lock) must carry the nonce of the response that served the page: each response makes one, puts it in the policy and in the page's `csp-nonce` meta, and the page hands it to the code that writes styles. Text reaches the page as text, never as markup.
 - The token is kept in the tab (`sessionStorage`) and is gone when the tab closes. It may be handed over as `/#t=TOKEN`, which a browser never sends, and is taken out of the address at once.
 - Every page opens with the answer to its question in one sentence. What backs it is underneath.
 - Matte black, white light. Colour appears only where something has a state: needs a person, live, failed.

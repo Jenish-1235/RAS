@@ -16,7 +16,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - The issuer must be the GitLab's address and the audience must be RAS's address. A token issued for another service is refused, so a job's token for RAS is of no use anywhere else, and the other way round.
 - A token must carry an expiry. Clocks may disagree by 30 seconds (`leeway`).
 - `Verify` reports whether the branch is protected and decides nothing about it. What an unprotected branch may do is the caller's rule.
-- Keys are fetched once and used for 10 minutes (`keysFor`). A key ID that isn't known triggers a new fetch at most once a minute (`refetchAfter`), so made-up tokens can't turn into a stream of requests to GitLab.
+- Keys are fetched once and used for 10 minutes (`keysFor`). A key ID that isn't known triggers a new fetch at most once a minute (`refetchAfter`), so made-up tokens can't turn into a stream of requests to GitLab. GitLab is asked at most once a minute whether it answers or not: one that is down costs one wait, not one for every pipeline.
 - When GitLab doesn't answer, a key already known keeps working.
 - The fetch has a 10 second timeout and reads at most 1 MB. A token longer than 16 KB is refused unread.
 - The clock is injected through `NewIdentity`.
@@ -25,7 +25,8 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - The same manifests always make the same pipeline: checks and jobs are written in the order of their names.
 - A run that touches no service gets one job that says so and passes, because GitLab refuses a pipeline with no jobs.
 - A service of a repository of several is released only when `Run.Takes` names it: RAS takes it from this project. Any other folder with a Dockerfile is built and nothing more.
-- `Projects` holds a person's token for one command and sends it only to the GitLab. Its calls have a 30 second timeout and read at most 1 MB.
+- `Projects` holds a person's token for one command and sends it only to the GitLab: its calls follow no redirect, since the token travels in GitLab's own header, which a redirect to another address would carry. They have a 30 second timeout and read at most 1 MB.
+- The release job checks the `ras` program it fetches against RAS's `SHA256SUMS` before it runs it, as a machine's join script does.
 - `Propose` never writes to the default branch, and never opens a second merge request for a branch that has one open: it returns the one that is there.
 - A build is for the machine its job runs on, and says so with the build arguments `BUILDPLATFORM`, `TARGETOS` and `TARGETARCH`. A Dockerfile that defaults those to another platform would otherwise build an image the job's own machine can't run.
 - A service that is a ready-made image gets a `pin` job in place of a build: it fetches the image and keeps its digest, which is what the release job hands over. A tag is never released, because it can point at something else tomorrow.

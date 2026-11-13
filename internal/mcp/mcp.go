@@ -8,6 +8,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -332,8 +333,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) call(ctx context.Context, actor policy.Actor, req request) map[string]any {
 	var args arguments
 	if len(req.Params.Arguments) > 0 {
-		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-			return result("The arguments must be an object of strings.", true)
+		// An argument RAS doesn't know is refused, as the API refuses it:
+		// a misspelled "version" would otherwise act on the newest one.
+		read := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
+		read.DisallowUnknownFields()
+		if err := read.Decode(&args); err != nil {
+			return result("The arguments must be an object of strings, each one this tool takes: "+err.Error()+".", true)
 		}
 	}
 	for _, t := range tools {

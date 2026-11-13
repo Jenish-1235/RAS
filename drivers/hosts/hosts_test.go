@@ -3,6 +3,7 @@ package hosts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -529,5 +530,36 @@ func TestALoadTestIsGivenToOneHostAndItsMeasureComesBack(t *testing.T) {
 	var rejected *driver.Rejected
 	if _, err := f.Try(context.Background(), api, driver.Trial{ID: "x", Path: "/", Spec: driver.Spec{HostPort: 20001}}); !errors.As(err, &rejected) {
 		t.Fatalf("got %v, want a worker's load test refused", err)
+	}
+}
+
+func TestAJobThatJustEndedIsNeverForgottenBeforeItsEndIsRead(t *testing.T) {
+	f, now, work := yard()
+	ids := make([]string, maxTasks)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("r-%04d/production/0", i)
+		_ = f.Run(context.Background(), work, driver.Job{ID: ids[i], Name: "migrate", Image: migration})
+		host := "a"
+		if _, given := f.Sync("a", Report{}).Jobs[ids[i]]; !given {
+			host = "b"
+		}
+		f.Sync(host, Report{Jobs: map[string]JobStatus{ids[i]: {State: Done}}})
+	}
+	// One more job, with as many as can be kept: the one that just ended
+	// is still known, and asked again it isn't run again.
+	_ = f.Run(context.Background(), work, driver.Job{ID: "r-9999/production/0", Name: "migrate", Image: migration})
+	if err := f.Run(context.Background(), work, driver.Job{ID: ids[maxTasks-1], Name: "migrate", Image: migration}); err != nil {
+		t.Fatalf("a job that had just ended was forgotten and handed out again: %v", err)
+	}
+	// Long after, ended jobs make room.
+	*now = now.Add(time.Hour)
+	f.Sync("a", Report{})
+	f.Sync("b", Report{})
+	_ = f.Run(context.Background(), work, driver.Job{ID: "r-9998/production/0", Name: "migrate", Image: migration})
+	f.mu.Lock()
+	kept := len(f.tasks)
+	f.mu.Unlock()
+	if kept > maxTasks/2 {
+		t.Fatalf("%d jobs kept an hour after they ended, want them forgotten", kept)
 	}
 }

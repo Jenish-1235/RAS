@@ -1,6 +1,12 @@
 package plan
 
 import (
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -94,7 +100,6 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 		"CACHE_URL":      {Value: "redis://cache:6379"},
 		"DATABASE_URL":   {Secret: "db-password", Generate: true, As: "postgres://shop:{secret}@db/shop"},
 		"ORIGIN":         {Value: "http://localhost:3000"},
-		"REGION":         {Value: "eu"},
 		"SESSION_SECRET": {Secret: "session-secret", Generate: true},
 		"STRIPE_API_KEY": {Secret: "stripe-api-key"},
 	}
@@ -105,6 +110,10 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 	}
 	if asks := strings.Join(app.Asks, "\n"); strings.Contains(asks, "mounts") {
 		t.Errorf("asks:\n%s\nwant nothing asked about its own code being mounted", asks)
+	}
+	// What .env says is a developer's, and the draft is committed.
+	if _, kept := m.Settings["REGION"]; kept || !strings.Contains(strings.Join(app.Asks, "\n"), "settings.REGION: compose.yaml takes REGION from the .env file") {
+		t.Errorf("REGION is %+v and asks are %v, want it asked for and never copied from .env", m.Settings["REGION"], app.Asks)
 	}
 
 	worker := drafts["shop-worker"].Manifest
@@ -261,5 +270,161 @@ func TestAComposeServiceThatHasAManifestGetsNoDraft(t *testing.T) {
 	}), "shop")
 	if len(drafts) != 1 || drafts[0].Manifest.Service != "shop-api" {
 		t.Fatalf("drafts = %+v, want only the service with no manifest", drafts)
+	}
+}
+
+func TestADraftHoldsNothingFromTheDotEnvFile(t *testing.T) {
+	password := "example-only-pass"
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": "services:\n  app:\n    build: .\n    environment:\n      DATABASE_URL: ${DATABASE_URL}\n      LOG_LEVEL: ${LOG_LEVEL:-info}\n",
+		".env":         "DATABASE_URL=postgres://admin:" + password + "@db:5432/app\nLOG_LEVEL=debug\n",
+		"Dockerfile":   "FROM alpine\nEXPOSE 8080\n",
+	}), "shop")
+	app := drafts["shop"]
+	written, err := app.Manifest.Write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(written), password) || strings.Contains(string(written), "debug") {
+		t.Fatalf("the draft holds what .env says:\n%s", written)
+	}
+	if asks := strings.Join(app.Asks, "\n"); !strings.Contains(asks, "settings.DATABASE_URL:") || !strings.Contains(asks, "settings.LOG_LEVEL:") {
+		t.Fatalf("asks:\n%s\nwant both settings .env gives asked for", asks)
+	}
+}
+
+func TestNoDraftLandsOutsideTheRepository(t *testing.T) {
+	drafts := Drafts(files(map[string]string{
+		"compose.yaml": "services:\n  ../../escape:\n    image: redis:7\n  app:\n    build: ../elsewhere\n",
+		"Dockerfile":   "FROM alpine\n",
+	}), "shop")
+	for _, d := range drafts {
+		if !fs.ValidPath(d.File()) {
+			t.Fatalf("a draft would be written at %s", d.File())
+		}
+		if d.Manifest.Service != "shop-app" {
+			t.Fatalf("drafted %s, want nothing from a name Compose itself refuses", d.Manifest.Service)
+		}
+		if !strings.Contains(strings.Join(d.Asks, "\n"), "which this repository doesn't hold") {
+			t.Fatalf("asks %v, want the build outside the repository asked about", d.Asks)
+		}
+	}
+}
+
+func TestAFileThatNeverEndsIsNotRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("/dev/zero", filepath.Join(dir, "compose.yaml")); err != nil {
+		t.Skip("no /dev/zero to link to:", err)
+	}
+	if got := read(os.DirFS(dir), "compose.yaml"); got != "" {
+		t.Fatalf("read %d bytes from a link to /dev/zero, want none", len(got))
+	}
+}
+
+func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": `services:
+  api:
+    build: {context: ., dockerfile: docker/Dockerfile.api}
+    command: ["uvicorn", "app:app", "--port", "${PORT:-8000}"]
+    healthcheck: {test: ["CMD", "curl", "-f", "http://localhost:9901/ready"]}
+    ports: ["8000:8000"]
+  worker:
+    build: {context: ., dockerfile: docker/Dockerfile.worker}
+    command: ["work", "--queue", "${QUEUE}"]
+    volumes:
+      - type: tmpfs
+        target: /tmp/cache
+  cache:
+    image: redis:${TAG:-7.4}
+    volumes: ["cachedata:/data/", "/scratch"]
+  proxy:
+    image: ${PROXY_IMAGE:-${FALLBACK_IMAGE}}
+`,
+		".env":                     "TAG=\nPROXY_IMAGE=caddy:2\nQUEUE=jobs\n",
+		"docker/Dockerfile.api":    "FROM python\nEXPOSE 8000\n",
+		"docker/Dockerfile.worker": "FROM python\n",
+	}), "shop")
+
+	api, worker, cache, proxy := drafts["shop-api"], drafts["shop-worker"], drafts["shop-cache"], drafts["shop-proxy"]
+	if api.File() == worker.File() {
+		t.Fatalf("two services built from side-by-side Dockerfiles are both drafted at %s", api.File())
+	}
+	if got := strings.Join(api.Manifest.Command, " "); got != "uvicorn app:app --port 8000" {
+		t.Errorf("api starts with %q, want the default filled in: no shell fills a list", got)
+	}
+	if api.Manifest.Listens.Health != "" {
+		t.Errorf("api's health is %q, taken from a check of another port", api.Manifest.Listens.Health)
+	}
+	if worker.Manifest.Command != nil || !strings.Contains(strings.Join(worker.Asks, "\n"), "QUEUE") {
+		t.Errorf("worker starts with %q and asks %v, want a word only .env fills asked for", worker.Manifest.Command, worker.Asks)
+	}
+	if worker.Manifest.Data != "" || cache.Manifest.Data != "/data" {
+		t.Errorf("data is %q for the worker and %q for the cache, want none for scratch space and /data for the volume", worker.Manifest.Data, cache.Manifest.Data)
+	}
+	if cache.Manifest.Image != "redis:7.4" {
+		t.Errorf("the cache runs %q, want the default: a variable set to nothing counts as unset with :-", cache.Manifest.Image)
+	}
+	if proxy.Manifest.Image != "caddy:2" || strings.Contains(strings.Join(proxy.Asks, "\n"), "image:") {
+		t.Errorf("the proxy runs %q and asks %v, want the variable that is set, and nothing missing", proxy.Manifest.Image, proxy.Asks)
+	}
+}
+
+func TestACheckNameIsAlwaysOneAManifestTakes(t *testing.T) {
+	drafts := Drafts(files(map[string]string{
+		"Dockerfile":             "FROM node\nEXPOSE 3000\n",
+		"package.json":           `{"scripts": {"test": "jest"}}`,
+		"app.csproj":             "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>",
+		"tests/app.tests.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>",
+	}), "shop")
+	for _, d := range drafts {
+		raw, err := d.Manifest.Write()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manifest.Parse(raw); err != nil && strings.Contains(err.Error(), "checks.") {
+			t.Fatalf("the draft's checks can't be followed: %v\n%s", err, raw)
+		}
+		if _, ok := d.Manifest.Checks["net-test"]; !ok {
+			t.Fatalf("checks are %v, want the .NET test named net-test", slices.Collect(maps.Keys(d.Manifest.Checks)))
+		}
+	}
+}
+
+func TestAComposeFileIsFoundWhereverItIsKept(t *testing.T) {
+	local := `services:
+  postgres:
+    image: postgres:16-alpine
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+  control:
+    build: {context: ../.., dockerfile: deploy/Dockerfile}
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://app:app@postgres:5432/app}
+`
+	repo := files(map[string]string{
+		"deploy/Dockerfile":                 "FROM golang\nEXPOSE 8080\n",
+		"deploy/local/docker-compose.yml":   local,
+		"e2e/compose.yaml":                  "services:\n  runner:\n    image: alpine:3\n",
+		"vendor/lib/compose.yaml":           "services:\n  nothing:\n    image: alpine:3\n",
+		"deploy/local/compose.override.yml": "services:\n  control:\n    environment: {DEBUG: \"1\"}\n",
+	})
+	drafts := byService(t, repo, "app")
+	control, ok := drafts["app"] // built from the repository's root, so named after it
+	if !ok || drafts["app-postgres"].Manifest.Image != "postgres:16-alpine" {
+		t.Fatalf("drafted %v, want the services of the Compose file kept in deploy/local", slices.Collect(maps.Keys(drafts)))
+	}
+	if built := path.Join(control.Dir, control.Manifest.Build.Dockerfile); built != "deploy/Dockerfile" || control.Manifest.Listens.Port != 8080 {
+		t.Errorf("control is built from %s and listens on %d, want the paths read from the Compose file's own folder", built, control.Manifest.Listens.Port)
+	}
+	asks := strings.Join(control.Asks, "\n")
+	if !strings.Contains(asks, "RAS read deploy/local/docker-compose.yml. e2e/compose.yaml is Compose too") || strings.Contains(asks, "vendor") || strings.Contains(asks, "override") {
+		t.Errorf("asks:\n%s\nwant the other Compose file named, and nothing from vendor or an override", asks)
+	}
+
+	// One for production is preferred to one for a developer's machine.
+	repo["deploy/prod/compose.yaml"] = &fstest.MapFile{Data: []byte("services:\n  web:\n    image: nginx:1.27\n    ports: [\"80:80\"]\n")}
+	if _, ok := byService(t, repo, "app")["app-web"]; !ok {
+		t.Error("the Compose file for production was passed over")
 	}
 }

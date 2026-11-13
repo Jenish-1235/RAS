@@ -33,6 +33,10 @@ func TestDecide(t *testing.T) {
 		{"an agent can never approve", Request{Actor: agent, Action: Approve, Service: "links", Reason: "looks fine"}, false},
 		{"an agent can never skip a wait", Request{Actor: agent, Action: SkipWait, Service: "links", Reason: "hurry"}, false},
 		{"an agent can never change grants", Request{Actor: agent, Action: GrantCreate, Reason: "need more"}, false},
+		{"an agent can never change how a service is released", Request{Actor: agent, Action: Change, Service: "links", Reason: "faster"}, false},
+		{"an agent can never read the whole ledger", Request{Actor: agent, Action: LedgerRead, Reason: "audit"}, false},
+		{"a pipeline can never read the whole ledger", Request{Actor: pipeline, Action: LedgerRead}, false},
+		{"a person may read the whole ledger", Request{Actor: person, Action: LedgerRead}, true},
 		{"anyone may look", Request{Actor: agent, Action: Read}, true},
 		{"an unknown kind of actor gets nothing", Request{Actor: Actor{Kind: "robot"}, Action: Pause, Service: "links"}, false},
 	}
@@ -106,9 +110,19 @@ func TestAnAgentAttachesOnlyAServiceAGrantNames(t *testing.T) {
 func TestAGrantWithNoEndLastsUntilItIsTakenBack(t *testing.T) {
 	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	bot := Actor{ID: "bot", Name: "release-agent", Kind: Agent}
-	forever := Grant{Agent: "bot", Services: []string{"links"}, Actions: []Action{Pause}}
+	// A grant with no end has to say so: left out by mistake, it is refused.
+	mistaken := Grant{Agent: "bot", Services: []string{"links"}, Actions: []Action{Pause}}
+	if mistaken.Validate(now) == nil {
+		t.Fatal("a grant with no end that doesn't say it is permanent was accepted")
+	}
+	forever := Grant{Agent: "bot", Services: []string{"links"}, Actions: []Action{Pause}, Permanent: true}
 	if err := forever.Validate(now); err != nil {
-		t.Fatalf("a grant with no end was refused: %v", err)
+		t.Fatalf("a permanent grant was refused: %v", err)
+	}
+	for _, length := range []time.Duration{30 * time.Minute, 91 * 24 * time.Hour} {
+		if (Grant{Agent: "bot", Services: []string{"links"}, Actions: []Action{Pause}, Expires: now.Add(length)}).Validate(now) == nil {
+			t.Fatalf("a grant of %s was accepted, want between an hour and 90 days", length)
+		}
 	}
 	ask := Request{Actor: bot, Action: Pause, Service: "links", Reason: "errors rose"}
 	if err := Decide(ask, []Grant{forever}, now.AddDate(5, 0, 0)); err != nil {

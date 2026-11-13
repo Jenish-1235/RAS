@@ -23,6 +23,8 @@ func TestApplySendsTheSplitAsADeployment(t *testing.T) {
 			`[{"version_id":"v2","percentage":100}]`},
 		{"a rollback names only the old version", driver.Split{Stable: "v1"},
 			`[{"version_id":"v1","percentage":100}]`},
+		{"the same version twice is one version", driver.Split{Stable: "v1", Candidate: "v1", Weight: 10},
+			`[{"version_id":"v1","percentage":100}]`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

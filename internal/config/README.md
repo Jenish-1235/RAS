@@ -22,6 +22,7 @@ Reads RAS's settings: the settings file, and the environment variables the serve
 - `File.Services` and a hosts target's `Services` stay `json.RawMessage`. `cmd/ras` decodes them into `engine.Service` and `hosts.Run`, so this package doesn't know their shape.
 - Defaults: `listen` is `127.0.0.1:7300`, `ledger` is `ras-ledger.jsonl`, `builds` is a `builds` folder next to the ledger, and the CLI's URL is `http://127.0.0.1:7300`.
 - `ClientFromEnv` fails with neither `RAS_TOKEN` nor `RAS_ID_TOKEN`. `HostFromEnv` fails without `RAS_URL` or `RAS_AGENT_TOKEN`.
+- A token is sent only over HTTPS, or over plain HTTP to this machine itself (`Secure`). All three readers refuse a `RAS_URL` that isn't, and `cmd/ras` holds `ras init`'s addresses and the GitLab `ras attach` calls to the same rule.
 
 ## Connections
 - Imports: none.

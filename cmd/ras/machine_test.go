@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -143,6 +144,7 @@ func TestInitRefusesWhatItCannotSetUp(t *testing.T) {
 	for want, try := range map[string][3]string{
 		"say where RAS will be reached": {"ras.example.com", "", "staging"},
 		"-gitlab is your GitLab":        {"https://ras.example.com", "gitlab.example.com", "staging"},
+		"isn't HTTPS":                   {"http://ras.example.com", "https://gitlab.example.com", "staging"},
 		"can't be a stage's name":       {"https://ras.example.com", "", "Staging One"},
 	} {
 		machine, started := pretendMachine(t)
@@ -172,5 +174,37 @@ func TestHostAddPrintsTheOneLineToRunOnTheMachine(t *testing.T) {
 	}
 	if _, err := say(t, "host", "add"); err == nil || !strings.Contains(err.Error(), "-target") {
 		t.Fatalf("got %v, want to be asked which group of machines", err)
+	}
+}
+
+func TestInitThatFailsLeavesNoSettingsBehind(t *testing.T) {
+	machine, _ := pretendMachine(t)
+	machine.systemctl = func(context.Context, ...string) error { return errors.New("the port is taken") }
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", io.Discard); err == nil {
+		t.Fatal("init said it worked though RAS never started")
+	}
+	if _, err := os.Stat(filepath.Join(machine.root, "etc/ras/ras.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the settings, with the hash of a token nobody was shown, were left: %v", err)
+	}
+	machine.systemctl = func(context.Context, ...string) error { return nil }
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", io.Discard); err != nil {
+		t.Fatalf("init didn't work the second time: %v", err)
+	}
+}
+
+func TestAFileWrittenOnAMachineHasTheModeItIsWrittenWith(t *testing.T) {
+	machine, _ := pretendMachine(t)
+	loose := filepath.Join(machine.root, "etc/ras/agent.env")
+	if err := os.MkdirAll(filepath.Dir(loose), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loose, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.write("etc/ras/agent.env", 0o600, "RAS_AGENT_TOKEN=x\n"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(loose); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the token's file is %v, %v; want 0600 though one readable by all was there", info.Mode(), err)
 	}
 }

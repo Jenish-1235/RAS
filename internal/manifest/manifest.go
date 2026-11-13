@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"regexp"
@@ -73,8 +74,8 @@ type Trial struct {
 	Rate   int      `yaml:"rate,omitempty"`   // requests a second; 20 when left out
 	For    string   `yaml:"for,omitempty"`    // how long, such as 30s; 20s when left out
 	On     []string `yaml:"on"`               // the stages that run it
-	Slower int      `yaml:"slower,omitempty"` // percent; 50 when left out
-	Errors float64  `yaml:"errors,omitempty"` // percent of requests that may fail; 1 when left out
+	Slower *int     `yaml:"slower,omitempty"` // percent; 50 when left out, and 0 means not at all
+	Errors *float64 `yaml:"errors,omitempty"` // percent of requests that may fail; 1 when left out, and 0 means none
 }
 
 // Seconds is how long the load test runs, or 0 when For can't be read.
@@ -197,9 +198,17 @@ type Job struct {
 
 // How close together and how far apart a scheduled job's runs may start.
 const (
-	MinEvery = time.Minute
-	MaxEvery = 30 * 24 * time.Hour
+	minEvery = time.Minute
+	maxEvery = 30 * 24 * time.Hour
 )
+
+// maxPath is the longest health or load-test path, the same as RAS takes
+// with a version: a manifest that passes here is never refused there.
+const maxPath = 200
+
+// ownJobs are the names of the jobs RAS's pipeline gives a service of its
+// own. A check under one of them would take its place.
+var ownJobs = []string{"build", "pin", "release"}
 
 // Interval is how far apart a scheduled job's runs start, or 0 for a job
 // that runs at a release, or whose Every can't be read.
@@ -212,7 +221,7 @@ func (j Job) Interval() time.Duration {
 }
 
 var (
-	name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	name = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$`)
 	// image is a ready-made image's name: a registry when not the usual
 	// one, its path, and a tag or a digest.
 	image = regexp.MustCompile(`^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._/-][a-z0-9]+)*(:[A-Za-z0-9][A-Za-z0-9._-]*)?(@sha256:[0-9a-f]{64})?$`)
@@ -260,7 +269,7 @@ func (m Manifest) validate() error {
 		return fmt.Errorf("alias: %q isn't a name a service can be reached by, such as db", m.Alias)
 	case slices.ContainsFunc(m.Needs, func(needed string) bool { return !name.MatchString(needed) || needed == m.Service }):
 		return errors.New("needs: it lists other services, by name")
-	case m.Listens.Health != "" && !strings.HasPrefix(m.Listens.Health, "/"):
+	case m.Listens.Health != "" && (!strings.HasPrefix(m.Listens.Health, "/") || len(m.Listens.Health) > maxPath || len(m.Listens.Expect) > maxPath):
 		return errors.New("listens.health: it is the path the service answers on over HTTP when healthy, such as /healthz")
 	case m.Listens.Expect != "" && m.Listens.Health == "":
 		return errors.New("listens.expect: a text to expect goes with the health path whose page shows it")
@@ -271,19 +280,22 @@ func (m Manifest) validate() error {
 		switch {
 		case m.Listens.Port == 0:
 			return errors.New("trial: a load test asks the service on its port, so say which under listens.port")
-		case t.Path != "" && !strings.HasPrefix(t.Path, "/"):
+		case t.Path != "" && (!strings.HasPrefix(t.Path, "/") || len(t.Path) > maxPath):
 			return errors.New("trial.path: it is the path the load test asks for, such as /healthz")
 		case t.Rate < 0 || t.Rate > 500 || t.Seconds() < 5 || t.Seconds() > 300:
 			return errors.New("trial: rate is requests a second, at most 500, and for is how long, such as 30s, between 5s and 5m")
 		case len(t.On) == 0 || slices.ContainsFunc(t.On, func(stage string) bool { return !name.MatchString(stage) }):
 			return errors.New("trial.on: name the stages that run the load test, such as [staging]; load belongs where it can do no harm")
-		case t.Slower < 0 || t.Slower > 1000 || t.Errors < 0 || t.Errors > 100:
+		case t.Slower != nil && (*t.Slower < 0 || *t.Slower > 1000), t.Errors != nil && (*t.Errors < 0 || *t.Errors > 100):
 			return errors.New("trial: slower is how many percent slower than the version before it may be, and errors how many percent of requests may fail")
 		}
 	}
 	for check, c := range m.Checks {
 		if !name.MatchString(check) || c.Image == "" || len(c.Run) == 0 {
 			return fmt.Errorf("checks.%s: a check has a short name, the image it runs in and the commands it runs", check)
+		}
+		if slices.Contains(ownJobs, check) {
+			return fmt.Errorf("checks.%s: the pipeline has a job of that name for the service itself; call the check something else", check)
 		}
 		for _, b := range c.Beside {
 			if !name.MatchString(b.Name) || b.Image == "" {
@@ -320,7 +332,7 @@ func (m Manifest) validate() error {
 		switch {
 		case !name.MatchString(job) || j.Dockerfile == "":
 			return fmt.Errorf("jobs.%s: a job has a short name and the Dockerfile of what it runs", job)
-		case j.Every != "" && (j.When != "" || j.Interval() < MinEvery || j.Interval() > MaxEvery || j.Interval()%time.Second != 0):
+		case j.Every != "" && (j.When != "" || j.Interval() < minEvery || j.Interval() > maxEvery || j.Interval()%time.Second != 0):
 			return fmt.Errorf("jobs.%s.every: it is how far apart its runs start, such as 15m or 24h, between a minute and 30 days, and goes without when", job)
 		case j.Every == "" && j.When != Before && j.When != After:
 			return fmt.Errorf("jobs.%s.when: say whether it runs before or after the stage's traffic moves, or how often it runs under every", job)
@@ -399,16 +411,23 @@ func Find(repo fs.FS) ([]Located, error) {
 // read parses the manifest at file and checks that what it points at is in
 // the repository.
 func read(repo fs.FS, file string) (Located, error) {
-	info, err := fs.Stat(repo, file)
+	opened, err := repo.Open(file)
 	if err != nil {
 		return Located{}, err
 	}
-	if info.Size() > maxSize {
+	defer opened.Close()
+	// A link to a device or a pipe reports no size and has no end.
+	if info, err := opened.Stat(); err != nil {
+		return Located{}, err
+	} else if !info.Mode().IsRegular() {
+		return Located{}, errors.New("it isn't a file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(opened, maxSize+1))
+	if err != nil {
+		return Located{}, err
+	}
+	if len(raw) > maxSize {
 		return Located{}, fmt.Errorf("it is larger than %d KB", maxSize>>10)
-	}
-	raw, err := fs.ReadFile(repo, file)
-	if err != nil {
-		return Located{}, err
 	}
 	m, err := Parse(raw)
 	if err != nil {
@@ -451,7 +470,20 @@ func inside(repo fs.FS, key, target string, folder bool) error {
 // service.
 func (l Located) TouchedBy(changed []string) bool {
 	return changed == nil || slices.ContainsFunc(changed, func(file string) bool {
-		return under(file, l.Dir) || under(file, l.Context())
+		if under(file, l.Dir) || under(file, l.Context()) {
+			return true
+		}
+		// A Dockerfile may be kept anywhere in the repository; a change to
+		// it is a change to what is built.
+		if l.Build.Dockerfile != "" && file == l.Dockerfile() {
+			return true
+		}
+		for name, job := range l.Jobs {
+			if job.Dockerfile != "" && file == l.JobDockerfile(name) {
+				return true
+			}
+		}
+		return false
 	})
 }
 

@@ -123,7 +123,7 @@ func (e *Engine) triable(v Version, svc Service) error {
 		return invalid("A load test asks the service on its port, and this version answers on none.")
 	case !strings.HasPrefix(t.Path, "/") || len(t.Path) > maxHealth || t.Rate < 1 || t.Rate > maxTrialRate || t.Seconds < minTrialSeconds || t.Seconds > maxTrialSeconds:
 		return invalid("A load test asks a path such as /healthz, between 1 and %d times a second, for between %d seconds and %d minutes.", maxTrialRate, minTrialSeconds, maxTrialSeconds/60)
-	case len(t.On) == 0 || t.Slower < 0 || t.Slower > 1000 || t.Errors < 0 || t.Errors > 100:
+	case len(t.On) == 0, t.Slower != nil && (*t.Slower < 0 || *t.Slower > 1000), t.Errors != nil && (*t.Errors < 0 || *t.Errors > 100):
 		return invalid("A load test names the stages that run it, how many percent slower the new version may be, and how many percent of requests may fail.")
 	}
 	for _, stage := range t.On {
@@ -314,31 +314,7 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	if _, exists := e.state.version(v.Service, v.Tag); exists {
 		return nil, invalid("%s %s was already pushed. Versions never change; push a new tag.", v.Service, v.Tag)
 	}
-	if len(v.Parts) > maxParts || len(v.Jobs) > maxParts {
-		return nil, invalid("A version has at most %d parts.", maxParts)
-	}
-	// A job on a stage the path doesn't have would never run, and nobody
-	// would be told.
-	for _, job := range v.Jobs {
-		for _, stage := range job.On {
-			if !slices.ContainsFunc(svc.Path, func(st StageSpec) bool { return st.Name == stage }) {
-				return nil, invalid("The %s job runs on %s, which isn't a stage %s goes through.", job.Name, stage, svc.Name)
-			}
-		}
-		if err := scheduled(job, v, svc, e.runsJobs); err != nil {
-			return nil, err
-		}
-	}
-	if err := e.triable(v, svc); err != nil {
-		return nil, err
-	}
-	if l := v.Listens; l != nil && (l.Port < 0 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && (l.Port == 0 || !strings.HasPrefix(l.Health, "/")))) {
-		return nil, invalid("A version's port is one a program can listen on, and its health is a path on that port, such as /healthz.")
-	}
-	if l := v.Listens; l != nil && l.Expect != "" && (l.Health == "" || len(l.Expect) > maxHealth) {
-		return nil, invalid("A text to expect goes with a health path, and is short.")
-	}
-	if err := e.settled(svc, v); err != nil {
+	if err := e.wellFormed(v, svc); err != nil {
 		return nil, err
 	}
 	// A release must never find out at a stage that it can't run one of its jobs.
@@ -353,11 +329,6 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 			case !e.runsJobs(st.Target):
 				return nil, invalid("%s can't run jobs, so the %s job can't run there.", capitalize(st.Name), step.Run)
 			}
-		}
-	}
-	for name, ref := range v.Parts {
-		if name == "" || len(name) > maxTag || ref == "" || len(ref) > maxRef {
-			return nil, invalid("Each part of a version needs a name of at most %d characters and what it is.", maxTag)
 		}
 	}
 	if v.Artifact != "" && (e.cfg.Builds == nil || !e.cfg.Builds.Has(v.Artifact)) {
@@ -388,12 +359,63 @@ func (e *Engine) admissible(actor policy.Actor, action policy.Action, v Version,
 	return targets, nil
 }
 
+// wellFormed reports a version whose contents its service can't run: a
+// job with a name that isn't one or nowhere to run, a schedule out of
+// bounds, a load test no stage can give, a port or health path that isn't
+// one, or settings that can't be met. A pushed version and an adopted one
+// are both held to it, so nothing recorded can stop the engine later. The
+// caller holds mu.
+func (e *Engine) wellFormed(v Version, svc Service) error {
+	if len(v.Parts) > maxParts || len(v.Jobs) > maxParts {
+		return invalid("A version has at most %d parts.", maxParts)
+	}
+	for _, job := range v.Jobs {
+		// The name is a step's and a container's: "load test", RAS's own
+		// step, is not one.
+		if !shortName.MatchString(job.Name) {
+			return invalid("%q can't be a job's name. Use lower-case letters, digits and dashes.", job.Name)
+		}
+		// A job on a stage the path doesn't have would never run, and
+		// nobody would be told.
+		for _, stage := range job.On {
+			if !slices.ContainsFunc(svc.Path, func(st StageSpec) bool { return st.Name == stage }) {
+				return invalid("The %s job runs on %s, which isn't a stage %s goes through.", job.Name, stage, svc.Name)
+			}
+		}
+		if err := scheduled(job, v, svc, e.runsJobs); err != nil {
+			return err
+		}
+	}
+	if err := e.triable(v, svc); err != nil {
+		return err
+	}
+	if l := v.Listens; l != nil && (l.Port < 0 || l.Port > 65535 || len(l.Health) > maxHealth || (l.Health != "" && (l.Port == 0 || !strings.HasPrefix(l.Health, "/")))) {
+		return invalid("A version's port is one a program can listen on, and its health is a path on that port, such as /healthz.")
+	}
+	if l := v.Listens; l != nil && l.Expect != "" && (l.Health == "" || len(l.Expect) > maxHealth) {
+		return invalid("A text to expect goes with a health path, and is short.")
+	}
+	if err := e.settled(svc, v); err != nil {
+		return err
+	}
+	for name, ref := range v.Parts {
+		if name == "" || len(name) > maxTag || ref == "" || len(ref) > maxRef {
+			return invalid("Each part of a version needs a name of at most %d characters and what it is.", maxTag)
+		}
+	}
+	return nil
+}
+
 // prepare uploads a version's build to one target and returns the target's
 // name for it. It touches no engine state, so it runs without the lock.
 func (e *Engine) prepare(ctx context.Context, v Version, target string) (string, error) {
+	preparer, uploads := e.cfg.Drivers[target].(driver.Preparer)
+	if !uploads {
+		return "", fmt.Errorf("%s takes no uploads", target)
+	}
 	build := driver.Artifact{SHA256: v.Artifact, Open: func() (io.ReadCloser, error) { return e.cfg.Builds.Open(v.Artifact) }}
 	workload := driver.Workload{Target: target, Service: v.Service}
-	return e.cfg.Drivers[target].(driver.Preparer).Prepare(ctx, workload, build, driver.Options{Tag: v.Tag, Env: v.Env})
+	return preparer.Prepare(ctx, workload, build, driver.Options{Tag: v.Tag, Env: v.Env})
 }
 
 // Format is the kind of build a service's targets take, so the command line

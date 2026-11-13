@@ -153,11 +153,31 @@ type Host struct {
 	Token string
 }
 
+// Secure reports why a token must not be sent to address, or nil when it
+// may: over HTTPS, or over plain HTTP only to this machine itself, where
+// nothing is on the way to read it.
+func Secure(address string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%q isn't an address such as https://ras.example.com", address)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())) {
+		return nil
+	}
+	return fmt.Errorf("%s isn't HTTPS, and a token sent there can be read on the way: use https://, or http:// only to this machine", address)
+}
+
 // HostFromEnv reads RAS_URL and RAS_AGENT_TOKEN.
 func HostFromEnv() (Host, error) {
 	h := Host{URL: os.Getenv("RAS_URL"), Token: os.Getenv("RAS_AGENT_TOKEN")}
 	if h.URL == "" || h.Token == "" {
 		return Host{}, fmt.Errorf("set RAS_URL to where RAS listens and RAS_AGENT_TOKEN to this host's token")
+	}
+	if err := Secure(h.URL); err != nil {
+		return Host{}, fmt.Errorf("RAS_URL: %w", err)
 	}
 	return h, nil
 }
@@ -181,6 +201,9 @@ func ClientFromEnv() (Client, error) {
 	if c.Token == "" {
 		return Client{}, fmt.Errorf("set RAS_TOKEN to your token (`ras token` makes one), or in a pipeline give the job an ID token named RAS_ID_TOKEN")
 	}
+	if err := Secure(c.URL); err != nil {
+		return Client{}, fmt.Errorf("RAS_URL: %w", err)
+	}
 	return c, nil
 }
 
@@ -201,6 +224,9 @@ func ClusterFromEnv() (Cluster, error) {
 	c := Cluster{RAS: os.Getenv("RAS_URL"), JoinCode: os.Getenv("RAS_JOIN_CODE")}
 	if host == "" || port == "" || c.RAS == "" {
 		return Cluster{}, fmt.Errorf("this agent runs as a pod of a cluster, with RAS_URL set to where RAS listens")
+	}
+	if err := Secure(c.RAS); err != nil {
+		return Cluster{}, fmt.Errorf("RAS_URL: %w", err)
 	}
 	c.API = "https://" + net.JoinHostPort(host, port)
 	return c, nil

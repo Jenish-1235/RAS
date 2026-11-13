@@ -100,3 +100,99 @@ func TestEventsNeverGoBackInTime(t *testing.T) {
 		t.Fatalf("an event was recorded at %s, before the one in front of it", late.At)
 	}
 }
+
+func TestALedgerOpensAfterACrashOrAnEditorLeftItsEndOpen(t *testing.T) {
+	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	written := func(t *testing.T) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "ledger.jsonl")
+		log, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, summary := range []string{"first", "second"} {
+			if _, err := log.Append(Event{At: at, Type: "test", Actor: "you", Summary: summary}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := log.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	cases := map[string]struct {
+		change func(raw []byte) []byte
+		kept   int
+		said   string
+	}{
+		"a crash in the middle of a line":         {func(raw []byte) []byte { return append(raw, `{"seq":3,"at":"2026-11`...) }, 2, "cut short"},
+		"an editor that took the last line's end": {func(raw []byte) []byte { return raw[:len(raw)-1] }, 2, "put back"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := written(t)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, c.change(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			log, err := Open(path)
+			if err != nil {
+				t.Fatalf("the ledger didn't open: %v", err)
+			}
+			if len(log.Events()) != c.kept || !strings.Contains(log.Mended(), c.said) {
+				t.Fatalf("opened %d events and said %q, want %d and that it was %s", len(log.Events()), log.Mended(), c.kept, c.said)
+			}
+			if _, err := log.Append(Event{At: at, Type: "test", Actor: "you", Summary: "third"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := log.Close(); err != nil {
+				t.Fatal(err)
+			}
+			again, err := Open(path)
+			if err != nil {
+				t.Fatalf("after the next event the ledger didn't open: %v", err)
+			}
+			if len(again.Events()) != 3 || again.Mended() != "" {
+				t.Fatalf("after the next event the ledger opened with %d events and said %q; want 3 and nothing to put right", len(again.Events()), again.Mended())
+			}
+			_ = again.Close()
+		})
+	}
+}
+
+func TestOnlyACopyThatContinuesALedgerMayReplaceIt(t *testing.T) {
+	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	ledgerOf := func(t *testing.T, summaries ...string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "ledger.jsonl")
+		log, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, summary := range summaries {
+			if _, err := log.Append(Event{At: at, Type: "test", Actor: "you", Summary: summary}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := log.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	backup := ledgerOf(t, "first", "second")
+	if err := Continues(backup, ledgerOf(t, "first", "second", "third")); err != nil {
+		t.Fatalf("a copy with one more event was refused: %v", err)
+	}
+	if err := Continues(filepath.Join(t.TempDir(), "none.jsonl"), ledgerOf(t, "first")); err != nil {
+		t.Fatalf("a first copy was refused: %v", err)
+	}
+	if err := Continues(backup, ledgerOf(t, "first")); err == nil || !strings.Contains(err.Error(), "only grows") {
+		t.Fatalf("got %v, want a shorter copy refused", err)
+	}
+	if err := Continues(backup, ledgerOf(t, "first", "another", "third")); err == nil || !strings.Contains(err.Error(), "another ledger") {
+		t.Fatalf("got %v, want a copy of another history refused, though it is longer", err)
+	}
+}

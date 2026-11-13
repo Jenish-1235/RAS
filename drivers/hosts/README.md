@@ -13,6 +13,7 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Pack`: turns a folder into the `.tar.gz` a host unpacks. `ras release` runs it in a pipeline.
 
 ## Rules
+- A job that ended is remembered for ten minutes (`keepEnded`) before it may be forgotten to make room: the engine reads how it ended within seconds, and a job forgotten too soon would be run again.
 - A version whose split says how it runs (`driver.Spec`) needs no setting up: it runs as a container on its owner's network, its own port published on the port the platform gave the service, with its health asked there, over HTTP when it names a path. One that answers on no port publishes none and has no health address. During a release each host runs its version the way that version says. A version that says nothing runs as the target's `services` in the settings say.
 - Each order names the way its version is to be run (`Order.Revision`, a hash of the `Run`). A host counts as switched only when it reports that version run that way, and a host's failure counts against a split only when it tried it that way. So a version that is the same image as the one before, with other settings or another command, is rolled out, checked and rolled back like any other.
 - What the newest version said is kept as how the service runs, so a host told to run nothing still knows it has a container to stop.
@@ -41,7 +42,7 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - Used by: `cmd/ras` (builds a `Fleet` per `hosts` target, mounts `Handler` and `Builds`, calls `Pack`) and `drivers/hosts/agent` (the wire types and `Run`).
 
 ## Gotchas
-- `ClusterManifest` is what a person applies to a Kubernetes cluster to join it (`GET /cluster.yaml`): a namespace, a service account with the rights a service is made of, and the agent, which fetches the ras program from RAS and checks it. The one-time code is given to it as the Secret `ras-join`.
+- `ClusterManifest` is what a person applies to a Kubernetes cluster to join it (`GET /cluster.yaml`): a namespace, a service account with only the rights the agent uses (it reads Secrets by name and can't list them), and the agent, which fetches the ras program from RAS and checks it. The one-time code is given to it as the Secret `ras-join`.
 - `Try` hands a load test to one host as a job with no image (`JobOrder.Trial`): the host asks the service on its own address and reports a `driver.Measure`. A host whose agent is older ends it without one, which is refused.
 - An empty split for a service the target was never told how to run, and that no host says it has, is already served: `Apply` returns nil. That is a first release replaced or rolled back before its version started anywhere.
 - Hosts, reports, assignments and splits are kept in memory. After a restart `Sync` returns no orders until the engine's `Reassert` calls `Apply` again.

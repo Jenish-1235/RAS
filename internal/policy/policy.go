@@ -2,9 +2,10 @@
 //
 // People may do everything. A CI pipeline may only push versions. An agent
 // may do only what a live grant names, must always say why, and can never
-// approve, skip a wait, add a machine or touch grants, whatever its grants
-// say. It may attach a service only when a grant names that very service.
-// An actor tied to named services may act on no other.
+// approve, skip a wait, add a machine, touch grants, change how an attached
+// service is released or read the whole ledger, whatever its grants say. It
+// may attach a service only when a grant names that very service. An actor
+// tied to named services may act on no other.
 package policy
 
 import (
@@ -51,9 +52,16 @@ const (
 	Review       Action = "release.review"
 	Retire       Action = "service.retire"
 	Attach       Action = "service.attach"
-	HostInvite   Action = "host.invite"
-	GrantCreate  Action = "grant.create"
-	GrantRevoke  Action = "grant.revoke"
+	// Change is attaching again a service that is attached already, with a
+	// different path, approvals, checks, origin or objective: it changes
+	// what guards the service's releases.
+	Change Action = "service.change"
+	// LedgerRead is reading every event with all it holds: the whole
+	// history of every service, and what a second RAS starts from.
+	LedgerRead  Action = "ledger.read"
+	HostInvite  Action = "host.invite"
+	GrantCreate Action = "grant.create"
+	GrantRevoke Action = "grant.revoke"
 )
 
 // Phrase is the action as it reads in a sentence: "asked to roll back".
@@ -83,6 +91,10 @@ func (a Action) Phrase() string {
 		return "retire a service"
 	case Attach:
 		return "attach a service"
+	case Change:
+		return "change how a service is released"
+	case LedgerRead:
+		return "read the whole ledger"
 	case HostInvite:
 		return "add a machine"
 	case GrantCreate, GrantRevoke:
@@ -107,16 +119,30 @@ type Grant struct {
 	Agent    string    `json:"agent"`
 	Services []string  `json:"services"`
 	Actions  []Action  `json:"actions"`
-	Expires  time.Time `json:"expires,omitzero"` // when it ends; never, when left out: it lasts until a person takes it back
-	By       string    `json:"by"`
-	Created  time.Time `json:"created"`
+	Expires  time.Time `json:"expires,omitzero"` // when it ends
+	// Permanent makes it last until a person takes it back. It has to be
+	// said: a grant with no end by mistake is refused.
+	Permanent bool      `json:"permanent,omitempty"`
+	By        string    `json:"by"`
+	Created   time.Time `json:"created"`
 }
 
-// Live reports whether the grant still holds: it has no end, or its end
-// has not come.
-func (g Grant) Live(now time.Time) bool { return g.Expires.IsZero() || g.Expires.After(now) }
+// How long a grant that ends may last, and how much one may name.
+const (
+	minGrant, maxGrant       = time.Hour, 90 * 24 * time.Hour
+	maxGranted, maxGrantActs = 100, 20
+)
 
-// Validate reports a grant that gives nothing or gives too much.
+// Live reports whether the grant still holds: it has no end, or its end
+// has not come. A grant recorded with no end before Permanent was said
+// has none either.
+func (g Grant) Live(now time.Time) bool {
+	return g.Permanent || g.Expires.IsZero() || g.Expires.After(now)
+}
+
+// Validate reports a grant that gives nothing or gives too much: it names
+// an agent, at most 100 services and 20 actions, and ends between an hour
+// and 90 days from now, or says it is permanent.
 func (g Grant) Validate(now time.Time) error {
 	switch {
 	case g.Agent == "":
@@ -125,8 +151,12 @@ func (g Grant) Validate(now time.Time) error {
 		return errors.New("a grant needs at least one service")
 	case len(g.Actions) == 0:
 		return errors.New("a grant needs at least one action")
-	case !g.Live(now):
-		return errors.New("a grant ends in the future, or lasts until it is taken back")
+	case len(g.Services) > maxGranted || len(g.Actions) > maxGrantActs:
+		return fmt.Errorf("a grant names at most %d services and %d actions", maxGranted, maxGrantActs)
+	case g.Permanent && !g.Expires.IsZero():
+		return errors.New("a permanent grant has no end")
+	case !g.Permanent && (g.Expires.Before(now.Add(minGrant)) || g.Expires.After(now.Add(maxGrant))):
+		return errors.New("a grant lasts between 1 hour and 90 days, or says it is permanent")
 	}
 	for _, a := range g.Actions {
 		if !grantable(a) {
@@ -177,6 +207,10 @@ func decideAgent(req Request, grants []Grant, now time.Time) error {
 		return errors.New("only a person can change what agents may do")
 	case HostInvite:
 		return errors.New("only a person can add a machine")
+	case Change:
+		return errors.New("only a person can change how an attached service is released")
+	case LedgerRead:
+		return errors.New("only a person can read the whole ledger")
 	}
 	if strings.TrimSpace(req.Reason) == "" {
 		return errors.New("an agent must say why; add a reason")

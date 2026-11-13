@@ -21,6 +21,7 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	defer e.forget()
 	defer e.schedule(ctx, now)
 	// A release takes several moves in a row when nothing makes it wait.
 	for range 64 {
@@ -35,6 +36,31 @@ func (e *Engine) Tick(ctx context.Context, now time.Time) {
 		}
 		if !moved {
 			return
+		}
+	}
+}
+
+// keptTrends is how many ended releases keep their check numbers in
+// memory, for their pages to draw.
+const keptTrends = 50
+
+// forget lets go of what was kept in memory for releases that have ended:
+// all of it, except the numbers of the last few, which their pages show.
+// The caller holds mu.
+func (e *Engine) forget() {
+	ended := 0
+	for i := len(e.state.releases) - 1; i >= 0; i-- {
+		r := e.state.releases[i]
+		if r.isActive() {
+			continue
+		}
+		delete(e.judged, r.ID)
+		delete(e.failures, r.ID)
+		delete(e.trouble, r.ID)
+		delete(e.applying, r.ID)
+		delete(e.latest, r.ID)
+		if ended++; ended > keptTrends {
+			delete(e.trend, r.ID)
 		}
 	}
 }
@@ -58,33 +84,37 @@ func (e *Engine) schedule(ctx context.Context, now time.Time) {
 					continue
 				}
 				key := due{workload, job.Name}
-				slot, started := e.running[key]
+				// A run that started and hasn't ended is asked for again,
+				// after a restart too: it is in the ledger. Only then is the
+				// next one due.
+				slot, started := e.state.started[key]
 				if !started {
 					slot = now.Unix() / int64(job.Every)
+					if e.state.ran[key] >= slot {
+						continue
+					}
+					begun := fmt.Sprintf("The %s job of %s started on %s.", job.Name, name, st.Name)
+					if e.emit(now, evJobStarted, System, name, "", begun, payload{Target: st.Target, Job: job.Name, Slot: slot}) != nil {
+						continue
+					}
 				}
-				if e.state.ran[key] >= slot {
-					continue
-				}
-				e.running[key] = slot
 				err := runner.Run(ctx, workload, driver.Job{
 					ID: fmt.Sprintf("%s/%s/%s/%d", name, job.Name, st.Name, slot), Name: job.Name,
 					Image: v.Parts[job.Name], Spec: e.spec(name, v.Tag, st.Target),
 				})
 				var rejected *driver.Rejected
 				ended := payload{Target: st.Target, Job: job.Name, Slot: slot}
+				// How it ended is recorded, which ends it. Still running, or
+				// the target or the ledger couldn't be reached: the same run
+				// is asked for again on the next tick.
 				switch {
 				case err == nil:
 					summary := fmt.Sprintf("The %s job of %s ran on %s.", job.Name, name, st.Name)
-					err = e.emit(now, evJobRan, System, name, "", summary, ended)
+					_ = e.emit(now, evJobRan, System, name, "", summary, ended)
 				case errors.As(err, &rejected):
 					ended.Said = rejected.Detail
 					summary := fmt.Sprintf("The %s job of %s failed on %s. %s", job.Name, name, st.Name, rejected.Detail)
-					err = e.emit(now, evJobFailed, System, name, "", summary, ended)
-				}
-				// Still running, or the target or the ledger couldn't be
-				// reached: the same run is asked for again on the next tick.
-				if err == nil {
-					delete(e.running, key)
+					_ = e.emit(now, evJobFailed, System, name, "", summary, ended)
 				}
 			}
 		}
@@ -187,6 +217,9 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 		}
 		return e.emit(now, evRollbackStarted, System, r.Service, r.ID, "Rolling back. "+cause, payload{Cause: cause, ByCheck: true}) == nil
 	}
+	if len(st.Checks) > 0 && len(results) == 0 {
+		return false // its numbers couldn't be read, and a step never passes unjudged, a wait ended early or not
+	}
 	if elapsed < step.hold() && !st.HoldSkipped {
 		return false
 	}
@@ -225,7 +258,12 @@ func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now t
 	job := driver.Job{ID: fmt.Sprintf("%s/%s/%d", r.ID, st.Name, st.Step), Name: name, Image: v.Parts[name], Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 
-	err := e.cfg.Drivers[st.Target].(driver.Jobs).Run(ctx, workload, job)
+	// The settings may have changed under a release that is under way.
+	runner, runs := e.cfg.Drivers[st.Target].(driver.Jobs)
+	if !runs {
+		return e.stumble(r, fmt.Sprintf("Can't run the %s job on %s", name, st.Target), errors.New("the target runs no jobs"), now)
+	}
+	err := runner.Run(ctx, workload, job)
 	var pending *driver.Pending
 	var rejected *driver.Rejected
 	switch {
@@ -254,8 +292,13 @@ func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now t
 func (e *Engine) runTrial(ctx context.Context, r *Release, st *Stage, i int, now time.Time) bool {
 	v, _ := e.state.version(r.Service, r.Version.Tag)
 	t := v.Trial
+	// The settings may have changed under a release that is under way.
+	trier, tries := e.cfg.Drivers[st.Target].(driver.Trier)
+	if t == nil || !tries {
+		return e.stumble(r, fmt.Sprintf("Can't put %s under load on %s", r.Version.Tag, st.Target), errors.New("the target runs no load tests, or the version asks for none"), now)
+	}
 	trial := driver.Trial{ID: fmt.Sprintf("%s/%s/trial", r.ID, st.Name), Path: t.Path, Rate: t.Rate, Seconds: t.Seconds, Spec: e.spec(r.Service, r.Version.Tag, st.Target)}
-	measure, err := e.cfg.Drivers[st.Target].(driver.Trier).Try(ctx, driver.Workload{Target: st.Target, Service: r.Service}, trial)
+	measure, err := trier.Try(ctx, driver.Workload{Target: st.Target, Service: r.Service}, trial)
 	var pending *driver.Pending
 	var rejected *driver.Rejected
 	switch {
@@ -282,12 +325,12 @@ func (e *Engine) runTrial(ctx context.Context, r *Release, st *Stage, i int, now
 			run.Before = &was.Measure
 		}
 	}
-	slower, failing := t.Slower, t.Errors
-	if slower == 0 {
-		slower = defaultSlower
+	slower, failing := defaultSlower, defaultErrors
+	if t.Slower != nil {
+		slower = *t.Slower
 	}
-	if failing == 0 {
-		failing = defaultErrors
+	if t.Errors != nil {
+		failing = *t.Errors
 	}
 	said := fmt.Sprintf("%d requests, %.2f%% failed, p95 %.1f ms", measure.Requests, measure.ErrorRate, measure.P95)
 	cause := ""

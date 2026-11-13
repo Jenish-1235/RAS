@@ -286,6 +286,12 @@ func (c client) follow(ctx context.Context, id string) error {
 				// A pipeline can't resume it, so waiting would only hold a runner.
 				return fmt.Errorf("release %s is paused and needs a person: `ras status` says why", id)
 			}
+			// A release that waits for a person to approve is going as it
+			// should; holding the pipeline until then would only turn it red.
+			if r.Explanation.Needs == "approval" {
+				fmt.Fprintf(c.out, "  It goes on when a person approves. The pipeline's part is done.\n")
+				return nil
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -470,6 +476,12 @@ func (c client) pull(ctx context.Context, file string) error {
 	if err != nil {
 		return err
 	}
+	kept := false
+	defer func() {
+		if !kept {
+			_ = os.Remove(part) // a copy that didn't replace the file is no backup
+		}
+	}()
 	_, err = io.Copy(copyTo, res.Body)
 	if closeErr := copyTo.Close(); err == nil {
 		err = closeErr
@@ -481,13 +493,13 @@ func (c client) pull(ctx context.Context, file string) error {
 	if err != nil {
 		return fmt.Errorf("the copy doesn't check out, so %s was left as it was: %w", file, err)
 	}
-	// A copy shorter than the one it would replace is never a newer one.
-	if had, _, err := ledger.Check(file); err == nil && had > count {
-		return fmt.Errorf("%s holds %d events and RAS sent %d; a ledger only grows, so it was left as it was", file, had, count)
+	if err := ledger.Continues(file, part); err != nil {
+		return fmt.Errorf("%w, so %s was left as it was", err, file)
 	}
 	if err := os.Rename(part, file); err != nil {
 		return err
 	}
+	kept = true
 	fmt.Fprintf(c.out, "Copied %d events to %s. Each one follows the one before it.\nLast event: %s\nTo restore, start RAS with this file as its ledger.\n", count, file, head)
 	return nil
 }

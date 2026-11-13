@@ -77,6 +77,17 @@ func TestAnAgentIsRefusedWithAReasonItCanActOnThenAllowedOnceGranted(t *testing.
 	}
 }
 
+func TestAnArgumentNoToolTakesIsRefused(t *testing.T) {
+	e, err := engine.New(engine.Config{Actors: []policy.Actor{you, agent}, Ledger: ledger.Memory()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := mcp.New(e, func(*http.Request) (policy.Actor, bool) { return agent, true }, func() time.Time { return now })
+	if text, refused := call(t, h, "ras_status", map[string]string{"versoin": "2.0.0"}); !refused || !strings.Contains(text, "versoin") {
+		t.Fatalf("got %q (isError %v), want a misspelled argument refused, not passed over", text, refused)
+	}
+}
+
 func TestWithoutATokenNothingIsAnswered(t *testing.T) {
 	h := mcp.New(nil, func(*http.Request) (policy.Actor, bool) { return policy.Actor{}, false }, time.Now)
 	rec := httptest.NewRecorder()

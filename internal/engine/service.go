@@ -102,7 +102,6 @@ type Engine struct {
 	trouble  map[string]string         // why a release can't move right now, by release
 	failures map[string]int            // forward steps refused in a row, by release
 	applying map[string]time.Time      // when a target began moving to the current step, by release
-	running  map[due]int64             // the run of each scheduled job that has started and not ended
 	judged   map[string]time.Time      // when a release's metrics were last read
 	trend    map[string][]Reading      // check numbers over time, by release
 	health   map[string]Health         // how each service is doing against its promise
@@ -117,7 +116,6 @@ func New(cfg Config) (*Engine, error) {
 		latest:   map[string][]gates.Result{},
 		trouble:  map[string]string{},
 		failures: map[string]int{},
-		running:  map[due]int64{},
 		applying: map[string]time.Time{},
 		judged:   map[string]time.Time{},
 		trend:    map[string][]Reading{},
@@ -172,6 +170,11 @@ func (e *Engine) Adopt(actor policy.Actor, v Version, now time.Time) error {
 	v.Refs, v.Env, v.Drill = nil, nil, false // RAS's own to set, never a caller's
 	if _, exists := e.state.version(v.Service, v.Tag); exists {
 		return invalid("%s %s was already pushed.", v.Service, v.Tag)
+	}
+	// An adopted version runs its scheduled jobs and is what later
+	// releases fall back to, so it is held to what any version is.
+	if err := e.wellFormed(v, svc); err != nil {
+		return err
 	}
 	for _, r := range e.state.releases {
 		if r.Service == v.Service && r.isActive() {
@@ -307,6 +310,7 @@ func (e *Engine) Resume(actor policy.Actor, id, reason string, now time.Time) er
 		return invalid("%s isn't paused.", id)
 	}
 	e.failures[id] = 0
+	delete(e.applying, id) // a target that was still getting there is given its full time again
 	return e.emit(now, evResumed, actor.ID, r.Service, id, sentence(fmt.Sprintf("Resumed by %s", actor.Name), reason), payload{})
 }
 

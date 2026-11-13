@@ -56,7 +56,26 @@ func (s setup) write(name string, mode os.FileMode, content string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(content), mode)
+	// Written beside it and moved into place, so the file has the mode
+	// given, never the looser one of a file that was there, and is never
+	// seen half written.
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name()) // after the move, there is nothing left to remove
+	if err := file.Chmod(mode); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.WriteString(content); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 // start installs a unit and starts it, or starts it again if it ran.
@@ -142,6 +161,8 @@ DynamicUser=yes
 StateDirectory=ras-server
 Restart=always
 RestartSec=2
+# A stopping RAS lets an upload under way finish.
+TimeoutStopSec=12min
 
 [Install]
 WantedBy=multi-user.target
@@ -172,11 +193,16 @@ func runInit(ctx context.Context, args []string, out io.Writer) error {
 
 func initServer(ctx context.Context, machine setup, address, gitlab string, stages []string, name string, out io.Writer) error {
 	address, gitlab = strings.TrimSuffix(address, "/"), strings.TrimSuffix(gitlab, "/")
-	switch {
-	case !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://"):
-		return errors.New("say where RAS will be reached: ras init -url https://ras.example.com")
-	case gitlab != "" && !strings.HasPrefix(gitlab, "https://") && !strings.HasPrefix(gitlab, "http://"):
-		return errors.New("-gitlab is your GitLab's address, such as https://gitlab.example.com")
+	// Machines pipe RAS's join script into a shell as root, and RAS trusts
+	// the ID tokens GitLab's keys sign: neither may travel where it can be
+	// changed on the way.
+	if err := config.Secure(address); err != nil {
+		return fmt.Errorf("say where RAS will be reached, such as ras init -url https://ras.example.com: %w", err)
+	}
+	if gitlab != "" {
+		if err := config.Secure(gitlab); err != nil {
+			return fmt.Errorf("-gitlab is your GitLab's address, such as https://gitlab.example.com: %w", err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(machine.root, "etc/ras/ras.json")); err == nil {
 		return errors.New("this machine already has /etc/ras/ras.json, so RAS was set up here before; nothing was changed")
@@ -213,10 +239,17 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 	if err := machine.write("etc/ras/ras.json", 0o644, string(written)+"\n"); err != nil {
 		return err
 	}
-	if err := machine.offer(); err != nil {
-		return err
+	// The token is shown only once RAS runs. Until then the settings that
+	// hold its hash are taken away again on a failure, so init can be run
+	// again: left there, they would lock out the one person who may act.
+	err = machine.offer()
+	if err == nil {
+		err = machine.start(ctx, "ras.service", strings.ReplaceAll(serverUnit, "{program}", machine.program))
 	}
-	if err := machine.start(ctx, "ras.service", strings.ReplaceAll(serverUnit, "{program}", machine.program)); err != nil {
+	if err != nil {
+		if gone := os.Remove(filepath.Join(machine.root, "etc/ras/ras.json")); gone != nil {
+			return fmt.Errorf("%w; and /etc/ras/ras.json couldn't be taken away (%v): remove it before running ras init again", err, gone)
+		}
 		return err
 	}
 

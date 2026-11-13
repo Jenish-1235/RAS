@@ -22,23 +22,6 @@ const smooth = (points: [number, number][]) => points.reduce((d, [x, y], i) => {
   return `${d} C${mid},${py} ${mid},${y} ${x},${y}`;
 }, "");
 
-// Spark is a small line of how a number went, with light under it.
-export function Spark({ values, color = "#fff", width = 120, height = 36 }: { values: number[]; color?: string; width?: number; height?: number }) {
-  const id = useId();
-  if (values.length < 2) return <svg width={width} height={height} />;
-  const max = Math.max(...values, 1e-9), min = Math.min(...values, 0);
-  const points = values.map((v, i) => [(i / (values.length - 1)) * width, height - 3 - ((v - min) / (max - min || 1)) * (height - 8)] as [number, number]);
-  const line = smooth(points);
-  return (
-    <svg width={width} height={height} className="overflow-visible">
-      <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={color} stopOpacity="0.28" /><stop offset="1" stopColor={color} stopOpacity="0" /></linearGradient></defs>
-      <path d={`${line} L${width},${height} L0,${height} Z`} fill={`url(#${id})`} />
-      <path d={line} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx={points.at(-1)![0]} cy={points.at(-1)![1]} r="2.5" fill={color} />
-    </svg>
-  );
-}
-
 export type Bar = { label: string; parts: { value: number; color: string; name: string }[] };
 
 // Bars is counts over time, each bar split by how things ended.
@@ -81,7 +64,9 @@ export function Lines({ series, limit, unit = "", height = 180, ticks }: { serie
   const pad = { l: 52, r: 14, t: 14, b: 22 };
   const all = series.flatMap((s) => s.points);
   const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const x0 = Math.min(...xs, 0), x1 = Math.max(...xs, 0), y1 = Math.max(...ys, limit ?? 0, 0) * 1.25 || 1;
+  // The axis spans the readings: times in milliseconds since 1970 or a
+  // count from 0, whichever the series holds.
+  const x0 = xs.length ? Math.min(...xs) : 0, x1 = xs.length ? Math.max(...xs) : 0, y1 = Math.max(...ys, limit ?? 0, 0) * 1.25 || 1;
   const X = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (width - pad.l - pad.r);
   const Y = (y: number) => height - pad.b - (y / y1) * (height - pad.t - pad.b);
   const marks = x0 === x1 ? [x0] : [x0, (x0 + x1) / 2, x1];

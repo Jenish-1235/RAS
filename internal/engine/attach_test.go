@@ -610,3 +610,68 @@ func TestAnAgentAttachesOnlyTheServicesAGrantNamesAndSaysWhy(t *testing.T) {
 		t.Fatalf("attached %+v, %v; want cart, which the grant names", attached, err)
 	}
 }
+
+func TestOnlyAPersonChangesHowAnAttachedServiceIsReleased(t *testing.T) {
+	log := ledger.Memory()
+	e := platform(t, log, &scripted{}, &scripted{})
+	now := start
+	grant := policy.Grant{Agent: agent.ID, Services: []string{"cart"}, Actions: []policy.Action{policy.Attach, policy.ReleaseStart}, Expires: now.Add(time.Hour)}
+	if _, err := e.Grant(you, grant, now); err != nil {
+		t.Fatal(err)
+	}
+	guarded := engine.Service{Name: "cart", Origin: storefront, Path: []engine.StageSpec{
+		{Name: "staging", Target: "staging", Steps: []engine.Step{{Weight: 100}}},
+		{Name: "production", Target: "production", Steps: []engine.Step{{Weight: 100}}, Approval: true},
+	}}
+	if _, err := e.Attach(you, []engine.Service{guarded}, "", now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Attaching it again as it is changes nothing, so an agent may.
+	if _, err := e.Attach(agent, []engine.Service{guarded}, "the repository was attached again", now); err != nil {
+		t.Fatalf("an agent attaching cart as it is was refused: %v", err)
+	}
+	// Taking production's approval away is a person's to do, and the
+	// refusal is on the record.
+	open := guarded
+	open.Path = slices.Clone(guarded.Path)
+	open.Path[1].Approval = false
+	if _, err := e.Attach(agent, []engine.Service{open}, "approvals slow us down", now); !isKind(err, engine.Denied) || !strings.Contains(err.Error(), "Only a person can change") {
+		t.Fatalf("got %v, want an agent refused when it changes how cart is released", err)
+	}
+	if last := log.Events()[len(log.Events())-1]; last.Type != "action.denied" || last.Actor != agent.ID {
+		t.Fatalf("the last event is %s by %s, want the refusal recorded", last.Type, last.Actor)
+	}
+	if view, _ := e.Snapshot(you, now, nil); !view.Services[0].Path[1].Approval {
+		t.Fatal("production lost its approval")
+	}
+	if _, err := e.Attach(you, []engine.Service{open}, "", now); err != nil {
+		t.Fatalf("a person was refused: %v", err)
+	}
+}
+
+func TestOnlyAPersonReadsTheWholeLedger(t *testing.T) {
+	log := ledger.Memory()
+	e := platform(t, log, &scripted{}, &scripted{})
+	now := start
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []policy.Actor{agent, ci} {
+		if _, err := e.Ledger(other, now); !isKind(err, engine.Denied) {
+			t.Fatalf("%s got the whole ledger (%v), want it refused", other.Name, err)
+		}
+		for _, ev := range e.Events(other, "", "", 100, nil) {
+			if ev.Data != nil {
+				t.Fatalf("%s read what %s holds", other.Name, ev.Type)
+			}
+		}
+	}
+	whole, err := e.Ledger(you, now)
+	if err != nil || len(whole) != len(log.Events()) {
+		t.Fatalf("a person got %d of %d events, %v", len(whole), len(log.Events()), err)
+	}
+	if ev := e.Events(you, "", "", 100, nil); ev[len(ev)-1].Data == nil {
+		t.Fatal("a person was not told what the attach held")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,8 @@ const (
 // Builds is where a build handed to RAS is put. It returns the build's
 // SHA-256 and size.
 type Builds interface {
+	// Put's error says TooLarge() true for a build over limit, the sender's
+	// to fix; any other is the store's own trouble.
 	Put(r io.Reader, limit int64) (sum string, size int64, err error)
 }
 
@@ -112,8 +115,6 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/rehearsals", s.handle(s.rehearse))
 	mux.HandleFunc("POST /api/grants", s.handle(s.grant))
 	mux.HandleFunc("DELETE /api/grants/{id}", s.handle(s.revoke))
-
-	// Someone who opens RAS's address in a browser is told what answers there.
 	return mux
 }
 
@@ -149,7 +150,7 @@ func (s *Server) state(r *http.Request, actor policy.Actor) (any, error) {
 	return view, nil
 }
 
-func (s *Server) events(r *http.Request, _ policy.Actor) (any, error) {
+func (s *Server) events(r *http.Request, actor policy.Actor) (any, error) {
 	at, err := moment(r)
 	if err != nil {
 		return nil, err
@@ -158,27 +159,27 @@ func (s *Server) events(r *http.Request, _ policy.Actor) (any, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	return s.engine.Events(r.URL.Query().Get("release"), r.URL.Query().Get("actor"), limit, at), nil
+	return s.engine.Events(actor, r.URL.Query().Get("release"), r.URL.Query().Get("actor"), limit, at), nil
 }
 
 // ledger answers with the whole ledger, one event to a line, exactly as
 // RAS keeps it: a copy of it is a backup, and a RAS started on the copy
-// knows everything this one knew. Only a person may take it: it holds
-// the whole history of every service.
+// knows everything this one knew. Who may take it is policy's to say.
 func (s *Server) ledger(w http.ResponseWriter, r *http.Request) {
 	actor, refusal, ok := s.who(r)
 	if !ok {
 		s.unauthorized(w, refusal)
 		return
 	}
-	if actor.Kind != policy.Person {
-		s.Fail(w, http.StatusForbidden, "denied", "Only a person can take a copy of the ledger.")
+	events, err := s.engine.Ledger(actor, s.now())
+	if err != nil {
+		s.failWith(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	lines := json.NewEncoder(w)
-	for _, event := range s.engine.Ledger() {
+	for _, event := range events {
 		if err := lines.Encode(event); err != nil {
 			return // the reader has gone; it checks the chain of what it got
 		}
@@ -202,6 +203,9 @@ func (s *Server) format(r *http.Request, _ policy.Actor) (any, error) {
 // upload takes a build. Its body is the build itself, not JSON, so it has
 // its own size limit and its own deadline: a build over a slow link can
 // take minutes, and the server's usual read timeout would cut it off.
+// uploadTime is how long a build has to arrive.
+const uploadTime = 10 * time.Minute
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	actor, refusal, ok := s.who(r)
 	if !ok {
@@ -212,11 +216,22 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		s.failWith(w, err)
 		return
 	}
-	// Not every connection can move its deadline; one that can't keeps the usual timeout.
-	_ = http.NewResponseController(w).SetReadDeadline(s.now().Add(10 * time.Minute))
+	// Not every connection can move its deadline; one that can't keeps the
+	// usual timeout. The answer is written after the build is read, so the
+	// time to write it moves too.
+	control := http.NewResponseController(w)
+	_ = control.SetReadDeadline(s.now().Add(uploadTime))
+	_ = control.SetWriteDeadline(s.now().Add(uploadTime + time.Minute))
 	sum, size, err := s.builds.Put(http.MaxBytesReader(w, r.Body, maxBuild+1), maxBuild)
-	if err != nil {
-		s.Fail(w, http.StatusBadRequest, "invalid", "RAS couldn't take that build: "+err.Error()+".")
+	var over *http.MaxBytesError
+	var big interface{ TooLarge() bool }
+	switch {
+	case errors.As(err, &over) || (errors.As(err, &big) && big.TooLarge()):
+		s.Fail(w, http.StatusBadRequest, "invalid", fmt.Sprintf("A build is at most %d MB.", maxBuild>>20))
+		return
+	case err != nil:
+		// RAS's own trouble, such as a full disk: its details stay in the log.
+		s.failWith(w, err)
 		return
 	}
 	s.Write(w, http.StatusOK, map[string]any{"sha256": sum, "size": size})
@@ -328,7 +343,9 @@ func (s *Server) act(r *http.Request, actor policy.Actor) (any, error) {
 	var in struct {
 		Reason string
 		Note   string
-		Go     bool
+		// Go is a review's verdict. It has to be said: a review that says
+		// neither is a mistake, not an objection.
+		Go *bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -347,7 +364,10 @@ func (s *Server) act(r *http.Request, actor policy.Actor) (any, error) {
 	case "skip-wait":
 		err = s.engine.SkipWait(actor, id, in.Reason, now)
 	case "review":
-		err = s.engine.Review(actor, id, in.Go, in.Note, now)
+		if in.Go == nil {
+			return nil, &engine.Error{Kind: engine.Invalid, Msg: "A review says go (true) or no-go (false)."}
+		}
+		err = s.engine.Review(actor, id, *in.Go, in.Note, now)
 	default:
 		err = &engine.Error{Kind: engine.NotFound, Msg: "A release can be approved, paused, resumed, rolled back, reviewed or told to skip a wait."}
 	}
@@ -375,15 +395,10 @@ func (s *Server) grant(r *http.Request, actor policy.Actor) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if !in.Permanent && (in.Hours < 1 || in.Hours > 24*90) {
-		return nil, &engine.Error{Kind: engine.Invalid, Msg: "A grant lasts between 1 hour and 90 days, or says it is permanent."}
-	}
-	if len(in.Services) > 100 || len(in.Actions) > 20 {
-		return nil, &engine.Error{Kind: engine.Invalid, Msg: "A grant names at most 100 services and 20 actions."}
-	}
+	// How long a grant may last is policy's to say; this only reads it.
 	now := s.now()
-	grant := policy.Grant{Agent: in.Agent, Services: in.Services, Actions: in.Actions}
-	if !in.Permanent {
+	grant := policy.Grant{Agent: in.Agent, Services: in.Services, Actions: in.Actions, Permanent: in.Permanent}
+	if in.Hours > 0 && in.Hours <= 24*365 {
 		grant.Expires = now.Add(time.Duration(in.Hours) * time.Hour)
 	}
 	return s.engine.Grant(actor, grant, now)

@@ -2,12 +2,14 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jenish-1235/ras/internal/engine"
+	"github.com/Jenish-1235/ras/internal/gates"
 	"github.com/Jenish-1235/ras/internal/ledger"
 	"github.com/Jenish-1235/ras/internal/policy"
 	"github.com/Jenish-1235/ras/pkg/driver"
@@ -437,5 +439,169 @@ func TestALoadTestThatCouldNeverRunIsRefusedWhenItIsHandedOver(t *testing.T) {
 		if _, err := e.PushVersion(context.Background(), ci, build, start); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want a refusal about %q", err, want)
 		}
+	}
+}
+
+func TestNothingAVersionHoldsCanStopTheEngine(t *testing.T) {
+	ctx := context.Background()
+	// "load test" is RAS's own step, so no job may be called that.
+	e := stepped(t, &scripted{}, toFull)
+	posing := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"load test": "img"}, Jobs: []engine.Job{{Name: "load test"}}}
+	if _, err := e.PushVersion(ctx, ci, posing, start); !isKind(err, engine.Invalid) {
+		t.Fatalf("got %v, want a job named like RAS's own step refused", err)
+	}
+	// An adopted version is held to what a pushed one is.
+	often := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"digest": "img"}, Jobs: []engine.Job{{Name: "digest", Every: 1}}}
+	if err := e.Adopt(you, often, start); !isKind(err, engine.Invalid) {
+		t.Fatalf("got %v, want a job every second refused", err)
+	}
+}
+
+func TestARehearsalGoesThroughALoadTest(t *testing.T) {
+	staging := &scripted{measure: driver.Measure{Requests: 600, P50: 8, P95: 20, P99: 31}}
+	e := platform(t, ledger.Memory(), staging, &scripted{})
+	if _, err := e.Attach(you, []engine.Service{{Name: "api"}}, "", start); err != nil {
+		t.Fatal(err)
+	}
+	v := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080, Health: "/healthz"}, OnRequest: true,
+		Trial: &engine.Trial{Path: "/healthz", Rate: 30, Seconds: 20, On: []string{"staging"}}}
+	if _, err := e.PushVersion(context.Background(), ci, v, start); err != nil {
+		t.Fatal(err)
+	}
+	rehearsal, err := e.Rehearse(context.Background(), "api", "1.0.0", start)
+	if err != nil || rehearsal.Healthy.Outcome != engine.Completed {
+		t.Fatalf("the healthy rehearsal ended %s, %v; want it through the load test to the end", rehearsal.Healthy.Outcome, err)
+	}
+}
+
+// applyOnly is a target that moves traffic and does nothing else.
+type applyOnly struct{}
+
+func (applyOnly) Apply(context.Context, driver.Workload, driver.Split) error { return nil }
+
+func TestATargetChangedUnderAReleasePausesItAndStopsNothing(t *testing.T) {
+	ctx, now := context.Background(), start
+	log := ledger.Memory()
+	before := platform(t, log, &scripted{job: &driver.Pending{Detail: "running"}}, &scripted{})
+	if _, err := before.Attach(you, []engine.Service{{Name: "api"}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	v := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"migrate": "img-migrate"}, Jobs: []engine.Job{{Name: "migrate"}}}
+	if _, err := before.PushVersion(ctx, ci, v, now); err != nil {
+		t.Fatal(err)
+	}
+	before.Tick(ctx, now)
+	// RAS starts again with settings where staging runs no jobs.
+	after := platform(t, log, applyOnly{}, &scripted{})
+	for i := range 6 {
+		after.Tick(ctx, now.Add(time.Duration(i+1)*time.Second))
+	}
+	view, _ := after.Snapshot(you, now.Add(time.Minute), nil)
+	if r := view.Releases[0]; r.Status != engine.Paused {
+		t.Fatalf("the release is %s, want it paused for a person", r.Status)
+	}
+}
+
+// unread is a meter that can't be read.
+type unread struct{}
+
+func (unread) Sample(context.Context, driver.Workload, string, time.Duration) (driver.Sample, error) {
+	return driver.Sample{}, errors.New("the metrics store is down")
+}
+
+func TestAWaitEndedEarlyNeverPassesAStepItsNumbersCantJudge(t *testing.T) {
+	ctx, now := context.Background(), start
+	e, err := engine.New(engine.Config{
+		Services: []engine.Service{{Name: "api", ReleaseOn: "push", Path: []engine.StageSpec{{Name: "production", Target: "vms", Steps: []engine.Step{toFull},
+			Checks: []gates.Check{{Metric: gates.ErrorRate, Max: 1}}}}}},
+		Actors: []policy.Actor{you, ci}, Ledger: ledger.Memory(),
+		Drivers: map[string]driver.Driver{"vms": &scripted{}}, Meters: map[string]driver.Meter{"vms": unread{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Adopt(you, engine.Version{Service: "api", Tag: "1.0.0", Ref: "old"}, now); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.PushVersion(ctx, ci, engine.Version{Service: "api", Tag: "1.1.0", Ref: "new"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Tick(ctx, now)
+	if err := e.SkipWait(you, r.ID, "we are in a hurry", now); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		e.Tick(ctx, now.Add(time.Duration(i+1)*time.Minute))
+	}
+	view, _ := e.Snapshot(you, now.Add(4*time.Minute), nil)
+	if st := view.Releases[0].Stages[0]; st.Status == engine.StageCompleted {
+		t.Fatal("production passed with no number read")
+	}
+}
+
+func TestARestartDuringAFirstDeployTellsTheTargetAgain(t *testing.T) {
+	ctx, now := context.Background(), start
+	log := ledger.Memory()
+	config := func(target driver.Driver) engine.Config {
+		return engine.Config{
+			Services: []engine.Service{{Name: "api", ReleaseOn: "push", Path: []engine.StageSpec{{Name: "production", Target: "vms", Steps: []engine.Step{toFull}}}}},
+			Actors:   []policy.Actor{you, ci}, Ledger: log, Drivers: map[string]driver.Driver{"vms": target},
+		}
+	}
+	before, err := engine.New(config(&scripted{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := before.PushVersion(ctx, ci, engine.Version{Service: "api", Tag: "1.0.0", Ref: "first"}, now); err != nil {
+		t.Fatal(err)
+	}
+	before.Tick(ctx, now) // the whole of production runs it, and holds
+	// RAS starts again; the target remembers nothing.
+	forgetful := &scripted{}
+	after, err := engine.New(config(forgetful))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := after.Reassert(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(forgetful.applied) == 0 || forgetful.applied[0].Stable != "first" {
+		t.Fatalf("after the restart the target was told %+v, want the version being deployed", forgetful.applied)
+	}
+}
+
+func TestAScheduledRunStillGoingAfterARestartIsFinishedBeforeTheNext(t *testing.T) {
+	ctx, now := context.Background(), start
+	log := ledger.Memory()
+	config := func(target driver.Driver) engine.Config {
+		return engine.Config{
+			Services: []engine.Service{{Name: "api", ReleaseOn: "push", Path: []engine.StageSpec{{Name: "production", Target: "vms", Steps: []engine.Step{toFull}}}}},
+			Actors:   []policy.Actor{you, ci}, Ledger: log, Drivers: map[string]driver.Driver{"vms": target},
+		}
+	}
+	busy := &scripted{job: &driver.Pending{Detail: "host a is running it"}}
+	before, err := engine.New(config(busy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := engine.Version{Service: "api", Tag: "1.0.0", Ref: "img", Parts: map[string]string{"digest": "img-digest"}, Jobs: []engine.Job{{Name: "digest", Every: 3600}}}
+	if err := before.Adopt(you, digest, now); err != nil {
+		t.Fatal(err)
+	}
+	before.Tick(ctx, now)
+	if len(busy.jobs) == 0 {
+		t.Fatal("the scheduled run was never asked for")
+	}
+	first := busy.jobs[0].ID
+
+	// RAS starts again after the next run is due, while the first still goes.
+	after, err := engine.New(config(busy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.Tick(ctx, now.Add(2*time.Hour))
+	if asked := busy.jobs[len(busy.jobs)-1].ID; asked != first {
+		t.Fatalf("after the restart %s was asked for, want %s, still going, finished first: runs never overlap", asked, first)
 	}
 }

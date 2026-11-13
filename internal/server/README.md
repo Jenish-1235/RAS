@@ -6,7 +6,7 @@ The HTTP surface: the JSON API. It holds no rules. Layer: surface.
 - `Server`: `New` builds it and `Routes` returns a mux with the API. The caller may add more routes.
 - `Server.Actor`: identifies the caller from its bearer token. `cmd/ras` passes it to the MCP handler too.
 - `Server.Write` and `Server.Fail`: a JSON answer, and the API's one error shape, `{"error": {"code", "message"}}`.
-- Reads: `GET /api/state`, `/api/events` (all, or one release's with `?release=`, or one actor's with `?actor=`), `/api/ledger/verify`, `/api/services/{name}/format`. `?at=` on the first two replays a past moment. `GET /api/ledger` streams the whole ledger, one event to a line, to a person only: a copy of it is the backup.
+- Reads: `GET /api/state`, `/api/events` (all, or one release's with `?release=`, or one actor's with `?actor=`), `/api/ledger/verify`, `/api/services/{name}/format`. `?at=` on the first two replays a past moment. `GET /api/ledger` streams the whole ledger, one event to a line, to whoever policy lets read it (a person): a copy of it is the backup. `/api/events` leaves out what each event holds for anyone else.
 - Writes: `POST /api/artifacts`, `/api/versions`, `/api/adoptions`, `/api/retirements`, `/api/attachments`, `/api/hosts`, `/api/drills`, `/api/releases`, `/api/releases/{id}/{action}`, `/api/rehearsals`, `/api/grants`, and `DELETE /api/grants/{id}`.
 - The port it declares: `Builds` (`Put`), where an uploaded build goes.
 
@@ -26,9 +26,10 @@ The HTTP surface: the JSON API. It holds no rules. Layer: surface.
 - Used by: `cmd/ras`, which builds it, adds the MCP, host and forge routes to its mux, and serves it.
 
 ## Gotchas
-- `upload` is not wrapped by `handle`. It authenticates and asks `engine.AllowUpload` itself, and it must keep doing both.
+- `upload` is not wrapped by `handle`. It authenticates and asks `engine.AllowUpload` itself, and it must keep doing both. A build over the limit is answered 400; any other failure of the store is RAS's own, answered 500 with its details kept in the log.
 - A stored build is not a ledger event. The version push that names it is.
 - `GET /healthz` needs no token. Nothing but the API is served here: the screen people watch RAS on is `internal/ui`, mounted by `cmd/ras`.
 - The read routes and `POST /api/rehearsals` check the token only, so any actor with a token can read everything.
 - `decode` skips a request with no body and leaves the input at its zero value.
-- `act` is the only place that knows the action names in `/api/releases/{id}/{action}`: `approve`, `pause`, `resume`, `rollback`, `skip-wait`, `review`.
+- `act` is the only place that knows the action names in `/api/releases/{id}/{action}`: `approve`, `pause`, `resume`, `rollback`, `skip-wait`, `review`. A review says `go`, true or false; one that says neither is refused, as MCP refuses it.
+- How long a grant may last is policy's rule: `grant` only reads `hours` or `permanent` into a `policy.Grant`.

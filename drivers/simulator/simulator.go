@@ -60,14 +60,17 @@ func (t *Target) Sample(_ context.Context, w driver.Workload, version string, wi
 		return driver.Sample{}, errors.New("simulated outage")
 	}
 	split := t.splits[w]
+	if split.RunsNothing() {
+		return driver.Sample{}, nil // nothing runs, so nothing is served
+	}
 	canary := 0.0
 	if split.Candidate != "" {
 		canary = float64(split.Weight) / 100
 	}
 	if version == "" {
 		// The whole workload: each version's numbers, weighted by its share.
-		oldErrors, oldP95 := Behavior(split.Stable)
-		newErrors, newP95 := Behavior(split.Candidate)
+		oldErrors, oldP95 := behavior(split.Stable)
+		newErrors, newP95 := behavior(split.Candidate)
 		return driver.Sample{
 			Requests:  int64(t.requestsPerSecond * window.Seconds()),
 			ErrorRate: oldErrors*(1-canary) + newErrors*canary + t.incidents[w],
@@ -82,7 +85,7 @@ func (t *Target) Sample(_ context.Context, w driver.Workload, version string, wi
 		share = 1 - canary
 	}
 	requests := int64(t.requestsPerSecond * window.Seconds() * share)
-	errorRate, p95 := Behavior(version)
+	errorRate, p95 := behavior(version)
 	wobble := wobble(version, requests)
 	return driver.Sample{Requests: requests, ErrorRate: errorRate*wobble + t.incidents[w], P95: p95 * wobble}, nil
 }
@@ -99,7 +102,7 @@ func (t *Target) Prepare(_ context.Context, _ driver.Workload, a driver.Artifact
 	if err != nil {
 		return "", err
 	}
-	errorRate, p95 := Behavior(string(head))
+	errorRate, p95 := behavior(string(head))
 	for key, raw := range o.Env {
 		value, err := strconv.ParseFloat(raw, 64)
 		if err != nil {
@@ -112,7 +115,9 @@ func (t *Target) Prepare(_ context.Context, _ driver.Workload, a driver.Artifact
 			p95 = value
 		}
 	}
-	return fmt.Sprintf("sim:err=%g,p95=%g,v=%s", errorRate, p95, o.Tag), nil
+	// The tag goes first: a later setting wins, and a tag such as
+	// "2,err=0" must not make a broken build behave.
+	return fmt.Sprintf("sim:v=%s,err=%g,p95=%g", o.Tag, errorRate, p95), nil
 }
 
 // SetIncident makes a share of a workload's requests fail whatever version
@@ -137,9 +142,9 @@ func (t *Target) SetDown(down bool) {
 	t.down = down
 }
 
-// Behavior reads a version's error rate in percent and p95 in milliseconds
+// behavior reads a version's error rate in percent and p95 in milliseconds
 // from its ref.
-func Behavior(ref string) (errorRate, p95 float64) {
+func behavior(ref string) (errorRate, p95 float64) {
 	errorRate, p95 = healthyErrorRate, healthyP95
 	spec, ok := strings.CutPrefix(ref, "sim:")
 	if !ok {

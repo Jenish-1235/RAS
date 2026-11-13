@@ -217,19 +217,24 @@ func (e *Engine) Reassert(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	var problems []error
+	splits := map[driver.Workload]driver.Split{}
 	for workload, tag := range e.state.live {
+		splits[workload] = e.whole(workload.Service, tag, workload.Target)
+	}
+	// A stage under way says what its target runs, a first one included:
+	// nothing is live there yet, and the target may remember nothing.
+	for _, r := range e.state.releases {
+		if i := r.current(); (r.Status == Progressing || r.Status == Paused) && i >= 0 {
+			if st := &r.Stages[i]; st.Status == StageProgressing && st.weight() > 0 {
+				splits[driver.Workload{Target: st.Target, Service: r.Service}] = e.split(r, st, st.weight())
+			}
+		}
+	}
+	var problems []error
+	for workload, split := range splits {
 		target, ok := e.cfg.Drivers[workload.Target]
 		if !ok {
 			continue // a target that was removed from the settings
-		}
-		split := e.whole(workload.Service, tag, workload.Target)
-		for _, r := range e.state.releases {
-			if i := r.current(); r.Service == workload.Service && (r.Status == Progressing || r.Status == Paused) && i >= 0 {
-				if st := &r.Stages[i]; st.Target == workload.Target && st.Status == StageProgressing && st.weight() > 0 {
-					split = e.split(r, st, st.weight())
-				}
-			}
 		}
 		var pending *driver.Pending
 		if err := target.Apply(ctx, workload, split); err != nil && !errors.As(err, &pending) {
@@ -315,11 +320,25 @@ func headline(v View) string {
 
 // Events returns the newest events first, at most limit of them: all of
 // them, or only those of one release, or only those one actor caused. at,
-// when given, leaves out what was recorded after that moment.
-func (e *Engine) Events(release, actor string, limit int, at *time.Time) []ledger.Event {
+// when given, leaves out what was recorded after that moment. Anyone may
+// read what happened; only who may read the whole ledger gets what each
+// event holds beyond its sentence.
+func (e *Engine) Events(reader policy.Actor, release, actor string, limit int, at *time.Time) []ledger.Event {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	out := e.history(release, actor, limit, at)
+	// Reading the whole ledger is never granted, so no grant and no
+	// moment can change the answer.
+	if policy.Decide(policy.Request{Actor: reader, Action: policy.LedgerRead}, nil, time.Time{}) != nil {
+		for i := range out {
+			out[i].Data = nil
+		}
+	}
+	return out
+}
 
+// history is Events for the engine's own use. The caller holds mu.
+func (e *Engine) history(release, actor string, limit int, at *time.Time) []ledger.Event {
 	out := []ledger.Event{}
 	for i := len(e.events) - 1; i >= 0 && len(out) < limit; i-- {
 		ev := e.events[i]
@@ -353,11 +372,15 @@ func (e *Engine) News(after int64) []ledger.Event {
 }
 
 // Ledger returns every event recorded, oldest first: all that RAS knows,
-// and all a second RAS needs to know the same.
-func (e *Engine) Ledger() []ledger.Event {
+// and all a second RAS needs to know the same. Only a person may have it,
+// and a refusal is recorded.
+func (e *Engine) Ledger(actor policy.Actor, now time.Time) ([]ledger.Event, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return slices.Clone(e.events)
+	if err := e.allow(actor, policy.LedgerRead, "", "", now); err != nil {
+		return nil, err
+	}
+	return slices.Clone(e.events), nil
 }
 
 // Recorded returns the number of the last event recorded, or 0.

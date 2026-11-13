@@ -41,7 +41,6 @@ type Pipeline struct {
 	Project   string // its full path today, such as "platform/links"; a path can be freed and taken by another project
 	Ref       string // the branch or tag
 	Protected bool   // whether GitLab protects that branch or tag
-	User      string // who started the pipeline
 }
 
 // Identity checks ID tokens issued by one GitLab instance for one audience.
@@ -54,6 +53,7 @@ type Identity struct {
 	mu      sync.Mutex
 	keys    map[string]*rsa.PublicKey
 	fetched time.Time
+	tried   time.Time // the last time the keys were asked for, whether GitLab answered or not
 }
 
 // NewIdentity returns a checker for tokens that the GitLab at url issued
@@ -102,7 +102,6 @@ func (i *Identity) Verify(ctx context.Context, token string) (Pipeline, error) {
 		ProjectPath  string   `json:"project_path"`
 		Ref          string   `json:"ref"`
 		RefProtected flag     `json:"ref_protected"`
-		UserLogin    string   `json:"user_login"`
 	}
 	if err := decode(parts[1], &claims); err != nil {
 		return Pipeline{}, fmt.Errorf("the token's claims: %w", err)
@@ -120,7 +119,7 @@ func (i *Identity) Verify(ctx context.Context, token string) (Pipeline, error) {
 	case claims.ProjectID == "" || claims.ProjectPath == "":
 		return Pipeline{}, errors.New("the token doesn't name a project")
 	}
-	return Pipeline{ProjectID: string(claims.ProjectID), Project: claims.ProjectPath, Ref: claims.Ref, Protected: bool(claims.RefProtected), User: claims.UserLogin}, nil
+	return Pipeline{ProjectID: string(claims.ProjectID), Project: claims.ProjectPath, Ref: claims.Ref, Protected: bool(claims.RefProtected)}, nil
 }
 
 // key returns the public key with the given ID, fetching GitLab's keys when
@@ -136,6 +135,15 @@ func (i *Identity) key(ctx context.Context, id string) (*rsa.PublicKey, error) {
 	if _, known := i.keys[id]; !known && i.keys != nil && age < refetchAfter {
 		return nil, errors.New("the token is signed with a key this GitLab doesn't publish")
 	}
+	// Asked at most once a minute, answered or not: a GitLab that is down
+	// must not make every pipeline wait for its own try.
+	if i.now().Sub(i.tried) < refetchAfter {
+		if key, ok := i.keys[id]; ok {
+			return key, nil
+		}
+		return nil, errors.New("GitLab's signing keys couldn't be fetched a moment ago; try again in a minute")
+	}
+	i.tried = i.now()
 	keys, err := i.fetch(ctx)
 	if err != nil {
 		// GitLab being away must not lock out pipelines whose key is already known.

@@ -50,7 +50,7 @@ On the machine that will be the RAS server, as root, with the `ras` program in `
 ras init -url https://ras.example.com -gitlab https://gitlab.example.com -stages staging,production
 ```
 
-It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token once. Put RAS behind TLS at that address; RAS itself listens on `127.0.0.1:7300`. Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set:
+It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token once. Put RAS behind TLS at that address; RAS itself listens on `127.0.0.1:7300`. RAS sends a token only over HTTPS, or over plain HTTP to the machine it runs on, so an `http://` address for RAS or for GitLab is refused. Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set:
 
 ```sh
 ras host add -target staging      # prints one line to run on the machine
@@ -172,7 +172,7 @@ The services of one repository share a network of their own on each machine, so 
 
 RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order.
 
-With `trial`, RAS itself puts every new version under load on the stages named, once they have moved all their traffic: so many requests a second at the health path (or `path`), from the machine the version runs on. It measures what failed and the 50th, 95th and 99th percentile, and rolls the release back when more than `errors` percent failed (1 when left out) or the 95th percentile is more than `slower` percent worse than the last version that passed (50 when left out). Every run is recorded, so the screen shows how the service answered the same load release after release.
+With `trial`, RAS itself puts every new version under load on the stages named, once they have moved all their traffic: so many requests a second at the health path (or `path`), from the machine the version runs on. It measures what failed and the 50th, 95th and 99th percentile, and rolls the release back when more than `errors` percent failed (1 when left out; 0 means none may) or the 95th percentile is more than `slower` percent worse than the last version that passed (50 when left out). Every run is recorded, so the screen shows how the service answered the same load release after release.
 
 `ras plan -write` drafts it for every service that has none, and lists what it guessed and what it couldn't tell. A repository with a Compose file is drafted from it: one manifest for each of its services, with its build or image, port, health path, command, settings, secrets, what it needs and the data it keeps. Without one, every folder with a Dockerfile is a service. Review it and commit it like code. A key RAS doesn't know is an error that names the key.
 

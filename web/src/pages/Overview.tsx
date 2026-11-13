@@ -3,11 +3,11 @@
 // how each stage stands, and gives room only to a release under way.
 import { motion, AnimatePresence } from "motion/react";
 import { Hand } from "lucide-react";
-import { call, type Release, type Service, type State } from "../lib/api";
+import { type Release, type Service, type State } from "../lib/api";
 import { day, list, mood, plural, short } from "../lib/format";
-import { Button, Figure, Light, Panel } from "../components/ui";
+import { Figure, Light, Panel } from "../components/ui";
 import { Ring } from "../components/charts";
-import { Acts, Track, useNow } from "../components/flight";
+import { Acts, ReleaseIt, Track, useNow } from "../components/flight";
 
 const DAY = 86400e3;
 
@@ -114,7 +114,8 @@ function Runway({ release, refresh }: { release: Release; refresh: () => void })
   const feel = mood(release), asks = feel === "waiting";
   const stage = release.stages.find((st) => st.status === "progressing");
   const hold = stage?.steps[stage.step]?.holdSeconds || 0;
-  const left = release.explanation.nextAt ? Math.max(0, (Date.parse(release.explanation.nextAt) - now) / 1000) : 0;
+  // The hold ends when it began plus its length; nextAt is only when RAS looks next.
+  const left = stage?.since ? Math.max(0, hold - (now - Date.parse(stage.since)) / 1000) : 0;
   return (
     <motion.div layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98 }} transition={{ duration: 0.35 }}>
       <Panel className="overflow-hidden" style={{ borderColor: asks ? "rgba(255,176,32,0.45)" : "rgba(255,255,255,0.22)", boxShadow: asks ? "0 0 70px -22px rgba(255,176,32,0.55)" : "0 0 70px -26px rgba(255,255,255,0.5)" }}>
@@ -139,7 +140,7 @@ function Built({ service, refresh }: { service: Service; refresh: () => void }) 
     <Panel className="flex flex-wrap items-center gap-x-8 gap-y-3 px-7 py-5">
       <div className="min-w-[150px]"><a href={`#/services/${service.name}`} className="block text-[20px] font-medium tracking-[-0.02em]">{service.name}</a><span className="tag">{short(service.waiting!)}</span></div>
       <p className="flex-1 text-ash">It is built and checked. It goes out when someone asks.</p>
-      <Button kind="solid" onClick={() => call("POST", "/api/releases", { service: service.name, version: service.waiting }).then(refresh).catch(() => {})}>Release</Button>
+      <ReleaseIt service={service.name} version={service.waiting!} refresh={refresh}>Release</ReleaseIt>
     </Panel>
   );
 }

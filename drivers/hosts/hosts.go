@@ -186,6 +186,7 @@ type task struct {
 	order  JobOrder
 	host   string
 	status JobStatus
+	ended  time.Time // when its host said it ended
 }
 
 type member struct {
@@ -341,6 +342,9 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 	for id, status := range report.Jobs {
 		// Only the host a job was given to is believed about it.
 		if t := f.tasks[id]; t != nil && t.host == hostID {
+			if ended := status.State == Done || status.State == Failed; ended && t.ended.IsZero() {
+				t.ended = f.now()
+			}
 			t.status = status
 		}
 	}
@@ -539,18 +543,23 @@ func (f *Fleet) given(id string, order JobOrder, target string) (JobStatus, erro
 	return JobStatus{}, &driver.Pending{Detail: fmt.Sprintf("host %s is running it", t.host)}
 }
 
-// forgetFinished drops the jobs that have ended once there are too many to
-// keep. The caller holds mu.
+// forgetFinished drops the jobs that ended a while ago once there are too
+// many to keep. One that just ended is kept: the engine hasn't read how it
+// ended yet, and asked again it would run again. The caller holds mu.
 func (f *Fleet) forgetFinished() {
 	if len(f.tasks) < maxTasks {
 		return
 	}
 	for id, t := range f.tasks {
-		if t.status.State == Done || t.status.State == Failed {
+		if !t.ended.IsZero() && f.now().Sub(t.ended) > keepEnded {
 			delete(f.tasks, id)
 		}
 	}
 }
+
+// keepEnded is how long a job that ended is remembered for the engine to
+// read: the engine asks every second.
+const keepEnded = 10 * time.Minute
 
 // Sample adds up the health probes of every online host running version.
 // The agents report the last minute, whatever window is asked for.
@@ -665,24 +674,33 @@ kind: ClusterRole
 metadata:
   name: ras-agent
 rules:
+  # Only what the agent asks. An object stated for the first time is
+  # created, so what it states needs create as well as patch. Secrets are
+  # read by name and never listed.
   - apiGroups: [""]
-    resources: [namespaces]
+    resources: [namespaces, persistentvolumeclaims]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [secrets]
     verbs: [get, create, patch]
   - apiGroups: [""]
-    resources: [secrets, services, persistentvolumeclaims]
-    verbs: [get, list, create, patch, delete]
+    resources: [services]
+    verbs: [list, create, patch, delete]
   - apiGroups: [""]
-    resources: [pods, pods/log]
-    verbs: [get, list]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get, list, create, patch, delete]
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get, list, create, patch, delete]
+    verbs: [get, create, patch]
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
-    verbs: [get, list, create, patch, delete]
+    verbs: [create, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

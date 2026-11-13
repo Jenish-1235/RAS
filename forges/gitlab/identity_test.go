@@ -91,7 +91,7 @@ func TestAJobOnAProtectedBranchProvesItsProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Pipeline{ProjectID: "42", Project: "platform/links", Ref: "main", Protected: true, User: "naima"}
+	want := Pipeline{ProjectID: "42", Project: "platform/links", Ref: "main", Protected: true}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -209,5 +209,23 @@ func TestANewSigningKeyIsPickedUp(t *testing.T) {
 	f.now = f.now.Add(refetchAfter + time.Second)
 	if _, err := id.Verify(context.Background(), f.sign(f.claims(), f.key, "RS256")); err != nil {
 		t.Fatalf("err = %v, want the rotated key fetched", err)
+	}
+}
+
+func TestAGitLabThatIsDownIsAskedForItsKeysAtMostOnceAMinute(t *testing.T) {
+	f := newForge(t)
+	f.down = true
+	id := f.identity()
+	for range 5 {
+		if _, err := id.Verify(context.Background(), f.sign(f.claims(), f.key, "RS256")); err == nil {
+			t.Fatal("a token was taken while GitLab's keys couldn't be read")
+		}
+	}
+	if f.fetches != 1 {
+		t.Fatalf("GitLab was asked %d times in a moment, want once: every pipeline would wait for its own try", f.fetches)
+	}
+	f.down, f.now = false, f.now.Add(2*time.Minute)
+	if _, err := id.Verify(context.Background(), f.sign(f.claims(), f.key, "RS256")); err != nil {
+		t.Fatalf("a minute later, with GitLab back, the token was refused: %v", err)
 	}
 }

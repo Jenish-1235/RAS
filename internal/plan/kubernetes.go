@@ -40,6 +40,7 @@ type kubeService struct {
 	name     string
 	selector map[string]string
 	targets  []yaml.Node
+	outside  bool // a load balancer: what the cluster opens to the world
 }
 
 // kubeObject is the part of every Kubernetes object RAS reads first: what
@@ -67,6 +68,7 @@ type workloadSpec struct {
 }
 
 type serviceSpec struct {
+	Type     string            `yaml:"type"`
 	Selector map[string]string `yaml:"selector"`
 	Ports    []struct {
 		Port       int       `yaml:"port"`
@@ -208,7 +210,7 @@ func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
 		}
 	}
 	drafts[0].Guessed = append(notes, drafts[0].Guessed...)
-	return drafts
+	return oneWayIn(drafts)
 }
 
 // findKubernetes returns every folder of the repository that holds a
@@ -299,7 +301,7 @@ func (s *kubeSet) read(repo fs.FS, file string) {
 			if object.Spec.Decode(&spec) != nil {
 				continue
 			}
-			service := kubeService{name: object.Metadata.Name, selector: spec.Selector}
+			service := kubeService{name: object.Metadata.Name, selector: spec.Selector, outside: spec.Type == "LoadBalancer"}
 			for _, port := range spec.Ports {
 				target := port.TargetPort
 				if target.Kind == 0 { // without one, the Service's own port
@@ -483,6 +485,10 @@ func (s kubeSet) listen(d *Draft, w workload, c container) {
 			continue
 		}
 		served = true
+		if service.outside && !d.Manifest.Listens.Public {
+			d.Manifest.Listens.Public = true
+			d.Guessed = append(d.Guessed, fmt.Sprintf("listens.public: the Service %s in %s is a load balancer, so it is each stage's way in from outside", service.name, s.from))
+		}
 		for _, target := range service.targets {
 			if p := c.port(target); p != 0 && port == 0 {
 				port, why = p, fmt.Sprintf("the Service %s sends its traffic to port %d", service.name, p)

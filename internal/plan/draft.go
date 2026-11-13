@@ -46,6 +46,29 @@ func Drafts(repo fs.FS, name string) []Draft {
 	return slices.DeleteFunc(drafts, func(d Draft) bool { return has(repo, d.File()) })
 }
 
+// oneWayIn keeps the way in from outside to one service: a stage has one.
+// When the repository makes several of its services one, which it is is a
+// person's call, so none is drafted as it and each asks.
+func oneWayIn(drafts []Draft) []Draft {
+	var public []string
+	for _, d := range drafts {
+		if d.Manifest.Listens.Public {
+			public = append(public, d.Manifest.Service)
+		}
+	}
+	if len(public) < 2 {
+		return drafts
+	}
+	for i := range drafts {
+		if d := &drafts[i]; d.Manifest.Listens.Public {
+			d.Manifest.Listens.Public = false
+			d.Guessed = without(d.Guessed, "listens.public")
+			d.Asks = append(d.Asks, fmt.Sprintf("listens.public: %s are each reached from outside, and a stage has one way in. Say public: true on the one people open.", strings.Join(public, ", ")))
+		}
+	}
+	return drafts
+}
+
 // check adds the checks RAS read from a service's code to its draft, and
 // what it couldn't tell about them.
 func (d *Draft) check(p Plan) {

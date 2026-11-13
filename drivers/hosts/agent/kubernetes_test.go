@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -128,7 +129,9 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 	if alias, _ := json.Marshal(fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"]); !strings.Contains(string(alias), `{"name":"c8080","port":8080,"targetPort":8080}`) {
 		t.Errorf("the name its neighbours use was stated as %s, want the container's own port under it", alias)
 	}
-	if fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"] == nil || len(fake.deleted) != 1 || !strings.HasSuffix(fake.deleted[0], "/services/old-name") {
+	// A service that isn't the way in from outside closes any it had.
+	removed := slices.DeleteFunc(slices.Clone(fake.deleted), func(path string) bool { return strings.HasSuffix(path, "/shop-public") })
+	if fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"] == nil || len(removed) != 1 || !strings.HasSuffix(removed[0], "/services/old-name") {
 		t.Errorf("stated %d objects and took away %v, want the name its neighbours use added and the one it lost removed", len(fake.stated), fake.deleted)
 	}
 
@@ -138,6 +141,38 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 	}
 	if at := k.Reach(ctx, "shop", "http://127.0.0.1:20001/healthz"); at != "http://shop.ras-7.svc:20001/healthz" {
 		t.Fatalf("its health is asked at %q, want its name in the cluster", at)
+	}
+}
+
+func TestOnAClusterTheWayInFromOutsideIsALoadBalancerOnPort80(t *testing.T) {
+	fake := &cluster{stated: map[string]map[string]any{}}
+	api := httptest.NewServer(fake)
+	defer api.Close()
+	k := &Kubernetes{API: api.URL}
+	how := hosts.Container{Network: "ras-7", Owner: "7", Publish: []string{"20001:8080"}, Public: true}
+	if err := k.Replace(context.Background(), "shop", "registry.example.com/shop@sha256:"+strings.Repeat("a", 64), "rev1", how); err != nil {
+		t.Fatal(err)
+	}
+	balancer, _ := json.Marshal(fake.stated["PATCH /api/v1/namespaces/ras-7/services/shop-public"])
+	if !strings.Contains(string(balancer), `"type":"LoadBalancer"`) || !strings.Contains(string(balancer), `{"name":"http","port":80,"targetPort":8080}`) {
+		t.Errorf("the way in was stated as %s, want a load balancer on port 80 leading to the container's port", balancer)
+	}
+	// Anyone may reach that port of its pods, and nothing else of the namespace.
+	open, _ := json.Marshal(fake.stated["PATCH /apis/networking.k8s.io/v1/namespaces/ras-7/networkpolicies/shop-public"])
+	if !strings.Contains(string(open), `"ingress":[{"ports":[{"port":8080}]}]`) || !strings.Contains(string(open), `"podSelector":{"matchLabels":{"ras.service":"shop"}}`) {
+		t.Errorf("the policy was stated as %s, want the service's own port opened to anyone, on its pods only", open)
+	}
+	if len(fake.deleted) != 1 || !strings.HasSuffix(fake.deleted[0], "/services/old-name") {
+		t.Errorf("took away %v, want the way in kept", fake.deleted)
+	}
+
+	// It is taken away with the service.
+	fake.deleted = nil
+	if err := k.Remove(context.Background(), "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(fake.deleted, func(p string) bool { return strings.HasSuffix(p, "/services/shop-public") }) || !slices.ContainsFunc(fake.deleted, func(p string) bool { return strings.HasSuffix(p, "/networkpolicies/shop-public") }) {
+		t.Errorf("removing the service took away %v, want its way in with it", fake.deleted)
 	}
 }
 

@@ -617,6 +617,10 @@ func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string,
 	pod := map[string]any{"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 		"initContainers": []any{map[string]any{"name": "settle", "image": settleImage, "command": []string{"sleep", settleSeconds}, "securityContext": locked, "resources": asked}},
 		"containers":     []any{map[string]any{"name": "job", "image": image, "env": env, "securityContext": locked, "resources": asked}}}
+	// A job that is the service's own image, run another way, says how.
+	if len(how.Command) > 0 {
+		pod["containers"].([]any)[0].(map[string]any)["args"] = how.Command
+	}
 	if k.registry(ctx, ns) {
 		pod["imagePullSecrets"] = []map[string]string{{"name": registryName}}
 	}

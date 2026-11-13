@@ -428,3 +428,67 @@ func TestAComposeFileIsFoundWhereverItIsKept(t *testing.T) {
 		t.Error("the Compose file for production was passed over")
 	}
 }
+
+func TestAServiceThatRunsOnceWithAnothersBuildIsAJobOfIt(t *testing.T) {
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": `services:
+  db:
+    image: postgres:16-alpine
+    volumes: ["data:/var/lib/postgresql/data"]
+  migrate:
+    build: .
+    command: ["app", "migrate"]
+    environment: {DATABASE_URL: "postgres://app@db/app", MIGRATE_LOCK: "1"}
+    depends_on: {db: {condition: service_healthy}}
+    restart: "no"
+  app:
+    build: .
+    ports: ["8080:8080"]
+    environment: {DATABASE_URL: "postgres://app@db/app"}
+    depends_on: {migrate: {condition: service_completed_successfully}}
+`,
+		"Dockerfile": "FROM golang\nEXPOSE 8080\n",
+	}), "shop")
+	if _, drafted := drafts["shop-migrate"]; drafted || len(drafts) != 2 {
+		t.Fatalf("drafted %v, want the app and its database, and the migration no service of its own", slices.Collect(maps.Keys(drafts)))
+	}
+	app := drafts["shop"] // now the only service built from the root
+	job := app.Manifest.Jobs["migrate"]
+	if strings.Join(job.Command, " ") != "app migrate" || job.When != manifest.Before || job.Dockerfile != "" {
+		t.Fatalf("the migration is %+v, want the app's own image run with its command before traffic", job)
+	}
+	if !slices.Contains(app.Manifest.Needs, "shop-db") {
+		t.Errorf("the app needs %v, want the database its migration needs", app.Manifest.Needs)
+	}
+	if !strings.Contains(strings.Join(app.Asks, "\n"), "jobs.migrate: compose.yaml gives it MIGRATE_LOCK") {
+		t.Errorf("asks %v, want the setting only the migration has asked about", app.Asks)
+	}
+}
+
+func TestAMigrationWithADockerfileOfItsOwnIsAJobBuiltFromIt(t *testing.T) {
+	drafts := byService(t, files(map[string]string{
+		"deploy/local/compose.yaml": `services:
+  postgres:
+    image: postgres:16-alpine
+    volumes: ["data:/var/lib/postgresql/data"]
+  migrate:
+    build: {context: ../.., dockerfile: deploy/Dockerfile.migrate}
+    depends_on: {postgres: {condition: service_healthy}}
+    restart: "no"
+  app:
+    build: {context: ../.., dockerfile: deploy/Dockerfile}
+    ports: ["8080:8080"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+`,
+		"deploy/Dockerfile":         "FROM golang\nEXPOSE 8080\n",
+		"deploy/Dockerfile.migrate": "FROM golang\n",
+	}), "shop")
+	if _, drafted := drafts["shop-migrate"]; drafted {
+		t.Fatalf("drafted %v, want the migration a job, not a service", slices.Collect(maps.Keys(drafts)))
+	}
+	app := drafts["shop"]
+	job := app.Manifest.Jobs["migrate"]
+	if path.Join(app.Dir, job.Dockerfile) != "deploy/Dockerfile.migrate" || job.Command != nil || job.When != manifest.Before || !slices.Contains(app.Manifest.Needs, "shop-postgres") {
+		t.Fatalf("the migration is %+v and the app needs %v, want a job built from its own Dockerfile before traffic, and the database needed", job, app.Manifest.Needs)
+	}
+}

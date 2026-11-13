@@ -316,3 +316,21 @@ func TestAManifestThatIsNotAFileIsRefusedWithoutReadingIt(t *testing.T) {
 		t.Fatalf("got %v, want a link to /dev/zero refused", err)
 	}
 }
+
+func TestAJobIsAnImageOfItsOwnOrTheServicesOwnRunAnotherWay(t *testing.T) {
+	least := "service: cart\nbuild: {dockerfile: Dockerfile}\nlistens: {port: 7070}\n"
+	m, err := Parse([]byte(least + "jobs: {migrate: {command: [cart, migrate], when: before}}\n"))
+	if err != nil || len(m.Jobs["migrate"].Command) != 2 {
+		t.Fatalf("a job of the service's own image was read as %+v, %v", m.Jobs, err)
+	}
+	for _, both := range []string{"jobs: {migrate: {when: before}}\n", "jobs: {migrate: {dockerfile: Dockerfile.migrate, command: [cart, migrate], when: before}}\n"} {
+		if _, err := Parse([]byte(least + both)); err == nil || !strings.Contains(err.Error(), "either the Dockerfile") {
+			t.Errorf("%q: got %v, want a job that is neither or both refused", both, err)
+		}
+	}
+	// It names no Dockerfile, so there is none to find in the repository.
+	repo := fstest.MapFS{"ras.yaml": file(least + "jobs: {migrate: {command: [cart, migrate], when: before}}\n"), "Dockerfile": file("FROM scratch\n")}
+	if _, err := Find(repo); err != nil {
+		t.Fatalf("a job of the service's own image made the repository unreadable: %v", err)
+	}
+}

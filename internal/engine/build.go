@@ -375,6 +375,9 @@ func (e *Engine) wellFormed(v Version, svc Service) error {
 		if !shortName.MatchString(job.Name) {
 			return invalid("%q can't be a job's name. Use lower-case letters, digits and dashes.", job.Name)
 		}
+		if len(job.Command) > maxCommand || slices.ContainsFunc(job.Command, func(word string) bool { return len(word) > maxValue }) {
+			return invalid("The %s job's command has at most %d words.", job.Name, maxCommand)
+		}
 		// A job on a stage the path doesn't have would never run, and
 		// nobody would be told.
 		for _, stage := range job.On {

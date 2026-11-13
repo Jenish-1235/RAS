@@ -225,3 +225,12 @@ func TestAReadyMadeImageIsPinnedByItsDigestAndNeverBuilt(t *testing.T) {
 		t.Fatalf("jobs = %v, want only the pin", jobs)
 	}
 }
+
+func TestAJobOfTheServicesOwnImageBuildsNothingMore(t *testing.T) {
+	api := manifest.Located{Dir: ".", Manifest: manifest.Manifest{Service: "api", Build: manifest.Build{Dockerfile: "Dockerfile"}, Listens: manifest.Listens{Port: 8080},
+		Jobs: map[string]manifest.Job{"migrate": {Command: []string{"api", "migrate"}, When: manifest.Before}}}}
+	jobs := render(t, Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"api"}}, api)
+	if text := script(jobs["api build"]) + script(jobs["api release"]); strings.Contains(text, "migrate") {
+		t.Fatalf("the pipeline builds or hands over a migration image:\n%s\nwant the service's own image, which ras release names", text)
+	}
+}

@@ -150,6 +150,9 @@ func (u unit) images() []image {
 	s := u.service
 	all := []image{{under: s.Service, dockerfile: s.Dockerfile(), context: s.Context()}}
 	for _, name := range slices.Sorted(maps.Keys(s.Jobs)) {
+		if len(s.Jobs[name].Command) > 0 {
+			continue // it runs the service's own image; nothing more is built
+		}
 		all = append(all, image{under: path.Join(s.Service, name), job: name, dockerfile: s.JobDockerfile(name), context: s.Context()})
 	}
 	return all

@@ -563,3 +563,16 @@ func TestAJobThatJustEndedIsNeverForgottenBeforeItsEndIsRead(t *testing.T) {
 		t.Fatalf("%d jobs kept an hour after they ended, want them forgotten", kept)
 	}
 }
+
+func TestAJobOfTheServicesOwnImageIsOrderedWithItsCommand(t *testing.T) {
+	f, _, work := yard()
+	job := driver.Job{ID: "r-0007/production/0", Name: "migrate", Image: migration, Command: []string{"api", "migrate"}}
+	_ = f.Run(context.Background(), work, job)
+	order := f.Sync("a", Report{}).Jobs[job.ID]
+	if order.Name == "" {
+		order = f.Sync("b", Report{}).Jobs[job.ID]
+	}
+	if strings.Join(order.Container.Command, " ") != "api migrate" {
+		t.Fatalf("the order = %+v, want the job's command", order)
+	}
+}

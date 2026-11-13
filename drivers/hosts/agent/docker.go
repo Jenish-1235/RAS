@@ -195,7 +195,8 @@ func (d Docker) Finish(ctx context.Context, id, service, job, image string, how 
 		return err
 	}
 	defer done()
-	_, err = docker(ctx, jobLimit, append(append([]string{"run", "--rm", "--name", name}, settings...), image)...)
+	// A job that is the service's own image, run another way, says how.
+	_, err = docker(ctx, jobLimit, append(append(append([]string{"run", "--rm", "--name", name}, settings...), image), how.Command...)...)
 	if err != nil && ctx.Err() == nil {
 		// Over its time, or docker was cut off: what still runs is stopped.
 		_, _ = docker(context.WithoutCancel(ctx), time.Minute, "rm", "--force", name)

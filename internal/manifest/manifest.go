@@ -181,12 +181,14 @@ const (
 	After  = "after"  // once it takes all of it: a test of the new version
 )
 
-// Job is an image built with the service and run to its end: at one moment
-// of every stage's release, or every so often against the version that is
-// live.
+// Job is a program run to its end: at one moment of every stage's release,
+// or every so often against the version that is live. It is an image of
+// its own, built from Dockerfile, or the service's own image started with
+// Command, as a service that migrates with its own binary does.
 type Job struct {
-	Dockerfile string `yaml:"dockerfile"`
-	When       string `yaml:"when,omitempty"` // before or after
+	Dockerfile string   `yaml:"dockerfile,omitempty"`
+	Command    []string `yaml:"command,omitempty"`
+	When       string   `yaml:"when,omitempty"` // before or after
 	// Every makes it a job that runs on a schedule and not at a release:
 	// "15m", "24h". Runs start on the clock, so one for every 24h starts
 	// at midnight UTC.
@@ -330,8 +332,10 @@ func (m Manifest) validate() error {
 	}
 	for job, j := range m.Jobs {
 		switch {
-		case !name.MatchString(job) || j.Dockerfile == "":
-			return fmt.Errorf("jobs.%s: a job has a short name and the Dockerfile of what it runs", job)
+		case !name.MatchString(job) || (j.Dockerfile == "") == (len(j.Command) == 0):
+			return fmt.Errorf("jobs.%s: a job has a short name, and either the Dockerfile of what it runs or the command the service's own image runs it with", job)
+		case len(j.Command) > maxCommand:
+			return fmt.Errorf("jobs.%s.command: at most %d words", job, maxCommand)
 		case j.Every != "" && (j.When != "" || j.Interval() < minEvery || j.Interval() > maxEvery || j.Interval()%time.Second != 0):
 			return fmt.Errorf("jobs.%s.every: it is how far apart its runs start, such as 15m or 24h, between a minute and 30 days, and goes without when", job)
 		case j.Every == "" && j.When != Before && j.When != After:
@@ -443,7 +447,10 @@ func read(repo fs.FS, file string) (Located, error) {
 	if err := inside(repo, "build.context", located.Context(), true); err != nil {
 		return Located{}, err
 	}
-	for job := range m.Jobs {
+	for job, j := range m.Jobs {
+		if j.Dockerfile == "" {
+			continue // it runs the service's own image
+		}
 		if err := inside(repo, "jobs."+job+".dockerfile", located.JobDockerfile(job), false); err != nil {
 			return Located{}, err
 		}

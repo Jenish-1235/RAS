@@ -96,7 +96,8 @@ type composeService struct {
 	Expose      []string       `yaml:"expose"`
 	Environment pairs          `yaml:"environment"`
 	EnvFile     yaml.Node      `yaml:"env_file"`
-	DependsOn   names          `yaml:"depends_on"`
+	DependsOn   depends        `yaml:"depends_on"`
+	Restart     string         `yaml:"restart"`
 	Volumes     []composeMount `yaml:"volumes"`
 	Healthcheck struct {
 		Test words `yaml:"test"`
@@ -205,16 +206,27 @@ func (p *pairs) UnmarshalYAML(node *yaml.Node) error {
 	return err
 }
 
-// names is what a service depends on, written as a list or as a map.
-type names []string
+// depends is what a service depends on, written as a list or as a map,
+// and which of those it waits to have run to their end.
+type depends struct {
+	names     []string
+	completed []string // condition: service_completed_successfully
+}
 
-func (n *names) UnmarshalYAML(node *yaml.Node) error {
+func (d *depends) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.SequenceNode {
-		return node.Decode((*[]string)(n))
+		return node.Decode(&d.names)
 	}
-	var how map[string]yaml.Node
+	var how map[string]struct {
+		Condition string `yaml:"condition"`
+	}
 	err := node.Decode(&how)
-	*n = slices.Sorted(maps.Keys(how))
+	d.names = slices.Sorted(maps.Keys(how))
+	for _, name := range d.names {
+		if how[name].Condition == "service_completed_successfully" {
+			d.completed = append(d.completed, name)
+		}
+	}
 	return err
 }
 
@@ -384,11 +396,13 @@ func dotenv(repo fs.FS, dir string) map[string]string {
 
 // composed is a repository's Compose file as RAS read it.
 type composed struct {
-	file   string
-	env    map[string]string // what the .env file beside it says
-	called map[string]string // what RAS calls each service the file names
-	shares map[string]int    // how many services are built from each folder and each Dockerfile
-	said   []string          // every value of every service's environment: where one service names another's address
+	file     string
+	env      map[string]string         // what the .env file beside it says
+	called   map[string]string         // what RAS calls each service the file names
+	jobs     map[string][]string       // the services that are jobs of another, by that other
+	services map[string]composeService // every service of the file, by its name there
+	shares   map[string]int            // how many services are built from each folder and each Dockerfile
+	said     []string                  // every value of every service's environment: where one service names another's address
 }
 
 // composeDrafts drafts a manifest for every service of the Compose file at
@@ -422,9 +436,23 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 			c.shares[dockerfilesIn+path.Dir(b.file())]++
 		}
 	}
+	// A service built like another that runs once and ends, as a migration
+	// does, is a job of that other, not a service of its own.
+	c.jobs, c.services = map[string][]string{}, file.Services
+	isJob := map[string]bool{}
+	for local, s := range file.Services {
+		if owner := runsOnceFor(file, local); owner != "" && len(s.Profiles) == 0 && composeName.MatchString(local) {
+			c.jobs[owner] = append(c.jobs[owner], local)
+			isJob[local] = true
+			b := s.Build
+			c.shares[b.Context]--
+			c.shares[b.file()]--
+			c.shares[dockerfilesIn+path.Dir(b.file())]--
+		}
+	}
 	for local, s := range file.Services {
 		switch {
-		case len(s.Profiles) > 0, !composeName.MatchString(local):
+		case isJob[local], len(s.Profiles) > 0, !composeName.MatchString(local):
 		case s.Build != nil && s.Build.Context == "." && c.shares["."] == 1:
 			c.called[local] = name // the one built from the root is what the repository is
 		default:
@@ -440,6 +468,64 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 		drafts = append(drafts, d)
 	}
 	return drafts
+}
+
+// runsOnceFor returns the service a built Compose service is a job of, or
+// "": the built service that waits for it to have run to its end, whatever
+// it is built from; or, for one that is never restarted, the one other
+// service built from the same Dockerfile and folder. A migration is either.
+func runsOnceFor(file compose, local string) string {
+	s := file.Services[local]
+	if s.Build == nil {
+		return ""
+	}
+	var waiting, same []string
+	for other, o := range file.Services {
+		switch {
+		case other == local || o.Build == nil:
+		case slices.Contains(o.DependsOn.completed, local):
+			waiting = append(waiting, other)
+		case o.Build.file() == s.Build.file() && o.Build.Context == s.Build.Context:
+			same = append(same, other)
+		}
+	}
+	slices.Sort(waiting)
+	switch {
+	case len(waiting) > 0:
+		return waiting[0]
+	case s.Restart == "no" && len(same) == 1:
+		return same[0]
+	}
+	return ""
+}
+
+// command is what a Compose service is started with, as a manifest writes
+// it, or nil for the image's own; and what to ask when it can't be read.
+func (c composed) command(w words) ([]string, string) {
+	switch line := w.line; {
+	case len(w.list) > 0:
+		// No shell fills a list in, so RAS does, from what the file says.
+		// What only .env, or nothing, could give is asked for.
+		var out []string
+		for _, word := range w.list {
+			given, missing := fill(word, nil, 8)
+			for _, m := range named.FindAllStringSubmatch(word, -1) {
+				if _, set := c.env[m[1]]; set {
+					missing = append(missing, m[1])
+				}
+			}
+			if len(missing) > 0 {
+				return nil, fmt.Sprintf("%s starts it with %s, which takes %s from where Compose runs. Write the word out.", c.file, word, strings.Join(slices.Compact(slices.Sorted(slices.Values(missing))), ", "))
+			}
+			out = append(out, given)
+		}
+		return out, ""
+	case line != "" && !shell.MatchString(line):
+		return strings.Fields(line), ""
+	case line != "":
+		return nil, fmt.Sprintf("%s starts it with a line only a shell can run (%s). Write it as a list of words.", c.file, line)
+	}
+	return nil, ""
 }
 
 // serviceName is what RAS calls a service of a repository's Compose file.
@@ -517,31 +603,45 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 		because("listens: neither %s nor its Dockerfile names a port, so RAS takes it for a service nothing calls, such as a worker", c.file)
 	}
 
-	switch line := s.Command.line; {
-	case len(s.Command.list) > 0:
-		// No shell fills a list in, so RAS does, from what the file says.
-		// What only .env, or nothing, could give is asked for.
-		for _, word := range s.Command.list {
-			given, missing := fill(word, nil, 8)
-			for _, m := range named.FindAllStringSubmatch(word, -1) {
-				if _, set := c.env[m[1]]; set {
-					missing = append(missing, m[1])
-				}
-			}
-			if len(missing) > 0 {
-				ask("command: %s starts it with %s, which takes %s from where Compose runs. Write the word out.", c.file, word, strings.Join(slices.Compact(slices.Sorted(slices.Values(missing))), ", "))
-				d.Manifest.Command = nil
-				break
-			}
-			d.Manifest.Command = append(d.Manifest.Command, given)
-		}
-	case line != "" && !shell.MatchString(line):
-		d.Manifest.Command = strings.Fields(line)
-	case line != "":
-		ask("command: %s starts it with a line only a shell can run (%s). Write it as a list of words.", c.file, line)
+	command, question := c.command(s.Command)
+	if question != "" {
+		ask("command: %s", question)
 	}
-	if d.Manifest.Command != nil {
+	if d.Manifest.Command = command; command != nil {
 		because("command: %s starts it this way; take it out if that is only for a developer's machine", c.file)
+	}
+	for _, once := range slices.Sorted(slices.Values(c.jobs[local])) {
+		run := c.file
+		job := strings.Trim(unnamed.ReplaceAllString(strings.ToLower(once), "-"), "-")
+		built := c.services[once].Build
+		if d.Manifest.Jobs == nil {
+			d.Manifest.Jobs = map[string]manifest.Job{}
+		}
+		if mine := s.Build; mine != nil && built.file() != mine.file() {
+			// A program of its own: its Dockerfile, built where the service is.
+			if built.Context != mine.Context {
+				ask("jobs.%s: %s builds it from %s and the service from %s; a job is built from the service's folder. Build both from one.", job, run, built.Context, mine.Context)
+			}
+			d.Manifest.Jobs[job] = manifest.Job{Dockerfile: toward(d.Dir, built.file()), When: manifest.Before}
+			because("jobs.%s: %s runs it once, to its end, before the service starts, so it runs before each stage's traffic moves, with the service's settings", job, run)
+		} else {
+			words, question := c.command(c.services[once].Command)
+			switch {
+			case question != "":
+				ask("jobs.%s.command: %s", job, question)
+				continue
+			case words == nil:
+				ask("jobs.%s: %s runs it once with the same build and no command of its own, so RAS can't tell how it differs from the service. Say its command.", job, run)
+				continue
+			}
+			d.Manifest.Jobs[job] = manifest.Job{Command: words, When: manifest.Before}
+			because("jobs.%s: %s runs the same build once, to its end, before the service starts, so it runs before each stage's traffic moves, with the service's own image and settings", job, run)
+		}
+		for key := range c.services[once].Environment {
+			if _, shared := s.Environment[key]; !shared {
+				ask("jobs.%s: %s gives it %s, which the service doesn't have. A job runs with its service's settings: give the service that setting, or say why the job needs its own.", job, run, key)
+			}
+		}
 	}
 	if started := s.Entrypoint.String(); started != "" {
 		because("%s starts it with its own entrypoint (%s); RAS starts the image's", c.file, started)
@@ -567,8 +667,13 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 		ask("settings: %s gives it more settings from a file that isn't read here (env_file). Write them here, the secret ones as secrets.", c.file)
 	}
 
-	for _, needed := range s.DependsOn {
-		if other, released := c.called[needed]; released {
+	// What its jobs depend on, it depends on: they run before it, on its stage.
+	needed := s.DependsOn.names
+	for _, once := range c.jobs[local] {
+		needed = append(needed, c.services[once].DependsOn.names...)
+	}
+	for _, name := range needed {
+		if other, released := c.called[name]; released && !slices.Contains(d.Manifest.Needs, other) {
 			d.Manifest.Needs = append(d.Manifest.Needs, other)
 		}
 	}

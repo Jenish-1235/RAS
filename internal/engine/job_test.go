@@ -605,3 +605,20 @@ func TestAScheduledRunStillGoingAfterARestartIsFinishedBeforeTheNext(t *testing.
 		t.Fatalf("after the restart %s was asked for, want %s, still going, finished first: runs never overlap", asked, first)
 	}
 }
+
+func TestAJobOfTheServicesOwnImageIsRunWithItsCommand(t *testing.T) {
+	target := &scripted{}
+	e := stepped(t, target, toFull)
+	ctx, now := context.Background(), start
+	if err := e.Adopt(you, engine.Version{Service: "api", Tag: "1.0.0", Ref: "old"}, now); err != nil {
+		t.Fatal(err)
+	}
+	v := engine.Version{Service: "api", Tag: "1.1.0", Ref: "img", Parts: map[string]string{"migrate": "img"}, Jobs: []engine.Job{{Name: "migrate", Command: []string{"api", "migrate"}}}}
+	if _, err := e.PushVersion(ctx, ci, v, now); err != nil {
+		t.Fatal(err)
+	}
+	e.Tick(ctx, now)
+	if len(target.jobs) == 0 || target.jobs[0].Image != "img" || strings.Join(target.jobs[0].Command, " ") != "api migrate" {
+		t.Fatalf("the target was asked to run %+v, want the service's own image with the job's command", target.jobs)
+	}
+}

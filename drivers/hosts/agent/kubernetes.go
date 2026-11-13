@@ -214,13 +214,19 @@ func (k *Kubernetes) deployment(ctx context.Context, service string) (object, bo
 	if len(found.Items) == 0 {
 		return object{}, false, nil
 	}
+	k.home(service, found.Items[0].Metadata.Namespace)
+	return found.Items[0], true, nil
+}
+
+// home remembers the namespace a service is in, which is where its health
+// is asked.
+func (k *Kubernetes) home(service, ns string) {
 	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.homes == nil {
 		k.homes = map[string]string{}
 	}
-	k.homes[service] = found.Items[0].Metadata.Namespace
-	k.mu.Unlock()
-	return found.Items[0], true, nil
+	k.homes[service] = ns
 }
 
 // Running returns the version the service's Deployment runs and the way
@@ -346,6 +352,9 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 	}); err != nil {
 		return err
 	}
+	// A service another project took over has moved to that project's
+	// namespace: the one it was found in before is empty now.
+	k.home(service, ns)
 	if err := k.known(ctx, service, ns, labels, ports, how.Aliases); err != nil {
 		return err
 	}

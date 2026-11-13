@@ -234,3 +234,34 @@ func TestAJobOfTheServicesOwnImageBuildsNothingMore(t *testing.T) {
 		t.Fatalf("the pipeline builds or hands over a migration image:\n%s\nwant the service's own image, which ras release names", text)
 	}
 }
+
+func TestAHandOverWaitsForTheServicesItNeedsReleasedInTheSameRun(t *testing.T) {
+	service := func(name string, settings map[string]manifest.Setting, needs ...string) manifest.Located {
+		return manifest.Located{Dir: name, Manifest: manifest.Manifest{
+			Service: name, Build: manifest.Build{Dockerfile: "Dockerfile"}, Listens: manifest.Listens{Port: 8080}, Settings: settings, Needs: needs,
+		}}
+	}
+	catalog := service("catalog", nil)
+	recs := service("recs", map[string]manifest.Setting{"CATALOG_ADDR": {From: "catalog"}, "SELF": {From: "recs"}, "MODE": {Value: "live"}})
+	// The cart isn't released in this run: it is live already, or built only.
+	front := service("front", map[string]manifest.Setting{"RECS_ADDR": {From: "recs"}}, "cart", "catalog")
+	run := Run{RAS: "https://ras.example.com", Release: true, Takes: []string{"catalog", "recs", "front"}}
+	jobs := render(t, run, catalog, recs, front)
+
+	want := map[string]string{
+		"catalog release": `["catalog build"]`,
+		"recs release":    `["recs build",{"artifacts":false,"job":"catalog release"}]`,
+		"front release":   `["front build",{"artifacts":false,"job":"catalog release"},{"artifacts":false,"job":"recs release"}]`,
+	}
+	for name, needs := range want {
+		if got, _ := json.Marshal(jobs[name]["needs"]); string(got) != needs {
+			t.Errorf("%s needs %s, want %s", name, got, needs)
+		}
+	}
+
+	// Two that need each other could never start: said before GitLab is asked.
+	catalog.Needs = []string{"front"}
+	if _, err := Render([]manifest.Located{catalog, recs, front}, run); err == nil || !strings.Contains(err.Error(), "need each other, so neither could start first") {
+		t.Fatalf("err = %v, want a circle of needs refused", err)
+	}
+}

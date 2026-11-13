@@ -34,6 +34,13 @@ type Run struct {
 // holds back only itself. A run that may not release still builds, so a
 // broken Dockerfile is found before the merge, but it pushes nothing and
 // hands nothing over.
+//
+// A hand-over waits for those of the services it needs, released in the
+// same run, to end. Each one follows its release to the end, and RAS holds
+// back a stage until what the service needs is live there: a hand-over
+// started early would hold a runner doing nothing, and enough of them
+// would hold every runner while what they wait for never starts. When one
+// it needs fails, it is skipped, and the next run releases it.
 func Render(services []manifest.Located, run Run) ([]byte, error) {
 	pipeline := job{"stages": []string{"verify", "build", "release"}}
 	if len(services) == 0 {
@@ -41,14 +48,79 @@ func Render(services []manifest.Located, run Run) ([]byte, error) {
 		pipeline["nothing to do"] = job{"stage": "verify", "image": shellImage,
 			"script": []string{"echo 'No service changed in this push, so there is nothing to check or release.'"}}
 	}
+	released := map[string][]string{} // each service released in this run, and those of them it needs
 	for _, service := range services {
-		u := unit{service: service, run: run}
+		if u := (unit{service: service, run: run}); u.released() {
+			released[service.Service] = nil
+		}
+	}
+	for _, service := range services {
+		if _, ok := released[service.Service]; ok {
+			released[service.Service] = needed(service.Manifest, released)
+		}
+	}
+	if circle := circular(released); circle != "" {
+		return nil, fmt.Errorf("%s need each other, so neither could start first", circle)
+	}
+	for _, service := range services {
+		u := unit{service: service, run: run, after: released[service.Service]}
 		if u.released() && run.RAS == "" {
 			return nil, errors.New("a pipeline that releases needs RAS's address")
 		}
 		u.addTo(pipeline)
 	}
 	return json.MarshalIndent(pipeline, "", "  ")
+}
+
+// needed lists the services of released that m needs live before it starts,
+// by name: those it takes an address from and those it names in Needs.
+func needed(m manifest.Manifest, released map[string][]string) []string {
+	var names []string
+	for _, s := range m.Settings {
+		names = append(names, s.From)
+	}
+	names = append(names, m.Needs...)
+	slices.Sort(names)
+	return slices.DeleteFunc(slices.Compact(names), func(name string) bool {
+		_, here := released[name]
+		return !here || name == m.Service // a service may take its own address
+	})
+}
+
+// circular returns two services that need each other, through any others,
+// as "a and b", or "" when none do. GitLab would refuse such a pipeline in
+// words of its own.
+func circular(needs map[string][]string) string {
+	const (
+		unseen = iota
+		open
+		done
+	)
+	state := map[string]int{}
+	var visit func(name string) string
+	visit = func(name string) string {
+		state[name] = open
+		for _, next := range needs[name] {
+			switch state[next] {
+			case open:
+				return next + " and " + name
+			case unseen:
+				if found := visit(next); found != "" {
+					return found
+				}
+			}
+		}
+		state[name] = done
+		return ""
+	}
+	for _, name := range slices.Sorted(maps.Keys(needs)) {
+		if state[name] == unseen {
+			if found := visit(name); found != "" {
+				return found
+			}
+		}
+	}
+	return ""
 }
 
 // job is one job of a pipeline, or the pipeline itself: GitLab's keys and
@@ -59,6 +131,7 @@ type job map[string]any
 type unit struct {
 	service manifest.Located
 	run     Run
+	after   []string // the services released in the same run that this one needs
 }
 
 // released reports whether this run hands the service's build to RAS: the
@@ -90,7 +163,11 @@ func (u unit) addTo(pipeline job) {
 	}
 	if u.released() {
 		release := u.handOver()
-		release["needs"] = []string{u.title(made)}
+		needs := []any{u.title(made)}
+		for _, other := range u.after {
+			needs = append(needs, job{"job": other + " release", "artifacts": false})
+		}
+		release["needs"] = needs
 		pipeline[u.title("release")] = release
 	}
 	build["needs"] = checks

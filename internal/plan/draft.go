@@ -32,8 +32,11 @@ func (d Draft) File() string { return path.Join(d.Dir, manifest.File) }
 // services are; without one, every folder with a Dockerfile is a service.
 // name is the repository's: what a repository that is one service is
 // called, and what the names in its Compose file are put after.
-func Drafts(repo fs.FS, name string) []Draft {
-	drafts := composeDrafts(repo, name)
+//
+// notes say what RAS read of the repository as a whole and what it left
+// out, which belongs to no one service.
+func Drafts(repo fs.FS, name string) (drafts []Draft, notes []string) {
+	drafts = composeDrafts(repo, name)
 	if drafts == nil {
 		for _, s := range Services(repo) {
 			if s.Name == "" {
@@ -41,9 +44,32 @@ func Drafts(repo fs.FS, name string) []Draft {
 			}
 			drafts = append(drafts, draft(s))
 		}
-		drafts = kubernetesDrafts(repo, name, drafts)
+		drafts, notes = kubernetesDrafts(repo, name, drafts)
 	}
-	return slices.DeleteFunc(drafts, func(d Draft) bool { return has(repo, d.File()) })
+	return slices.DeleteFunc(drafts, func(d Draft) bool { return has(repo, d.File()) }), notes
+}
+
+// oneWayIn keeps the way in from outside to one service: a stage has one.
+// When the repository makes several of its services one, which it is is a
+// person's call, so none is drafted as it and each asks.
+func oneWayIn(drafts []Draft) []Draft {
+	var public []string
+	for _, d := range drafts {
+		if d.Manifest.Listens.Public {
+			public = append(public, d.Manifest.Service)
+		}
+	}
+	if len(public) < 2 {
+		return drafts
+	}
+	for i := range drafts {
+		if d := &drafts[i]; d.Manifest.Listens.Public {
+			d.Manifest.Listens.Public = false
+			d.Guessed = without(d.Guessed, "listens.public")
+			d.Asks = append(d.Asks, fmt.Sprintf("listens.public: %s are each reached from outside, and a stage has one way in. Say public: true on the one people open.", strings.Join(public, ", ")))
+		}
+	}
+	return drafts
 }
 
 // check adds the checks RAS read from a service's code to its draft, and

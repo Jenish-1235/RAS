@@ -56,12 +56,12 @@ func runPlan(ctx context.Context, args []string, out io.Writer) error {
 			*name = strings.ToLower(filepath.Base(full))
 		}
 	}
-	drafts := plan.Drafts(repo, *name)
+	drafts, read := plan.Drafts(repo, *name)
 	if *write {
 		return writeDrafts(out, *dir, drafts)
 	}
 	describe(out, found)
-	return propose(out, drafts)
+	return propose(out, drafts, read)
 }
 
 // pipeline writes the pipeline the repository's manifests describe, for
@@ -166,8 +166,12 @@ func describe(out io.Writer, found []manifest.Located) {
 }
 
 // propose prints the manifest RAS would write for each service that has
-// none: the file, why each part is what it is, and what is left to answer.
-func propose(out io.Writer, drafts []plan.Draft) error {
+// none: what it read of the repository as a whole, then each file, why
+// each part is what it is, and what is left to answer.
+func propose(out io.Writer, drafts []plan.Draft, read []string) error {
+	if len(drafts) > 0 {
+		notes(out, "What RAS read of the repository", read)
+	}
 	for _, d := range drafts {
 		file, err := d.Manifest.Write()
 		if err != nil {

@@ -102,6 +102,16 @@ func (Docker) Up(ctx context.Context, service string) (bool, int, error) {
 	return running == "true", restarts, err
 }
 
+// Said returns the end of what the service's container printed, the run
+// before a restart included.
+func (Docker) Said(ctx context.Context, service string) (string, error) {
+	name, err := containerName(service)
+	if err != nil {
+		return "", err
+	}
+	return docker(ctx, 10*time.Second, "logs", "--tail", "50", name)
+}
+
 // Pull fetches an image. The registry login is the host's own.
 func (Docker) Pull(ctx context.Context, image string) error {
 	if !hosts.IsImage(image) {
@@ -134,6 +144,12 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 			return fmt.Errorf("%s publishes %q, which is not a port mapping like 8080:80", service, p)
 		}
 		args = append(args, "--publish", p)
+	}
+	// The way in from outside is the machine's port 80, leading where the
+	// platform's port does.
+	if how.Public && len(how.Publish) > 0 {
+		_, inner, _ := strings.Cut(how.Publish[0], ":")
+		args = append(args, "--publish", "80:"+inner)
 	}
 	settings, done, err := d.surroundings(ctx, service, how)
 	if err != nil {

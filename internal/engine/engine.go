@@ -190,6 +190,7 @@ type Listens struct {
 	Port   int    `json:"port,omitempty"`   // 0 for a version that answers on no port: a worker
 	Health string `json:"health,omitempty"` // the path that answers over HTTP when it is healthy
 	Expect string `json:"expect,omitempty"` // a text that page must show
+	Public bool   `json:"public,omitempty"` // it is the stage's way in from outside: port 80 of each machine
 }
 
 // Setting is one entry of a version's environment: a plain value, the

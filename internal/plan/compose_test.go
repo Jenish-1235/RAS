@@ -27,7 +27,8 @@ func files(texts map[string]string) fstest.MapFS {
 func byService(t *testing.T, repo fstest.MapFS, name string) map[string]Draft {
 	t.Helper()
 	drafts := map[string]Draft{}
-	for _, d := range Drafts(repo, name) {
+	all, _ := Drafts(repo, name)
+	for _, d := range all {
 		drafts[d.Manifest.Service] = d
 	}
 	return drafts
@@ -252,7 +253,7 @@ services:
 }
 
 func TestAComposeFileThatCantBeReadCountsAsAbsent(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"compose.yaml": "services: [not, a, map",
 		"Dockerfile":   "FROM scratch\nEXPOSE 8080\n",
 	}), "api")
@@ -262,7 +263,7 @@ func TestAComposeFileThatCantBeReadCountsAsAbsent(t *testing.T) {
 }
 
 func TestAComposeServiceThatHasAManifestGetsNoDraft(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"compose.yaml":     "services:\n  db:\n    image: postgres:16\n  api:\n    build: ./api\n",
 		"api/Dockerfile":   "FROM scratch\n",
 		"ras/db/ras.yaml":  "service: shop-db\nimage: postgres:16\n",
@@ -294,7 +295,7 @@ func TestADraftHoldsNothingFromTheDotEnvFile(t *testing.T) {
 }
 
 func TestNoDraftLandsOutsideTheRepository(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"compose.yaml": "services:\n  ../../escape:\n    image: redis:7\n  app:\n    build: ../elsewhere\n",
 		"Dockerfile":   "FROM alpine\n",
 	}), "shop")
@@ -371,7 +372,7 @@ func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
 }
 
 func TestACheckNameIsAlwaysOneAManifestTakes(t *testing.T) {
-	drafts := Drafts(files(map[string]string{
+	drafts, _ := Drafts(files(map[string]string{
 		"Dockerfile":             "FROM node\nEXPOSE 3000\n",
 		"package.json":           `{"scripts": {"test": "jest"}}`,
 		"app.csproj":             "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>",
@@ -490,5 +491,33 @@ func TestAMigrationWithADockerfileOfItsOwnIsAJobBuiltFromIt(t *testing.T) {
 	job := app.Manifest.Jobs["migrate"]
 	if path.Join(app.Dir, job.Dockerfile) != "deploy/Dockerfile.migrate" || job.Command != nil || job.When != manifest.Before || !slices.Contains(app.Manifest.Needs, "shop-postgres") {
 		t.Fatalf("the migration is %+v and the app needs %v, want a job built from its own Dockerfile before traffic, and the database needed", job, app.Manifest.Needs)
+	}
+}
+
+func TestAComposeServicePublishedOnPort80IsTheWayInFromOutside(t *testing.T) {
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": `services:
+  web:
+    build: ./web
+    ports: ["80:8080"]
+  admin:
+    build: ./admin
+    ports: ["127.0.0.1:80:9000"]
+  api:
+    build: ./api
+    ports: [{target: 3000, published: 3000}]
+`,
+		"web/Dockerfile": "FROM scratch\n", "admin/Dockerfile": "FROM scratch\n", "api/Dockerfile": "FROM scratch\n",
+	}), "shop")
+	if web := drafts["shop-web"].Manifest.Listens; !web.Public || web.Port != 8080 {
+		t.Errorf("web listens %+v, want it the way in, on its own port 8080", web)
+	}
+	for _, name := range []string{"shop-admin", "shop-api"} {
+		if d := drafts[name].Manifest.Listens; d.Public {
+			t.Errorf("%s is the way in, but it is published only on the machine itself or on a port people don't open", name)
+		}
+	}
+	if api := drafts["shop-api"].Manifest.Listens; api.Port != 3000 {
+		t.Errorf("api listens on %d, want the port its long form names", api.Port)
 	}
 }

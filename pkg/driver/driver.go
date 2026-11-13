@@ -92,11 +92,15 @@ func (s Split) RunsNothing() bool { return s.Stable == "" && s.Candidate == "" }
 // the service. A zero Spec says nothing: the target runs the version the
 // way it was set up to.
 type Spec struct {
-	Port     int      // the port the version answers on inside its container; 0 for one that answers on none, such as a worker
-	HostPort int      // the port of each machine the platform gave the service
-	Health   string   // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
-	Expect   string   // a text the health page must show; a page that answers without it is not this service
-	Command  []string // what its image is started with, when not the image's own command
+	Port     int    // the port the version answers on inside its container; 0 for one that answers on none, such as a worker
+	HostPort int    // the port of each machine the platform gave the service
+	Health   string // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
+	Expect   string // a text the health page must show; a page that answers without it is not this service
+	// Public makes the version the target's way in from outside: on
+	// machines it answers on port 80 too, on a cluster on a load balancer.
+	// RAS lets one service of a target be it.
+	Public  bool
+	Command []string // what its image is started with, when not the image's own command
 	// Data is a folder inside its container that must outlive every
 	// version: what it holds is never removed by a release, a rollback or a
 	// retirement. A target keeps one copy of it, so it can't run such a

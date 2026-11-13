@@ -52,6 +52,9 @@ const (
 	dataSize = "5Gi"
 	// ownPolicy is the network policy of a namespace: who may reach its pods.
 	ownPolicy = "ras-own"
+	// doorSuffix names the load balancer and the policy that make a
+	// service its stage's way in from outside: <service>-public.
+	doorSuffix = "-public"
 	// shape names the way this agent lays a service out on a cluster. A
 	// service laid out another way is stated again, once, by the agent
 	// that knows the new way: nothing else would ever touch its Services.
@@ -190,6 +193,7 @@ type object struct {
 		Namespace         string
 		Generation        int64
 		Annotations       map[string]string
+		CreationTimestamp string // RFC 3339, so it sorts as text
 		DeletionTimestamp string
 	}
 	Data map[string]string
@@ -305,6 +309,7 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 		container["args"] = how.Command
 	}
 	var ports []map[string]any
+	door := 0 // the container's port the way in from outside leads to, if it is one
 	for _, published := range how.Publish {
 		outer, inner, ok := strings.Cut(published, ":")
 		from, errOuter := strconv.Atoi(outer)
@@ -320,6 +325,9 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 			ports = append(ports, map[string]any{"name": "c" + inner, "port": to, "targetPort": to})
 		}
 		container["ports"] = []map[string]any{{"containerPort": to}}
+		if how.Public {
+			door = to
+		}
 		// Whether it listens is asked of every container. Whether it is
 		// ready is asked on its health page when it has one. A page that
 		// depends on something else must never get the container restarted,
@@ -367,6 +375,9 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 	// namespace: the one it was found in before is empty now.
 	k.home(service, ns)
 	if err := k.known(ctx, service, ns, labels, ports, how.Aliases); err != nil {
+		return err
+	}
+	if err := k.door(ctx, service, ns, door); err != nil {
 		return err
 	}
 	return k.ready(ctx, service, ns, image, revision)
@@ -598,7 +609,17 @@ func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision str
 				continue
 			}
 			for _, c := range pod.Status.ContainerStatuses {
-				if w := c.State.Waiting; w != nil && slices.Contains([]string{"ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CrashLoopBackOff", "CreateContainerConfigError", "CreateContainerError"}, w.Reason) {
+				w := c.State.Waiting
+				switch {
+				case w == nil:
+				case w.Reason == "CrashLoopBackOff":
+					// The cluster only says it keeps restarting; the program
+					// said why, in the run that ended.
+					if said := cause(k.printed(ctx, ns, pod.Metadata.Name, true)); said != "" {
+						return fmt.Errorf("its pod can't start: it keeps crashing. It last printed: %s", said)
+					}
+					return fmt.Errorf("its pod can't start: %s: %s", w.Reason, strings.TrimSpace(w.Message))
+				case slices.Contains([]string{"ImagePullBackOff", "ErrImagePull", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError"}, w.Reason):
 					return fmt.Errorf("its pod can't start: %s: %s", w.Reason, strings.TrimSpace(w.Message))
 				}
 			}
@@ -612,6 +633,44 @@ func (k *Kubernetes) ready(ctx context.Context, service, ns, image, revision str
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// printed returns the end of what a pod's container printed: in the run
+// that ended before its last restart, or in the one going now. It is ""
+// when that can't be read.
+func (k *Kubernetes) printed(ctx context.Context, ns, pod string, ended bool) string {
+	var log string
+	path := "/api/v1/namespaces/" + ns + "/pods/" + pod + "/log?tailLines=50"
+	if ended {
+		path += "&previous=true"
+	}
+	if err := k.do(ctx, http.MethodGet, path, "", nil, &log); err != nil {
+		return ""
+	}
+	return log
+}
+
+// Said returns the end of what the service's newest pod printed, in the
+// run before its last restart when it has restarted.
+func (k *Kubernetes) Said(ctx context.Context, service string) (string, error) {
+	k.mu.Lock()
+	ns := k.homes[service]
+	k.mu.Unlock()
+	if ns == "" {
+		return "", fmt.Errorf("%s has not been put on this cluster", service)
+	}
+	pods, err := k.pods(ctx, ns, serviceLabel+"="+service)
+	if err != nil || len(pods) == 0 {
+		return "", err
+	}
+	newest := slices.MaxFunc(pods, func(a, b object) int {
+		return strings.Compare(a.Metadata.CreationTimestamp, b.Metadata.CreationTimestamp)
+	})
+	restarted := false
+	for _, c := range newest.Status.ContainerStatuses {
+		restarted = restarted || c.RestartCount > 0
+	}
+	return k.printed(ctx, ns, newest.Metadata.Name, restarted), nil
 }
 
 // Finish runs the service's job from image to its end as a Job in the
@@ -697,7 +756,56 @@ func (k *Kubernetes) Remove(ctx context.Context, service string) error {
 	if err := k.do(ctx, http.MethodDelete, "/apis/apps/v1/namespaces/"+ns+"/deployments/"+service, "", nil, nil); err != nil && !missing(err) {
 		return err
 	}
+	if err := k.door(ctx, service, ns, 0); err != nil {
+		return err
+	}
 	return k.known(ctx, service, ns, nil, nil, nil)
+}
+
+// door makes the service its stage's way in from outside, leading to the
+// container's port, or closes it when port is 0. The way in is a load
+// balancer on port 80, as a cloud's cluster gives one and k3s does on the
+// node itself, and a policy that lets anyone reach that port of the
+// service's pods, and only that one: the rest of the namespace stays
+// closed. Closed, the policy lets nothing in, which leaves the namespace's
+// own policy as all there is: the agent may change a policy, not delete one.
+func (k *Kubernetes) door(ctx context.Context, service, ns string, port int) error {
+	name := service + doorSuffix
+	balancer := "/api/v1/namespaces/" + ns + "/services/" + name
+	policy := "/apis/networking.k8s.io/v1/namespaces/" + ns + "/networkpolicies/" + name
+	if port == 0 {
+		if err := k.do(ctx, http.MethodDelete, balancer, "", nil, nil); err != nil && !missing(err) {
+			return fmt.Errorf("close %s's way in: %w", service, err)
+		}
+		var open object
+		switch err := k.do(ctx, http.MethodGet, policy, "", nil, &open); {
+		case missing(err):
+			return nil // it never was the way in
+		case err != nil:
+			return fmt.Errorf("close %s's way in: %w", service, err)
+		}
+	}
+	pods := map[string]any{"matchLabels": map[string]string{serviceLabel: service}}
+	let := []map[string]any{}
+	if port != 0 {
+		let = append(let, map[string]any{"ports": []map[string]any{{"port": port}}})
+	}
+	if err := k.apply(ctx, policy, map[string]any{
+		"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]any{"name": name},
+		"spec": map[string]any{"podSelector": pods, "policyTypes": []string{"Ingress"}, "ingress": let},
+	}); err != nil {
+		return fmt.Errorf("%s %s's way in: %w", map[bool]string{true: "open", false: "close"}[port != 0], service, err)
+	}
+	if port == 0 {
+		return nil
+	}
+	if err := k.apply(ctx, balancer, map[string]any{
+		"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": name},
+		"spec": map[string]any{"type": "LoadBalancer", "selector": map[string]string{serviceLabel: service}, "ports": []map[string]any{{"name": "http", "port": 80, "targetPort": port}}},
+	}); err != nil {
+		return fmt.Errorf("open %s's way in: %w", service, err)
+	}
+	return nil
 }
 
 // Reach returns where a service is asked from inside the cluster, given

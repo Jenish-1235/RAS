@@ -80,7 +80,7 @@ release:
 
 A Worker that is already live comes under RAS with `ras adopt -service links -tag 1.0.0 -ref <its version ID>`.
 
-A service is taken down with `ras retire -service links -reason "..."`: every target on its path is told to run nothing, and its next release is a first release again. A retired service can be attached from another project, which builds it from then on: how a repository moves. What its jobs changed, such as a database, is left as it is. A Worker can't be taken down by RAS; delete it at Cloudflare.
+A service is taken down with `ras retire -service links -reason "..."`: every target on its path is told to run nothing, and its next release is a first release again. Once nothing of it runs, it leaves `ras status` and the screen; its releases and their history stay. A retired service can be attached from another project, which builds it from then on: how a repository moves. What its jobs changed, such as a database, is left as it is. A Worker can't be taken down by RAS; delete it at Cloudflare.
 
 ### Bare metal and VMs
 
@@ -153,6 +153,8 @@ command: [redis-server, --appendonly, "yes"]
 listens: { port: 6379 }
 data: /data                      # outlives every release, rollback and retirement
 ```
+
+The service people reach from outside, a shop's storefront say, is each stage's way in: `listens: { port: 8080, public: true }`. On machines it answers on port 80 too, and on a cluster on a load balancer. A stage has one way in, so a second service asking for it is refused.
 
 A worker, which answers on no port, leaves `listens` out and is healthy while it stays up. A service that needs another without taking its address says so, and one whose neighbours already know it by a name says that too:
 

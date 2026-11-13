@@ -90,7 +90,7 @@ type state struct {
 	ran      map[due]int64         // the last run of each scheduled job that ended, well or not
 	started  map[due]int64         // the run of each scheduled job that started and hasn't ended
 	trials   map[string][]TrialRun // by service: every load test that ended, oldest first
-	retired  map[string]bool       // services retired, with nothing of them left running, and not attached or released since
+	retired  map[string]bool       // services retired, with nothing of them left running, and not attached, built or released since
 }
 
 // due names a scheduled job of a service on one target.
@@ -159,6 +159,7 @@ func (s *state) apply(e ledger.Event) error {
 	switch e.Type {
 	case evVersionPushed:
 		s.versions[e.Service] = append(s.versions[e.Service], *p.Version)
+		delete(s.retired, e.Service)
 		return nil
 	case evAdopted:
 		s.versions[e.Service] = append(s.versions[e.Service], *p.Version)

@@ -234,6 +234,71 @@ func TestARetiredServiceCanBeTakenOverByAnotherProject(t *testing.T) {
 	}
 }
 
+func TestOneServiceOfAStageIsItsWayInFromOutside(t *testing.T) {
+	staging, production := &scripted{}, &scripted{}
+	e := platform(t, ledger.Memory(), staging, production)
+	ctx, now := context.Background(), start
+	if _, err := e.Attach(you, []engine.Service{{Name: "front", Origin: storefront}, {Name: "admin", Origin: storefront}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	public := &engine.Listens{Port: 8080, Health: "/_healthz", Public: true}
+	r, err := e.PushVersion(ctx, ci, engine.Version{Service: "front", Tag: "1.0.0", Ref: "img", Listens: public}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, now, &you)
+	if spec := production.last().StableSpec; !spec.Public || spec.Port != 8080 {
+		t.Fatalf("production was told %+v, want the version as the way in from outside", spec)
+	}
+
+	// A second one on the same stages would take port 80 from the first.
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "admin", Tag: "1.0.0", Ref: "img", Listens: public}, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "front is the way in from outside on staging already") {
+		t.Fatalf("got %v, want a second way in refused", err)
+	}
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "admin", Tag: "1.0.1", Ref: "img", Listens: &engine.Listens{Public: true}}, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "answers on none") {
+		t.Fatalf("got %v, want a way in that leads to no port refused", err)
+	}
+	// Once the first is retired, the stage's way in is free.
+	if err := e.Retire(ctx, you, "front", "the admin screen is the site now", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "admin", Tag: "1.0.2", Ref: "img", Listens: public}, now); err != nil {
+		t.Fatalf("a way in on stages that have none was refused: %v", err)
+	}
+}
+
+func TestARetiredServiceIsOutOfSightUntilItIsWorkedOnAgain(t *testing.T) {
+	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
+	ctx, now := context.Background(), start
+	if _, err := e.Attach(you, []engine.Service{{Name: "cart", Origin: storefront}, {Name: "catalog", Origin: storefront}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, service := range []string{"cart", "catalog"} {
+		r, err := e.PushVersion(ctx, ci, engine.Version{Service: service, Tag: "1.0.0", Ref: "img"}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.FastForward(ctx, r.ID, now, &you)
+	}
+	if err := e.Retire(ctx, you, "cart", "the shop no longer has a cart", now); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := e.Snapshot(you, now, nil)
+	if len(view.Services) != 1 || view.Services[0].Name != "catalog" || view.Headline != "All quiet. 1 service, each on its latest version." {
+		t.Fatalf("services %v, headline %q; want only catalog, counted alone", view.Services, view.Headline)
+	}
+	if len(view.Releases) != 2 {
+		t.Errorf("%d releases shown, want the retired cart's too: what it did stays", len(view.Releases))
+	}
+	// A new build of it brings it back.
+	if _, err := e.PushVersion(ctx, ci, engine.Version{Service: "cart", Tag: "2.0.0", Ref: "img-2"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if view, _ := e.Snapshot(you, now, nil); len(view.Services) != 2 {
+		t.Fatalf("services %v, want cart back once it is built again", view.Services)
+	}
+}
+
 func TestAServiceWithoutAPathNeedsThePlatformToHaveOne(t *testing.T) {
 	e, err := engine.New(engine.Config{Actors: []policy.Actor{you}, Ledger: ledger.Memory(),
 		Drivers: map[string]driver.Driver{"production": &scripted{}}})

@@ -40,6 +40,7 @@ type kubeService struct {
 	name     string
 	selector map[string]string
 	targets  []yaml.Node
+	outside  bool // a load balancer: what the cluster opens to the world
 }
 
 // kubeObject is the part of every Kubernetes object RAS reads first: what
@@ -67,6 +68,7 @@ type workloadSpec struct {
 }
 
 type serviceSpec struct {
+	Type     string            `yaml:"type"`
 	Selector map[string]string `yaml:"selector"`
 	Ports    []struct {
 		Port       int       `yaml:"port"`
@@ -135,7 +137,7 @@ var (
 // image this repository doesn't build, such as a Redis, gets a draft of its
 // own. A service no workload runs gets none. Without such manifests the
 // drafts are returned as they are.
-func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
+func kubernetesDrafts(repo fs.FS, name string, built []Draft) ([]Draft, []string) {
 	sets := findKubernetes(repo)
 	score := func(s kubeSet) int {
 		n := 0
@@ -153,7 +155,7 @@ func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
 	// Manifests that run nothing built here, or only versions already
 	// released, describe someone else's release.
 	if len(sets) == 0 || score(sets[0]) == 0 {
-		return built
+		return built, nil
 	}
 	set := sets[0]
 
@@ -193,7 +195,7 @@ func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
 	slices.SortFunc(drafts, func(a, b Draft) int { return strings.Compare(a.Dir, b.Dir) })
 
 	// What the set leaves out is said, never dropped silently.
-	note := fmt.Sprintf("kubernetes: RAS read %s, which runs %d of the services this repository builds", set.from, score(set))
+	note := fmt.Sprintf("RAS read %s, which runs %d of the services this repository builds", set.from, score(set))
 	if len(sets) > 1 {
 		var others []string
 		for _, s := range sets[1:] {
@@ -204,11 +206,10 @@ func kubernetesDrafts(repo fs.FS, name string, built []Draft) []Draft {
 	notes := []string{note}
 	for i, d := range built {
 		if !taken[i] && d.Manifest.Build.Dockerfile != "" {
-			notes = append(notes, fmt.Sprintf("kubernetes: %s runs nothing built from %s, so RAS drafted no manifest for it; write one if it is released", set.from, d.Dir))
+			notes = append(notes, fmt.Sprintf("%s runs nothing built from %s, so RAS drafted no manifest for it; write one if it is released", set.from, d.Dir))
 		}
 	}
-	drafts[0].Guessed = append(notes, drafts[0].Guessed...)
-	return drafts
+	return oneWayIn(drafts), notes
 }
 
 // findKubernetes returns every folder of the repository that holds a
@@ -299,7 +300,7 @@ func (s *kubeSet) read(repo fs.FS, file string) {
 			if object.Spec.Decode(&spec) != nil {
 				continue
 			}
-			service := kubeService{name: object.Metadata.Name, selector: spec.Selector}
+			service := kubeService{name: object.Metadata.Name, selector: spec.Selector, outside: spec.Type == "LoadBalancer"}
 			for _, port := range spec.Ports {
 				target := port.TargetPort
 				if target.Kind == 0 { // without one, the Service's own port
@@ -483,6 +484,10 @@ func (s kubeSet) listen(d *Draft, w workload, c container) {
 			continue
 		}
 		served = true
+		if service.outside && !d.Manifest.Listens.Public {
+			d.Manifest.Listens.Public = true
+			d.Guessed = append(d.Guessed, fmt.Sprintf("listens.public: the Service %s in %s is a load balancer, so it is each stage's way in from outside", service.name, s.from))
+		}
 		for _, target := range service.targets {
 			if p := c.port(target); p != 0 && port == 0 {
 				port, why = p, fmt.Sprintf("the Service %s sends its traffic to port %d", service.name, p)

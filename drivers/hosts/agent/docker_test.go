@@ -83,3 +83,22 @@ func TestAJobOfTheServicesOwnImageRunsWithItsCommand(t *testing.T) {
 		t.Fatalf("the job ran as %q, want its image started with its command", run)
 	}
 }
+
+func TestThePublicServiceAnswersOnTheMachinesPort80Too(t *testing.T) {
+	calls := fakeDocker(t, false)
+	how := hosts.Container{Publish: []string{"20006:8080"}, Public: true}
+	if err := (Docker{Secrets: t.TempDir()}).Replace(context.Background(), "frontend", jobImage, "", how); err != nil {
+		t.Fatal(err)
+	}
+	run := calls()[len(calls())-1]
+	if !strings.Contains(run, "--publish 20006:8080 --publish 80:8080 ") {
+		t.Fatalf("docker ran %q, want the platform's port and port 80 both leading to the container's", run)
+	}
+	how.Public = false
+	if err := (Docker{Secrets: t.TempDir()}).Replace(context.Background(), "frontend", jobImage, "", how); err != nil {
+		t.Fatal(err)
+	}
+	if run := calls()[len(calls())-1]; strings.Contains(run, "--publish 80:") {
+		t.Fatalf("docker ran %q, want only the platform's port for a service that isn't public", run)
+	}
+}

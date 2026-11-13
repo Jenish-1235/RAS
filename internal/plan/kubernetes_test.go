@@ -56,6 +56,14 @@ metadata: {name: web}
 spec:
   selector: {app: web}
   ports: [{port: 80, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web-external}
+spec:
+  type: LoadBalancer
+  selector: {app: web}
+  ports: [{port: 80, targetPort: http}]
 `),
 		"k8s/cart.yaml": file(`apiVersion: apps/v1
 kind: Deployment
@@ -119,7 +127,8 @@ spec:
 func drafted(t *testing.T, repo fstest.MapFS) map[string]Draft {
 	t.Helper()
 	by := map[string]Draft{}
-	for _, d := range Drafts(repo, "shop") {
+	all, _ := Drafts(repo, "shop")
+	for _, d := range all {
 		if _, err := d.Manifest.Write(); err != nil {
 			t.Fatalf("the draft of %s can't be written: %v", d.Manifest.Service, err)
 		}
@@ -135,8 +144,11 @@ func TestKubernetesManifestsSayHowEachServiceRunsAndWhatItCalls(t *testing.T) {
 	}
 
 	web := drafts["web"].Manifest
-	if web.Listens != (manifest.Listens{Port: 8080, Health: "/_healthz"}) {
-		t.Errorf("web listens %+v, want the port its Service sends to by name, over its Dockerfile's, and its probe's path", web.Listens)
+	if web.Listens != (manifest.Listens{Port: 8080, Health: "/_healthz", Public: true}) {
+		t.Errorf("web listens %+v, want the port its Service sends to by name, over its Dockerfile's, its probe's path, and its load balancer as the way in", web.Listens)
+	}
+	if drafts["cart"].Manifest.Listens.Public {
+		t.Error("the cart is drafted as the way in from outside, but only a Service inside the cluster sends it traffic")
 	}
 	want := map[string]manifest.Setting{
 		"CART_ADDR":   {From: "cart"},
@@ -179,11 +191,15 @@ func TestKubernetesManifestsSayHowEachServiceRunsAndWhatItCalls(t *testing.T) {
 	if _, drafted := drafts["tool"]; drafted {
 		t.Error("tool was drafted, but nothing the manifests run is built from it")
 	}
-	notes := strings.Join(drafts["shop-redis-cache"].Guessed, "\n")
+	_, said := Drafts(kubeShop(), "shop")
+	notes := strings.Join(said, "\n")
 	for _, want := range []string{"RAS read k8s/kustomization.yaml", "release hold Kubernetes manifests too", "nothing built from src/tool"} {
 		if !strings.Contains(notes, want) {
-			t.Errorf("the first draft says:\n%s\nwant it to say %q", notes, want)
+			t.Errorf("the notes on the repository say:\n%s\nwant them to say %q", notes, want)
 		}
+	}
+	if guessed := strings.Join(drafts["shop-redis-cache"].Guessed, "\n"); strings.Contains(guessed, "RAS read") {
+		t.Errorf("the cache's draft says:\n%s\nwant what is about the repository kept out of any one service's", guessed)
 	}
 }
 
@@ -227,14 +243,15 @@ spec:
 }
 
 func TestManifestsThatRunNothingBuiltHereAreLeftAlone(t *testing.T) {
-	drafts := drafted(t, fstest.MapFS{
+	repo := fstest.MapFS{
 		"src/web/Dockerfile":       {Data: []byte("FROM scratch\nEXPOSE 3000\n")},
 		"examples/monitoring.yaml": {Data: []byte("kind: Deployment\nmetadata: {name: grafana}\nspec:\n  template:\n    spec:\n      containers: [{image: grafana/grafana}]\n")},
 		"release/web.yaml":         {Data: []byte("kind: Deployment\nmetadata: {name: web}\nspec:\n  template:\n    spec:\n      containers: [{image: ghcr.io/shop/web:v2}]\n")},
-	})
+	}
+	drafts := drafted(t, repo)
 	web, ok := drafts["web"]
-	if len(drafts) != 1 || !ok || web.Manifest.Listens.Port != 3000 || strings.Contains(strings.Join(web.Guessed, "\n"), "kubernetes") {
-		t.Fatalf("drafted %+v, want web from its Dockerfile alone", drafts)
+	if _, notes := Drafts(repo, "shop"); len(drafts) != 1 || !ok || web.Manifest.Listens.Port != 3000 || len(notes) > 0 {
+		t.Fatalf("drafted %+v noting %q, want web from its Dockerfile alone", drafts, notes)
 	}
 }
 
@@ -256,4 +273,21 @@ func keys(drafts map[string]Draft) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+func TestTwoLoadBalancersMakeNeitherTheWayInAndAskWhichIs(t *testing.T) {
+	balanced := func(name string) string {
+		return "kind: Deployment\nmetadata: {name: " + name + "}\nspec:\n  template:\n    metadata: {labels: {app: " + name + "}}\n    spec:\n      containers: [{image: " + name + ", ports: [{containerPort: 8080}]}]\n---\nkind: Service\nmetadata: {name: " + name + "}\nspec:\n  type: LoadBalancer\n  selector: {app: " + name + "}\n  ports: [{port: 80, targetPort: 8080}]\n"
+	}
+	drafts := drafted(t, fstest.MapFS{
+		"web/Dockerfile":   {Data: []byte("FROM scratch\n")},
+		"admin/Dockerfile": {Data: []byte("FROM scratch\n")},
+		"k8s/web.yaml":     {Data: []byte(balanced("web"))},
+		"k8s/admin.yaml":   {Data: []byte(balanced("admin"))},
+	})
+	for _, name := range []string{"web", "admin"} {
+		if d := drafts[name]; d.Manifest.Listens.Public || !strings.Contains(strings.Join(d.Asks, "\n"), "listens.public: admin, web are each reached from outside") {
+			t.Errorf("%s is drafted as %+v asking %v, want it asked which one is the way in", name, d.Manifest.Listens, d.Asks)
+		}
+	}
 }

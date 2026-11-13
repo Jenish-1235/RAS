@@ -315,6 +315,16 @@ func (b *box) Remove(context.Context, string) error {
 	return nil
 }
 
+// Said is what the running container printed: a broken one crashed.
+func (b *box) Said(context.Context, string, hosts.Container) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.Contains(b.running, "broken") {
+		return "starting\npanic: environment variable \"CART_ADDR\" not set\n\ngoroutine 1 [running]:\n\t/src/main.go:220\nexit status 2\n", nil
+	}
+	return "listening on :8080\n", nil
+}
+
 // Finish runs a job: one whose image name starts with "ok" succeeds.
 func (b *box) Finish(_ context.Context, _, _, _, image string, _ hosts.Container) error {
 	b.mu.Lock()
@@ -477,13 +487,28 @@ func TestDockerRefusesValuesThatCouldBeReadAsOptions(t *testing.T) {
 	}
 }
 
-func TestAFailedJobIsReportedByItsLastLine(t *testing.T) {
-	said := ending("skip 001_workspaces\nskip 002_labs\nmigrate failed: apply 006: duplicate key\n")
-	if said != "migrate failed: apply 006: duplicate key" {
-		t.Fatalf("ending = %q, want the line that says why", said)
+func TestWhatAProgramPrintedIsReportedByTheLineThatSaysWhy(t *testing.T) {
+	for printed, want := range map[string]string{
+		// A job's progress, then why it stopped.
+		"skip 001_workspaces\nskip 002_labs\nmigrate failed: apply 006: duplicate key\n": "migrate failed: apply 006: duplicate key",
+		// Go says why first, above the goroutines.
+		`{"message":"starting"}` + "\npanic: environment variable \"CART_ADDR\" not set\n\ngoroutine 1 [running]:\nmain.mustMapEnv(...)\n\t/src/main.go:220 +0x84\nexit status 2\n": `panic: environment variable "CART_ADDR" not set`,
+		// Python says it last, under its traceback.
+		"Traceback (most recent call last):\n  File \"/app/server.py\", line 9, in <module>\n    port = os.environ[\"PORT\"]\nKeyError: 'PORT'\n": "KeyError: 'PORT'",
+		// Node, above where it happened.
+		"node:internal/modules/cjs/loader:1228\nError: Cannot find module 'express'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)\n": "Error: Cannot find module 'express'",
+		// Java's last cause is the one to fix.
+		"Exception in thread \"main\" java.lang.IllegalStateException: startup\n\tat App.main(App.java:3)\nCaused by: java.net.ConnectException: Connection refused\n\t... 1 more\n": "Caused by: java.net.ConnectException: Connection refused",
+		// Nothing says what went wrong: the last thing it said.
+		"listening on :8080\nwaiting for the database\n": "waiting for the database",
+		"\n\n": "",
+	} {
+		if said := cause(printed); said != want {
+			t.Errorf("from %q, cause = %q, want %q", printed, said, want)
+		}
 	}
-	if long := ending(strings.Repeat("x", 2*maxDetail)); len(long) > maxDetail+4 {
-		t.Fatalf("ending kept %d characters, want it cut near %d", len(long), maxDetail)
+	if long := cause(strings.Repeat("x", 2*maxDetail)); len(long) > maxDetail+4 {
+		t.Fatalf("cause kept %d characters, want it cut near %d", len(long), maxDetail)
 	}
 }
 
@@ -542,8 +567,8 @@ func TestAFirstVersionThatFailsIsStoppedAndNeverComesBack(t *testing.T) {
 	first := driver.Split{Stable: bad}
 
 	var rejected *driver.Rejected
-	if err := s.settle(first); !errors.As(err, &rejected) {
-		t.Fatalf("err = %v, want the first version rejected", err)
+	if err := s.settle(first); !errors.As(err, &rejected) || !strings.HasSuffix(rejected.Detail, `It last printed: panic: environment variable "CART_ADDR" not set`) {
+		t.Fatalf("err = %v, want the first version rejected with why it crashed", err)
 	}
 	// The release gives up on it: nothing should run.
 	if err := s.settle(driver.Split{}); err != nil {

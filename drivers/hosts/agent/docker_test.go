@@ -21,7 +21,9 @@ func fakeDocker(t *testing.T, present bool) (calls func() []string) {
 	if present {
 		inspect = `echo running`
 	}
-	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1\" in\n  inspect) " + inspect + ";;\n  wait) echo 0;;\nesac\n"
+	// A program that fails to connect prints the address it was given.
+	leak := `echo "panic: dial postgres://shop:s3cret-value@db/shop: connection refused"`
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1\" in\n  inspect) " + inspect + ";;\n  wait) echo 0;;\n  logs) " + leak + ";;\n  run) if [ -n \"$FAIL_JOB\" ]; then " + leak + "; exit 1; fi;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -81,5 +83,33 @@ func TestAJobOfTheServicesOwnImageRunsWithItsCommand(t *testing.T) {
 	}
 	if run := calls()[len(calls())-1]; !strings.HasSuffix(run, jobImage+" api migrate") {
 		t.Fatalf("the job ran as %q, want its image started with its command", run)
+	}
+}
+
+func TestWhatAContainerPrintedIsReportedWithoutItsSecrets(t *testing.T) {
+	fakeDocker(t, false)
+	keep := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(keep, "7"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keep, "7", "db-password"), []byte("s3cret-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := Docker{Secrets: keep}
+	how := hosts.Container{Owner: "7", Secrets: []hosts.Secret{{Name: "DATABASE_URL", Key: "db-password", Form: "postgres://shop:{secret}@db/shop"}}}
+	said, err := d.Said(context.Background(), "shop", how)
+	if err != nil || strings.Contains(said, "s3cret-value") || !strings.Contains(said, "postgres://shop:[secret db-password]@db") {
+		t.Fatalf("it said %q, %v; want what the container printed with its secret hidden", said, err)
+	}
+	t.Setenv("FAIL_JOB", "1")
+	if err := d.Finish(context.Background(), "r-0001/staging/0", "shop", "migrate", jobImage, how); err == nil || strings.Contains(err.Error(), "s3cret-value") || !strings.Contains(err.Error(), "[secret db-password]") {
+		t.Fatalf("the job failed with %v, want what it printed with its secret hidden", err)
+	}
+}
+
+func TestOnlyASecretLongEnoughToBeToldFromTextIsHidden(t *testing.T) {
+	got := hidden("port 80 refused; token abcdef123 rejected", map[string]string{"port": "80", "token": "abcdef123"})
+	if got != "port 80 refused; token [secret token] rejected" {
+		t.Fatalf("hidden = %q, want the token hidden and an ordinary short word left", got)
 	}
 }

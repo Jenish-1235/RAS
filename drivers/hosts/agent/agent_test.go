@@ -316,7 +316,7 @@ func (b *box) Remove(context.Context, string) error {
 }
 
 // Said is what the running container printed: a broken one crashed.
-func (b *box) Said(context.Context, string) (string, error) {
+func (b *box) Said(context.Context, string, hosts.Container) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if strings.Contains(b.running, "broken") {

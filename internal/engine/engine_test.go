@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -106,6 +107,23 @@ func (w *world) release(id string) engine.ReleaseView {
 func (w *world) live() []string {
 	view, _ := w.engine.Snapshot(you, w.now, nil)
 	return view.Services[0].Live
+}
+
+// A RAS that has released nothing yet still sends its lists as lists: the
+// screen can't draw null.
+func TestFreshViewSendsEmptyLists(t *testing.T) {
+	w := newWorld(t)
+	view, err := w.engine.Snapshot(you, w.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"releases":[]`) {
+		t.Fatalf("lists went out as null: %s", b)
+	}
 }
 
 func prodLinks() driver.Workload { return driver.Workload{Target: "production", Service: "links"} }

@@ -109,7 +109,10 @@ func (e *Engine) Snapshot(actor policy.Actor, now time.Time, at *time.Time) (Vie
 		s, now = past, *at
 	}
 
-	v := View{At: now, Past: at != nil, Me: actor, Names: e.names, Actors: e.cfg.Actors, Events: len(events), Acted: maps.Clone(s.acted), Denied: maps.Clone(s.denied)}
+	// The lists start empty, not nil, so a RAS with nothing yet sends []:
+	// the screen reads them as lists and can't draw null.
+	v := View{At: now, Past: at != nil, Me: actor, Names: e.names, Actors: e.cfg.Actors, Events: len(events), Acted: maps.Clone(s.acted), Denied: maps.Clone(s.denied),
+		Services: []ServiceView{}, Releases: []ReleaseView{}, Agents: []AgentView{}}
 	if len(e.events) > 0 {
 		v.First = e.events[0].At
 	}

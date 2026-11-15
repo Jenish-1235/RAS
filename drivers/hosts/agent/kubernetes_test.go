@@ -41,11 +41,16 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.stated[r.Method+" "+path] = body
 		answer(map[string]any{})
 	case strings.Contains(path, "/networkpolicies/"):
-		if stated := c.stated["PATCH "+path]; stated != nil {
-			answer(stated)
-		} else {
-			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+		// As the agent's role says: it may change a policy, not read one.
+		http.Error(w, `{"message":"forbidden"}`, http.StatusForbidden)
+	case strings.HasSuffix(path, "/services") && r.URL.Query().Get("fieldSelector") != "":
+		name := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name=")
+		at := strings.TrimSuffix(path, "/services") + "/services/" + name
+		items := []any{}
+		if c.stated["PATCH "+at] != nil && !slices.Contains(c.deleted, at) {
+			items = append(items, map[string]any{"metadata": map[string]any{"name": name}})
 		}
+		answer(map[string]any{"items": items})
 	case strings.HasSuffix(path, "/secrets/ras-secrets") && c.crashes != "":
 		answer(map[string]any{"data": map[string]string{"db-password": base64.StdEncoding.EncodeToString([]byte("hunter2-very-secret"))}})
 	case strings.HasSuffix(path, "/secrets/ras-secrets"), strings.HasSuffix(path, "/secrets/ras-agent"):
@@ -154,10 +159,13 @@ func TestOnAClusterAServiceIsADeploymentAndAServiceInItsOwnersNamespace(t *testi
 	if alias, _ := json.Marshal(fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"]); !strings.Contains(string(alias), `{"name":"c8080","port":8080,"targetPort":8080}`) {
 		t.Errorf("the name its neighbours use was stated as %s, want the container's own port under it", alias)
 	}
-	// A service that isn't the way in from outside closes any it had.
-	removed := slices.DeleteFunc(slices.Clone(fake.deleted), func(path string) bool { return strings.HasSuffix(path, "/shop-public") })
-	if fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"] == nil || len(removed) != 1 || !strings.HasSuffix(removed[0], "/services/old-name") {
+	// A service that isn't the way in from outside, and never was, is left
+	// without one: nothing is made for it and nothing taken away.
+	if fake.stated["PATCH /api/v1/namespaces/ras-7/services/web"] == nil || len(fake.deleted) != 1 || !strings.HasSuffix(fake.deleted[0], "/services/old-name") {
 		t.Errorf("stated %d objects and took away %v, want the name its neighbours use added and the one it lost removed", len(fake.stated), fake.deleted)
+	}
+	if fake.stated["PATCH /apis/networking.k8s.io/v1/namespaces/ras-7/networkpolicies/shop-public"] != nil {
+		t.Errorf("made a way-in policy for a service that isn't the way in")
 	}
 
 	version, revision, err := k.Running(ctx, "shop")

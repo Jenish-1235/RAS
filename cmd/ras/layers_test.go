@@ -73,7 +73,9 @@ func violations(t *testing.T, fsys fs.FS) []string {
 			return err
 		}
 		if d.IsDir() {
-			if skip := d.Name(); name != "." && (strings.HasPrefix(skip, ".") || skip == "web" || skip == "node_modules" || skip == "testdata") {
+			// web/ at the root is the screen's TypeScript; a Go package named
+			// web anywhere else is checked like any other.
+			if skip := d.Name(); name == "web" || (name != "." && (strings.HasPrefix(skip, ".") || skip == "node_modules" || skip == "testdata")) {
 				return fs.SkipDir
 			}
 			return nil
@@ -224,6 +226,8 @@ func TestLayerBreaksAreFound(t *testing.T) {
 			`package cloudflare; import "os"; var _ = os.Getenv("X")`, "os.Getenv"},
 		{"a new folder has no layer", "internal/cache/x.go",
 			`package cache`, "has no layer"},
+		{"a package named web is still checked", "internal/web/x.go",
+			`package web`, "has no layer"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

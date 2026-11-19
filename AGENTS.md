@@ -54,7 +54,7 @@ Imports point one way: surfaces → core ← adapters. `cmd/ras` wires them toge
 - **The core decides. Surfaces translate.** Rules live in the core. A surface decodes input, calls the core and maps the result. The API, MCP and CLI never hold business rules, so the surfaces can't disagree.
 - **Agents get no special path.** An agent's action goes through the same API, the same policy check and the same ledger as a person's.
 - **Adapters implement ports.** A driver moves traffic on one target. It knows nothing about waves, gates or other targets.
-- **Clock, randomness and environment are injected.** Only `internal/config` reads the environment. Only `cmd/ras` and adapters read wall time. Lint enforces both.
+- **Clock, randomness and environment are injected.** Only `internal/config` reads the environment. Only `cmd/ras` and adapters read wall time. `cmd/ras/layers_test.go` enforces both, and the import table above.
 
 ## Security
 
@@ -67,7 +67,7 @@ RAS holds credentials that can change production. Treat every rule here as a har
 - **Every outbound call and every server has a timeout.**
 - **Never build a shell command from input.** If a driver must run a binary, use `exec.CommandContext` with a fixed binary and an argument slice. Never use `sh -c`.
 - **Use the standard library for crypto.** Never write your own.
-- **Ask before adding any dependency.** Pin it, and prefer the standard library. `govulncheck` runs in CI.
+- **Ask before adding any dependency.** Pin it, and prefer the standard library. `govulncheck` runs in CI (`make vuln`).
 
 ## Where things go
 

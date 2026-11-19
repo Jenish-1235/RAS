@@ -1,6 +1,6 @@
 # RAS: the commands a change has to pass before it is handed off.
 
-.PHONY: ui test lint build cli
+.PHONY: ui test lint vuln build cli
 
 test:
 	go test -race -count=1 ./...
@@ -8,6 +8,11 @@ test:
 lint:
 	@test -z "$$(gofmt -l .)" || (echo "gofmt needed on:"; gofmt -l .; exit 1)
 	go vet ./...
+
+# Known vulnerabilities in code RAS actually calls. Pinned: AGENTS.md asks
+# that every tool be.
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
 build:
 	go build -o ras ./cmd/ras

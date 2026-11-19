@@ -3,14 +3,19 @@
 # needed. The first run makes a token for you; delete examples/demo/*.local
 # and examples/demo/ledger.jsonl to start again from nothing.
 set -eu
+cd "$(dirname "$0")/../.."
+umask 077 # the token and its hash are for this user only
 listen=${1:-127.0.0.1:7300}
 demo=examples/demo
 if [ ! -f "$demo/token.local" ]; then
-	./ras token >"$demo/token.out.local"
-	token=$(awk '/^  ras_/ { print $1; exit }' "$demo/token.out.local")
-	hash=$(tail -n 1 "$demo/token.out.local" | tr -d ' ')
-	rm "$demo/token.out.local"
-	umask 077
+	made=$(./ras token)
+	token=$(printf '%s\n' "$made" | awk '/^  ras_/ { print $1; exit }')
+	hash=$(printf '%s\n' "$made" | tail -n 1 | tr -d ' ')
+	if [ -z "$token" ] || [ ${#hash} -ne 64 ]; then
+		echo "run.sh: couldn't read a token and its hash from 'ras token'; it printed:" >&2
+		printf '%s\n' "$made" | sed 's/ras_[0-9a-f]*/ras_…/' >&2
+		exit 1
+	fi
 	printf '%s\n' "$token" >"$demo/token.local"
 	printf '%s\n' "$hash" >"$demo/hash.local"
 	echo "Your demo token, also in $demo/token.local: $token"

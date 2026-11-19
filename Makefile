@@ -1,6 +1,6 @@
 # RAS: the commands a change has to pass before it is handed off.
 
-.PHONY: ui test lint build cli
+.PHONY: ui test lint build cli demo
 
 test:
 	go test -race -count=1 ./...
@@ -11,6 +11,12 @@ lint:
 
 build:
 	go build -o ras ./cmd/ras
+
+# RAS on a simulator, to watch a release go out and come back: see
+# examples/demo/README.md. LISTEN=0.0.0.0:7300 to reach it from elsewhere.
+LISTEN ?= 127.0.0.1:7300
+demo: build
+	./examples/demo/run.sh $(LISTEN)
 
 # The command line for the machines that run it: pipelines and hosts fetch
 # one of these from a running RAS at /cli/.

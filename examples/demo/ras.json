@@ -1,0 +1,12 @@
+{
+  "listen": "LISTEN",
+  "ledger": "examples/demo/ledger.jsonl",
+  "targets": [{ "name": "simulator", "kind": "simulator", "requestsPerSecond": 100 }],
+  "services": [
+    { "name": "steady", "path": [{ "name": "production", "target": "simulator", "minRequests": 10,
+      "steps": [{ "weight": 10, "holdSeconds": 20 }, { "weight": 50, "holdSeconds": 20 }, { "weight": 100, "holdSeconds": 20 }] }] },
+    { "name": "flaky", "path": [{ "name": "production", "target": "simulator", "minRequests": 10,
+      "steps": [{ "weight": 10, "holdSeconds": 20 }, { "weight": 50, "holdSeconds": 20 }, { "weight": 100, "holdSeconds": 20 }] }] }
+  ],
+  "actors": [{ "id": "you", "name": "You", "kind": "person", "tokenSha256": "HASH" }]
+}

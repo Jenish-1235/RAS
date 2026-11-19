@@ -18,6 +18,10 @@ go run ./cmd/ras plan -dir /path/to/a/repository
 
 RAS reads the repository and shows the `ras.yaml` it would write for each service: what it is built from, what is checked first, where it listens, and what runs before its traffic. Beside each file it says why each line is what it is, and what it couldn't tell. It needs no settings, no token and no running RAS, and it changes nothing. `-write` puts the files in the checkout for you to review and commit.
 
+## Watch it work
+
+`make demo` runs RAS against a simulator, with nothing to set up: release a healthy version and a broken one, and watch one go out and the other come back by itself. `examples/demo/README.md` has the four commands.
+
 ## What it does
 
 | | |

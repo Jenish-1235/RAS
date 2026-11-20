@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,10 +29,10 @@ func pretendMachine(t *testing.T) (setup, *[]string) {
 		t.Fatal(err)
 	}
 	started := &[]string{}
-	return setup{root: root, program: program, systemctl: func(_ context.Context, args ...string) error {
+	return setup{root: root, program: program, name: "ras-1", systemctl: func(_ context.Context, args ...string) error {
 		*started = append(*started, strings.Join(args, " "))
 		return nil
-	}}, started
+	}, tailscale: func(context.Context, ...string) ([]byte, error) { return nil, exec.ErrNotFound }}, started
 }
 
 func read(t *testing.T, machine setup, name string) (string, os.FileMode) {

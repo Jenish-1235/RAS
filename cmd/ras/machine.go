@@ -9,7 +9,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +29,12 @@ import (
 type setup struct {
 	root      string // "/" on a real machine
 	program   string // the ras program its services run: this one
+	name      string // the machine's own name
 	systemctl func(ctx context.Context, args ...string) error
+	tailscale func(ctx context.Context, args ...string) ([]byte, error)
+	web       *http.Client // for asking GitLab and RAS's own address whether they answer
+	lookup    func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	patience  time.Duration // how long to wait for RAS to answer at its address
 }
 
 // thisMachine is the machine the command runs on. Setting it up writes to
@@ -40,14 +47,27 @@ func thisMachine() (setup, error) {
 	if err != nil {
 		return setup{}, fmt.Errorf("find the ras program: %w", err)
 	}
-	return setup{root: "/", program: program, systemctl: func(ctx context.Context, args ...string) error {
+	name, err := os.Hostname()
+	if err != nil {
+		name = "this machine"
+	}
+	return setup{root: "/", program: program, name: name, systemctl: func(ctx context.Context, args ...string) error {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		if out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 		}
 		return nil
-	}}, nil
+	}, tailscale: func(ctx context.Context, args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "tailscale", args...).Output()
+		var failed *exec.ExitError
+		if errors.As(err, &failed) {
+			return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(failed.Stderr)))
+		}
+		return out, err
+	}, web: &http.Client{Timeout: checkTimeout}, lookup: net.DefaultResolver.LookupNetIP, patience: time.Minute}, nil
 }
 
 // write puts a file on the machine, making the folders above it.
@@ -189,7 +209,24 @@ func runInit(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// With no address and a person at the terminal, init asks; with flags,
+	// it asks nothing, for scripts and agents.
+	if in, person := terminal(); *address == "" && person {
+		a, err := machine.interview(ctx, in, out)
+		if err != nil {
+			return err
+		}
+		*address, *gitlab, *stages, *name = a.address, a.gitlab, strings.Join(a.stages, ","), a.name
+	}
 	return initServer(ctx, machine, *address, *gitlab, strings.Split(*stages, ","), *name, *tokenFile, out)
+}
+
+// setUpBefore refuses a machine RAS was set up on before.
+func (s setup) setUpBefore() error {
+	if _, err := os.Stat(filepath.Join(s.root, "etc/ras/ras.json")); err == nil {
+		return errors.New("this machine already has /etc/ras/ras.json, so RAS was set up here before; nothing was changed. `ras check` shows what it still needs")
+	}
+	return nil
 }
 
 func initServer(ctx context.Context, machine setup, address, gitlab string, stages []string, name, tokenFile string, out io.Writer) error {
@@ -205,8 +242,8 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 			return fmt.Errorf("-gitlab is your GitLab's address, such as https://gitlab.example.com: %w", err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(machine.root, "etc/ras/ras.json")); err == nil {
-		return errors.New("this machine already has /etc/ras/ras.json, so RAS was set up here before; nothing was changed")
+	if err := machine.setUpBefore(); err != nil {
+		return err
 	}
 	if tokenFile != "" {
 		if !filepath.IsAbs(tokenFile) {
@@ -275,7 +312,13 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 		return err
 	}
 
-	fmt.Fprintf(out, "RAS is running on this machine and listens on 127.0.0.1:7300.\n\n")
+	fmt.Fprintf(out, "RAS is running on this machine and listens on 127.0.0.1:7300.\n")
+	host := hostOf(address)
+	https := fmt.Sprintf("Put it behind TLS at %s. With Caddy that is one block: %s { reverse_proxy 127.0.0.1:7300 }", address, host)
+	if self := machine.tailnet(ctx); self.name != "" && host == self.name {
+		https = machine.serveTailnet(ctx, self, address, out)
+	}
+	fmt.Fprintln(out)
 	held := "the token above"
 	if tokenFile != "" {
 		held = "the token in " + tokenFile
@@ -283,11 +326,23 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 	} else {
 		fmt.Fprintf(out, "Your token, shown this once. RAS keeps only its hash:\n  %s\n\n", token)
 	}
+	if https == "" {
+		fmt.Fprintf(out, "Open %s and paste %s to see RAS.\n\n", address, held)
+	}
+	steps := []string{
+		fmt.Sprintf("On your own machine: export RAS_URL=%s RAS_TOKEN=<%s>", address, held),
+		fmt.Sprintf("Add each machine: ras host add -target %s   (it prints one line to run on the machine)", stages[0]),
+		"In a checkout of each repository: ras attach",
+		"Whenever you want to know what RAS still needs: ras check",
+	}
+	if https != "" {
+		steps = append([]string{https}, steps...)
+	}
 	fmt.Fprintf(out, "Next:\n")
-	fmt.Fprintf(out, "  1. Put it behind TLS at %s. With Caddy that is one block: %s { reverse_proxy 127.0.0.1:7300 }\n", address, strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://"))
-	fmt.Fprintf(out, "  2. On your own machine: export RAS_URL=%s RAS_TOKEN=<%s>\n", address, held)
-	fmt.Fprintf(out, "  3. Add each machine: ras host add -target %s   (it prints one line to run on the machine)\n", stages[0])
-	fmt.Fprintf(out, "  4. In a checkout of each repository: ras attach\n\n")
+	for i, step := range steps {
+		fmt.Fprintf(out, "  %d. %s\n", i+1, step)
+	}
+	fmt.Fprintln(out)
 	fmt.Fprintf(out, "The settings are in /etc/ras/ras.json. This machine's kind of ras program is offered to machines and pipelines; put the other kind beside it in /var/lib/ras-server/cli if yours differ.\n")
 	return nil
 }

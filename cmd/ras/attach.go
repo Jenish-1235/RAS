@@ -198,17 +198,18 @@ func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Pro
 	return nil
 }
 
-// settle asks a person at the terminal each question RAS knows the answers
-// to, once even when several drafts share it, and writes each answer into
-// the drafts. Enter leaves a question for the merge request. It returns
-// each question with the answer given. Nothing has been sent when it
-// returns, so a person who stops partway changes nothing anywhere.
+// settle asks a person at the terminal each question RAS can take an
+// answer to there and then (one of its choices, or a value such as a
+// path), once even when several drafts share it, and writes each answer
+// into the drafts. Enter leaves a question for the merge request. It
+// returns each question with the answer given. Nothing has been sent when
+// it returns, so a person who stops partway changes nothing anywhere.
 func settle(drafts []plan.Draft, in io.Reader, out io.Writer) ([]string, error) {
 	var questions []plan.Question
 	seen := map[string]bool{}
 	for _, d := range drafts {
 		for _, q := range d.Asks {
-			if len(q.Choices) > 0 && !seen[q.Text] {
+			if (len(q.Choices) > 0 || q.TakesValue()) && !seen[q.Text] {
 				seen[q.Text] = true
 				questions = append(questions, q)
 			}
@@ -217,54 +218,67 @@ func settle(drafts []plan.Draft, in io.Reader, out io.Writer) ([]string, error) 
 	if len(questions) == 0 {
 		return nil, nil
 	}
+	// What a person picks from comes before what they type: which service
+	// is the way in matters more than its health page.
+	slices.SortStableFunc(questions, func(a, b plan.Question) int { return cmp.Compare(len(b.Choices), len(a.Choices)) })
 	fmt.Fprintf(out, "RAS has %s it can ask you now. Press Enter on any to leave it for your team in the merge request.\n", count(len(questions), "question"))
 	lines := bufio.NewScanner(in)
 	var answered []string
 	for _, q := range questions {
-		c, err := choose(q, lines, out)
-		if err != nil || c == nil {
-			if err != nil {
-				return nil, err
-			}
+		given, err := reply(q, drafts, lines, out)
+		if err != nil {
+			return nil, err
+		}
+		if given == "" {
 			continue
 		}
-		c.Apply(drafts)
 		for i := range drafts {
 			drafts[i].Asks = slices.DeleteFunc(drafts[i].Asks, func(asked plan.Question) bool { return asked.Text == q.Text })
 		}
-		answered = append(answered, fmt.Sprintf("%s **%s**", q.Text, c.Answer))
+		answered = append(answered, fmt.Sprintf("%s **%s**", q.Text, given))
 	}
 	fmt.Fprintln(out)
 	return answered, nil
 }
 
-// choose asks one question and returns the choice a person made, or nil
-// when they left it for the team. An answer that isn't one of the choices
-// is asked again once, then left.
-func choose(q plan.Question, lines *bufio.Scanner, out io.Writer) (*plan.Choice, error) {
+// reply asks one question, writes a person's answer into the drafts and
+// returns it, or "" when they left it for the team. An answer that can't
+// be taken is asked again once, then left.
+func reply(q plan.Question, drafts []plan.Draft, lines *bufio.Scanner, out io.Writer) (string, error) {
 	fmt.Fprintf(out, "\n%s\n", q.Text)
-	for i, c := range q.Choices {
-		fmt.Fprintf(out, "  %d. %s\n", i+1, c.Answer)
+	prompt := "Type it, or Enter to leave it: "
+	if !q.TakesValue() {
+		for i, c := range q.Choices {
+			fmt.Fprintf(out, "  %d. %s\n", i+1, c.Answer)
+		}
+		prompt = fmt.Sprintf("Answer 1-%d, or Enter to leave it: ", len(q.Choices))
 	}
 	for range 2 {
-		fmt.Fprintf(out, "Answer 1-%d, or Enter to leave it: ", len(q.Choices))
+		fmt.Fprint(out, prompt)
 		if !lines.Scan() {
 			if err := lines.Err(); err != nil {
-				return nil, err
+				return "", err
 			}
-			return nil, errStopped
+			return "", errStopped
 		}
 		given := strings.TrimSpace(lines.Text())
-		if given == "" {
-			return nil, nil
-		}
-		if n, err := strconv.Atoi(given); err == nil && n >= 1 && n <= len(q.Choices) {
-			return &q.Choices[n-1], nil
+		switch n, err := strconv.Atoi(given); {
+		case given == "":
+			return "", nil
+		case q.TakesValue():
+			if err := q.Give(drafts, given); err != nil {
+				fmt.Fprintf(out, "%v.\n", err)
+				continue
+			}
+			return given, nil
+		case err == nil && n >= 1 && n <= len(q.Choices):
+			q.Choices[n-1].Apply(drafts)
+			return q.Choices[n-1].Answer, nil
 		}
 		fmt.Fprintf(out, "%q isn't one of the answers.\n", given)
 	}
 	fmt.Fprintln(out, "Left for your team.")
-	return nil, nil
+	return "", nil
 }
 
 // list writes a titled list in Markdown, or nothing when it is empty.

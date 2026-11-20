@@ -22,6 +22,8 @@ type Draft struct {
 	Manifest manifest.Manifest // what RAS made of the code
 	Guessed  []string          // why each part of it is what it is
 	Asks     []Question        // what a person has to answer before it can be followed
+
+	offered string // a port it is published on to anyone, other than 80: it may be the way in
 }
 
 // A Question is something RAS couldn't tell from the repository. Text is
@@ -32,6 +34,42 @@ type Draft struct {
 type Question struct {
 	Text    string
 	Choices []Choice
+
+	set func(drafts []Draft, given string) error // for a question answered with a value, such as a path
+}
+
+// TakesValue reports whether the question is answered with a value a
+// person types, such as a path, rather than one of its choices.
+func (q Question) TakesValue() bool { return q.set != nil }
+
+// Give writes a value a person typed into the drafts it concerns, or says
+// why it can't be the answer.
+func (q Question) Give(drafts []Draft, given string) error { return q.set(drafts, given) }
+
+// on is what an answer does to one service's draft, found by name.
+func on(service string, change func(d *Draft)) func([]Draft) {
+	return func(drafts []Draft) {
+		for i := range drafts {
+			if drafts[i].Manifest.Service == service {
+				change(&drafts[i])
+			}
+		}
+	}
+}
+
+// healthQuestion asks for the page that answers when a service works.
+// Without one RAS can only check that its port is open.
+func healthQuestion(service, said string) Question {
+	return Question{
+		Text: "listens.health: " + said + " RAS only checks that the port of " + service + " is open, which an app that is broken or waiting to be set up also passes. Give the path of a page that answers when it works, such as /health.",
+		set: func(drafts []Draft, given string) error {
+			if !strings.HasPrefix(given, "/") || strings.ContainsAny(given, " \t\n") || len(given) > 200 {
+				return fmt.Errorf("%q isn't a path; it starts with / and has no spaces, such as /health", given)
+			}
+			on(service, func(d *Draft) { d.Manifest.Listens.Health = given })(drafts)
+			return nil
+		},
+	}
 }
 
 // A Choice is one answer to a Question.
@@ -82,31 +120,41 @@ func Drafts(repo fs.FS, name string) (drafts []Draft, notes []string) {
 }
 
 // oneWayIn keeps the way in from outside to one service: a stage has one.
-// When the repository makes several of its services one, which it is is a
-// person's call, so none is drafted as it and each asks.
+// One service the repository makes the way in on port 80 is drafted as it.
+// Anything else is a person's call, so none is drafted as it and each asks:
+// one service published on another port asks whether it is the way in, and
+// several ask which one is.
 func oneWayIn(drafts []Draft) []Draft {
-	var public []string
+	var candidates []string
+	public := false
 	for _, d := range drafts {
-		if d.Manifest.Listens.Public {
-			public = append(public, d.Manifest.Service)
+		if d.Manifest.Listens.Public || d.offered != "" {
+			candidates = append(candidates, d.Manifest.Service)
+			public = public || d.Manifest.Listens.Public
 		}
 	}
-	if len(public) < 2 {
+	var q Question
+	switch {
+	case len(candidates) == 0 || len(candidates) == 1 && public:
 		return drafts
+	case len(candidates) == 1:
+		var port string
+		for _, d := range drafts {
+			port = max(port, d.offered)
+		}
+		q = Question{Text: fmt.Sprintf("listens.public: %s is published on port %s of the machine. If it is what people open from outside, say public: true: it becomes each stage's way in, on port 80 of each machine.", candidates[0], port), Choices: []Choice{
+			{Answer: "yes, people open it", apply: on(candidates[0], func(d *Draft) { d.Manifest.Listens.Public = true })},
+			{Answer: "no, only other services call it", apply: func([]Draft) {}},
+		}}
+	default:
+		q = Question{Text: fmt.Sprintf("listens.public: %s are each reached from outside, and a stage has one way in. Say public: true on the one people open.", strings.Join(candidates, ", "))}
+		for _, name := range candidates {
+			q.Choices = append(q.Choices, Choice{Answer: name, apply: on(name, func(d *Draft) { d.Manifest.Listens.Public = true })})
+		}
+		q.Choices = append(q.Choices, Choice{Answer: "none of them", apply: func([]Draft) {}})
 	}
-	q := Question{Text: fmt.Sprintf("listens.public: %s are each reached from outside, and a stage has one way in. Say public: true on the one people open.", strings.Join(public, ", "))}
-	for _, name := range public {
-		q.Choices = append(q.Choices, Choice{Answer: name, apply: func(drafts []Draft) {
-			for i := range drafts {
-				if drafts[i].Manifest.Service == name {
-					drafts[i].Manifest.Listens.Public = true
-				}
-			}
-		}})
-	}
-	q.Choices = append(q.Choices, Choice{Answer: "none of them", apply: func([]Draft) {}})
 	for i := range drafts {
-		if d := &drafts[i]; d.Manifest.Listens.Public {
+		if d := &drafts[i]; d.Manifest.Listens.Public || d.offered != "" {
 			d.Manifest.Listens.Public = false
 			d.Guessed = without(d.Guessed, "listens.public")
 			d.Asks = append(d.Asks, q)
@@ -158,6 +206,7 @@ func draft(s Service) Draft {
 		d.ask(fmt.Sprintf("listens.port: %s exposes no port. Say which port the service answers on inside its container, or leave listens out if nothing calls it.", build.Dockerfile))
 	} else {
 		d.Guessed = append(d.Guessed, fmt.Sprintf("listens.port: %s exposes %d", build.Dockerfile, build.Port))
+		d.Asks = append(d.Asks, healthQuestion(s.Name, "nothing in the repository says which page answers when it works, so"))
 	}
 	for _, part := range build.Parts {
 		job := manifest.Job{Dockerfile: part.Dockerfile}

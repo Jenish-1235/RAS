@@ -22,10 +22,11 @@ import (
 const usage = `ras: release any system
 
 Set it up
-  ras init -url URL [-gitlab URL] [-stages staging,production] [-name NAME] [-token-file PATH]
+  ras init [-url URL -gitlab URL -stages staging,production -name NAME] [-token-file PATH]
                                 once, as root, on the machine that will be the RAS server: writes
-                                the settings, makes your token and starts the service; -token-file
-                                keeps the token in a root-only file instead of showing it
+                                the settings, makes your token, starts the service and puts it
+                                behind HTTPS; with no -url at a terminal it asks, line by line;
+                                -token-file keeps the token in a root-only file instead of showing it
   ras host add -target STAGE [-name NAME]
                                 prints one line to run on a machine, which makes it one RAS
                                 releases to (needs RAS_URL and RAS_TOKEN)

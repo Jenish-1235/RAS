@@ -770,6 +770,33 @@ func TestAFolderAPersonLeavesOutIsNotProposedAndWhatRASCantBuildIsSaid(t *testin
 	}
 }
 
+func TestAttachSaysWhichSecretsAPersonPutsOnTheMachinesAndWhere(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	// No value anywhere: a person puts it there. A secret the machine makes is never listed.
+	dir := checkout(t, hub, map[string]string{
+		"compose.yaml":   "services:\n  web:\n    build: ./web\n    environment:\n      PAYMENT_KEY: ${PAYMENT_KEY}\n",
+		"web/Dockerfile": "FROM scratch\n",
+	})
+	if _, err := say(t, "attach", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	where := "payment-key (for shop-web): on a machine, the file /etc/ras/secrets/5/payment-key"
+	if body := hub.request["description"].(string); !strings.Contains(body, "### Secrets a person puts on the machines") || !strings.Contains(body, where) {
+		t.Fatalf("the merge request says:\n%s\nwant the secret to place and where", body)
+	}
+
+	// Once the manifests are merged, attaching says it again.
+	reviewed := checkout(t, hub, map[string]string{
+		"web/ras.yaml":   "service: web\nbuild: {dockerfile: Dockerfile}\nsettings:\n  PAYMENT_KEY: {secret: payment-key}\n  TOKEN: {secret: token, generate: true}\n",
+		"web/Dockerfile": "FROM scratch\n",
+	})
+	said, err := say(t, "attach", "-dir", reviewed)
+	if err != nil || !strings.Contains(said, "payment-key (for web): on a machine, the file /etc/ras/secrets/5/payment-key") || strings.Contains(said, "secrets/5/token") {
+		t.Fatalf("it said:\n%s\n%v\nwant the secret to place listed, and none the machine makes", said, err)
+	}
+}
+
 func TestWaitingForAReleaseEndsWhenItWaitsForAPerson(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		waiting := engine.ReleaseView{Release: engine.Release{ID: "r-0007", Status: engine.Progressing},

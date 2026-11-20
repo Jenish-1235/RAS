@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -132,6 +133,16 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	for _, s := range reply.Services {
 		fmt.Fprintf(out, "  %-26s reached on port %d of each machine\n", s.Name, s.Port)
 	}
+	manifests := make([]manifest.Manifest, len(found))
+	for i, f := range found {
+		manifests[i] = f.Manifest
+	}
+	if secrets := placed(manifests, project.ID); len(secrets) > 0 {
+		fmt.Fprintf(out, "\nBefore its first release, put each of these on every machine of its stages; a release is refused where one is missing:\n")
+		for _, line := range secrets {
+			fmt.Fprintf(out, "  %s\n", line)
+		}
+	}
 
 	address := strings.TrimSuffix(settings.URL, "/") + "/forge/gitlab/pipeline.yml"
 	if err := projects.UsePipeline(ctx, project, address); err != nil {
@@ -180,6 +191,14 @@ func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Pro
 		}
 		fmt.Fprintf(&body, "\n### Answered when attaching\n")
 		list(&body, "What "+cmp.Or(view.Me.Name, "the person who attached")+" answered, already written into the files", answered)
+	}
+	manifests := make([]manifest.Manifest, len(drafts))
+	for i, d := range drafts {
+		manifests[i] = d.Manifest
+	}
+	if secrets := placed(manifests, project.ID); len(secrets) > 0 {
+		fmt.Fprintf(&body, "\n### Secrets a person puts on the machines\n")
+		list(&body, "Before the first release, put each on every machine of its stages; a release is refused where one is missing", secrets)
 	}
 	if len(read) > 0 {
 		fmt.Fprintf(&body, "\n### The repository\n")
@@ -295,6 +314,26 @@ func reply(q plan.Question, drafts []plan.Draft, lines *bufio.Scanner, out io.Wr
 	}
 	fmt.Fprintln(out, "Left for your team.")
 	return "", nil
+}
+
+// placed lists the secrets a person must put on the machines before a
+// service's first release, and where: those a machine doesn't make for
+// itself. A machine keeps each under the project's GitLab ID, so services
+// of one repository that name a secret share it.
+func placed(manifests []manifest.Manifest, project string) []string {
+	users := map[string][]string{}
+	for _, m := range manifests {
+		for _, key := range slices.Sorted(maps.Keys(m.Settings)) {
+			if s := m.Settings[key]; s.Secret != "" && !s.Generate && !slices.Contains(users[s.Secret], m.Service) {
+				users[s.Secret] = append(users[s.Secret], m.Service)
+			}
+		}
+	}
+	var lines []string
+	for _, secret := range slices.Sorted(maps.Keys(users)) {
+		lines = append(lines, fmt.Sprintf("%s (for %s): on a machine, the file /etc/ras/secrets/%s/%s, readable only by root; on a cluster, the key %s of the Secret ras-secrets in the namespace ras-%s", secret, strings.Join(users[secret], ", "), project, secret, secret, project))
+	}
+	return lines
 }
 
 // list writes a titled list in Markdown, or nothing when it is empty.

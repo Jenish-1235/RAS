@@ -468,7 +468,24 @@ func newLab(t *testing.T) *lab {
 	}))
 	t.Cleanup(f.Close)
 	t.Setenv("GITLAB_TOKEN", "a-person's-forge-token")
+	answering(t, "", false)
 	return f
+}
+
+// answering makes what a person types at the terminal typed, or says no
+// person is there.
+func answering(t *testing.T, typed string, person bool) {
+	t.Helper()
+	was := terminal
+	terminal = func() (io.Reader, bool) { return strings.NewReader(typed), person }
+	t.Cleanup(func() { terminal = was })
+}
+
+// twoWaysIn is a repository whose Compose file puts two services on port 80.
+var twoWaysIn = map[string]string{
+	"compose.yaml":     "services:\n  web:\n    build: ./web\n    ports: [\"80:8080\"]\n  admin:\n    build: ./admin\n    ports: [\"80:9000\"]\n",
+	"web/Dockerfile":   "FROM scratch\nEXPOSE 8080\n",
+	"admin/Dockerfile": "FROM scratch\nEXPOSE 9000\n",
 }
 
 // checkout is a checkout of lab/shop from the pretend GitLab, holding files.
@@ -661,6 +678,63 @@ func TestAttachSendsTheGitLabTokenOnlyToTheGitLabRASTrusts(t *testing.T) {
 	}
 	if len(reached) != 0 || len(server.attached) != 0 || hub.settings != nil {
 		t.Fatalf("the other host was sent %v and RAS attached %v, want nothing sent anywhere", reached, server.attached)
+	}
+}
+
+func TestAttachAsksAPersonAtTheTerminalAndWritesTheAnswerIn(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir := checkout(t, hub, twoWaysIn)
+	answering(t, "7\n2\n", true) // a slip, then web
+
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(said, "RAS has 1 question it can ask you now") || !strings.Contains(said, `"7" isn't one of the answers`) {
+		t.Fatalf("it said:\n%s\nwant the question asked once and the slip caught", said)
+	}
+	files := hub.commit["actions"].([]any)
+	for _, f := range files {
+		file := f.(map[string]any)
+		public := strings.Contains(file["content"].(string), "public: true")
+		if web := strings.HasPrefix(file["file_path"].(string), "web/"); public != web {
+			t.Errorf("%s says public %v, want only web the way in", file["file_path"], public)
+		}
+	}
+	body := hub.request["description"].(string)
+	if !strings.Contains(body, "### Answered when attaching") || !strings.Contains(body, "What platform/api pipeline answered") || !strings.Contains(body, "**shop-web**") {
+		t.Fatalf("the merge request says:\n%s\nwant the answer and who gave it", body)
+	}
+	if strings.Contains(body, "What a person has to decide before merging:\n- listens.public") {
+		t.Fatal("the merge request still asks what was answered")
+	}
+}
+
+func TestAPersonMayLeaveAQuestionForTheTeamOrStopBeforeAnythingIsSent(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir := checkout(t, hub, twoWaysIn)
+
+	// Stopping partway sends nothing anywhere.
+	answering(t, "", true)
+	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "nothing was sent anywhere") || hub.commit != nil || hub.request != nil {
+		t.Fatalf("got %v with commit %v, want nothing sent", err, hub.commit)
+	}
+	// Enter leaves it for the team.
+	answering(t, "\n", true)
+	if _, err := say(t, "attach", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	body := hub.request["description"].(string)
+	if strings.Contains(body, "Answered when attaching") || !strings.Contains(body, "listens.public: shop-admin, shop-web are each reached from outside") {
+		t.Fatalf("the merge request says:\n%s\nwant the question left for the team", body)
+	}
+	// Once one is open, nobody is asked again.
+	answering(t, "1\n", true)
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil || strings.Contains(said, "Answer 1-") || !strings.Contains(said, "already open") {
+		t.Fatalf("it said:\n%s\n%v\nwant no questions for a merge request already open", said, err)
 	}
 }
 

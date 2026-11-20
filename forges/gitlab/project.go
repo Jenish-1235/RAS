@@ -135,15 +135,8 @@ type Proposal struct {
 // request, that one is returned and nothing is changed: fresh is false.
 func (p Projects) Propose(ctx context.Context, project Project, proposal Proposal) (address string, fresh bool, err error) {
 	id := url.PathEscape(project.ID)
-	var open []struct {
-		Address string `json:"web_url"`
-	}
-	query := "/merge_requests?state=opened&source_branch=" + url.QueryEscape(proposal.Branch)
-	if err := p.call(ctx, http.MethodGet, id+query, nil, &open); err != nil {
-		return "", false, err
-	}
-	if len(open) > 0 {
-		return open[0].Address, false, nil
+	if open, err := p.Opened(ctx, project, proposal.Branch); err != nil || open != "" {
+		return open, false, err
 	}
 	type action struct {
 		Action  string `json:"action"`
@@ -166,6 +159,22 @@ func (p Projects) Propose(ctx context.Context, project Project, proposal Proposa
 		return "", false, fmt.Errorf("open the merge request for %s: %w", proposal.Branch, err)
 	}
 	return made.Address, true, nil
+}
+
+// Opened returns the address of the merge request open from branch, or ""
+// when there is none.
+func (p Projects) Opened(ctx context.Context, project Project, branch string) (string, error) {
+	var open []struct {
+		Address string `json:"web_url"`
+	}
+	query := "/merge_requests?state=opened&source_branch=" + url.QueryEscape(branch)
+	if err := p.call(ctx, http.MethodGet, url.PathEscape(project.ID)+query, nil, &open); err != nil {
+		return "", err
+	}
+	if len(open) == 0 {
+		return "", nil
+	}
+	return open[0].Address, nil
 }
 
 // call asks GitLab's API about one project and decodes the answer into out.

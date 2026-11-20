@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +26,17 @@ import (
 
 // proposed is the branch RAS puts drafted manifests on.
 const proposed = "ras/describe-services"
+
+// terminal is where a person answers RAS's questions, and whether a person
+// is there: only when standard input is a terminal. A pipeline or an agent
+// gets every question in the merge request instead.
+var terminal = func() (io.Reader, bool) {
+	info, err := os.Stdin.Stat()
+	return os.Stdin, err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// errStopped is a person stopping partway through RAS's questions.
+var errStopped = errors.New("you stopped before the last question, so nothing was sent anywhere: no branch and no merge request")
 
 // runAttach is `ras attach`: put a repository under RAS in one step. It
 // tells RAS which services the checkout's manifests describe and makes the
@@ -77,7 +92,7 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	case len(found) == 0 && len(drafts) == 0:
 		return fmt.Errorf("RAS found no service in %s: no %s and no Dockerfile", project.Path, manifest.File)
 	case len(found) == 0 || (*draft && len(drafts) > 0):
-		if err := request(ctx, out, projects, project, drafts, read); err != nil {
+		if err := request(ctx, out, client{settings, out}, projects, project, drafts, read); err != nil {
 			return err
 		}
 	case len(drafts) > 0:
@@ -120,13 +135,36 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 
 // request opens the merge request that gives each drafted service its
 // manifest, and says where it is and what in it is still to be decided.
-// What RAS read of the repository as a whole comes first: it belongs to
-// no one service.
-func request(ctx context.Context, out io.Writer, projects gitlab.Projects, project gitlab.Project, drafts []plan.Draft, read []string) error {
+// A person at a terminal is first asked what RAS knows the answers to, and
+// their answers are in it with their name. What RAS read of the repository
+// as a whole comes first: it belongs to no one service.
+func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Projects, project gitlab.Project, drafts []plan.Draft, read []string) error {
+	open, err := projects.Opened(ctx, project, proposed)
+	if err != nil {
+		return err
+	}
+	if open != "" {
+		fmt.Fprintf(out, "A merge request with the manifests RAS drafted is already open:\n  %s\n", open)
+		return nil
+	}
+	var answered []string
+	if in, person := terminal(); person {
+		if answered, err = settle(drafts, in, out); err != nil {
+			return err
+		}
+	}
 	proposal := gitlab.Proposal{Branch: proposed, Title: "Describe each service in a " + manifest.File, Files: map[string]string{}}
 	var body strings.Builder
 	fmt.Fprintf(&body, "RAS read this repository and drafted a `%s` for each service: what it is built from, what is checked before it is built, and where it listens.\n\n", manifest.File)
 	fmt.Fprintf(&body, "From the merge on, RAS follows these files and guesses nothing, so review them like code. Until then nothing about this project changes.\n")
+	if len(answered) > 0 {
+		var view struct{ Me struct{ Name string } }
+		if err := ras.call(ctx, http.MethodGet, "/api/state", nil, &view); err != nil {
+			return err
+		}
+		fmt.Fprintf(&body, "\n### Answered when attaching\n")
+		list(&body, "What "+cmp.Or(view.Me.Name, "the person who attached")+" answered, already written into the files", answered)
+	}
 	if len(read) > 0 {
 		fmt.Fprintf(&body, "\n### The repository\n")
 		list(&body, "What RAS read, and what it left out", read)
@@ -158,6 +196,75 @@ func request(ctx context.Context, out io.Writer, projects gitlab.Projects, proje
 		}
 	}
 	return nil
+}
+
+// settle asks a person at the terminal each question RAS knows the answers
+// to, once even when several drafts share it, and writes each answer into
+// the drafts. Enter leaves a question for the merge request. It returns
+// each question with the answer given. Nothing has been sent when it
+// returns, so a person who stops partway changes nothing anywhere.
+func settle(drafts []plan.Draft, in io.Reader, out io.Writer) ([]string, error) {
+	var questions []plan.Question
+	seen := map[string]bool{}
+	for _, d := range drafts {
+		for _, q := range d.Asks {
+			if len(q.Choices) > 0 && !seen[q.Text] {
+				seen[q.Text] = true
+				questions = append(questions, q)
+			}
+		}
+	}
+	if len(questions) == 0 {
+		return nil, nil
+	}
+	fmt.Fprintf(out, "RAS has %s it can ask you now. Press Enter on any to leave it for your team in the merge request.\n", count(len(questions), "question"))
+	lines := bufio.NewScanner(in)
+	var answered []string
+	for _, q := range questions {
+		c, err := choose(q, lines, out)
+		if err != nil || c == nil {
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		c.Apply(drafts)
+		for i := range drafts {
+			drafts[i].Asks = slices.DeleteFunc(drafts[i].Asks, func(asked plan.Question) bool { return asked.Text == q.Text })
+		}
+		answered = append(answered, fmt.Sprintf("%s **%s**", q.Text, c.Answer))
+	}
+	fmt.Fprintln(out)
+	return answered, nil
+}
+
+// choose asks one question and returns the choice a person made, or nil
+// when they left it for the team. An answer that isn't one of the choices
+// is asked again once, then left.
+func choose(q plan.Question, lines *bufio.Scanner, out io.Writer) (*plan.Choice, error) {
+	fmt.Fprintf(out, "\n%s\n", q.Text)
+	for i, c := range q.Choices {
+		fmt.Fprintf(out, "  %d. %s\n", i+1, c.Answer)
+	}
+	for range 2 {
+		fmt.Fprintf(out, "Answer 1-%d, or Enter to leave it: ", len(q.Choices))
+		if !lines.Scan() {
+			if err := lines.Err(); err != nil {
+				return nil, err
+			}
+			return nil, errStopped
+		}
+		given := strings.TrimSpace(lines.Text())
+		if given == "" {
+			return nil, nil
+		}
+		if n, err := strconv.Atoi(given); err == nil && n >= 1 && n <= len(q.Choices) {
+			return &q.Choices[n-1], nil
+		}
+		fmt.Fprintf(out, "%q isn't one of the answers.\n", given)
+	}
+	fmt.Fprintln(out, "Left for your team.")
+	return nil, nil
 }
 
 // list writes a titled list in Markdown, or nothing when it is empty.

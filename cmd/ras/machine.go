@@ -181,6 +181,7 @@ func runInit(ctx context.Context, args []string, out io.Writer) error {
 	gitlab := flags.String("gitlab", "", "the address of your GitLab, so its pipelines can prove who they are")
 	stages := flags.String("stages", "staging,production", "the stages every service goes through, in order; each is a group of machines")
 	name := flags.String("name", "admin", "what to call you: the first person who may use this RAS")
+	tokenFile := flags.String("token-file", "", "write your token to this new file, readable only by root, instead of showing it; for when an agent sets RAS up and the token must not reach its transcript")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -188,10 +189,10 @@ func runInit(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return initServer(ctx, machine, *address, *gitlab, strings.Split(*stages, ","), *name, out)
+	return initServer(ctx, machine, *address, *gitlab, strings.Split(*stages, ","), *name, *tokenFile, out)
 }
 
-func initServer(ctx context.Context, machine setup, address, gitlab string, stages []string, name string, out io.Writer) error {
+func initServer(ctx context.Context, machine setup, address, gitlab string, stages []string, name, tokenFile string, out io.Writer) error {
 	address, gitlab = strings.TrimSuffix(address, "/"), strings.TrimSuffix(gitlab, "/")
 	// Machines pipe RAS's join script into a shell as root, and RAS trusts
 	// the ID tokens GitLab's keys sign: neither may travel where it can be
@@ -206,6 +207,15 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 	}
 	if _, err := os.Stat(filepath.Join(machine.root, "etc/ras/ras.json")); err == nil {
 		return errors.New("this machine already has /etc/ras/ras.json, so RAS was set up here before; nothing was changed")
+	}
+	if tokenFile != "" {
+		if !filepath.IsAbs(tokenFile) {
+			return fmt.Errorf("-token-file takes a full path, such as /root/ras-token, not %q", tokenFile)
+		}
+		// A file that is there may be someone's token: never overwrite it.
+		if _, err := os.Lstat(filepath.Join(machine.root, tokenFile)); err == nil {
+			return fmt.Errorf("%s is already there; nothing was changed. Name a new file for the token", tokenFile)
+		}
 	}
 	settings := config.File{
 		Listen: "127.0.0.1:7300", Ledger: "/var/lib/ras-server/ledger.jsonl",
@@ -239,25 +249,43 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 	if err := machine.write("etc/ras/ras.json", 0o644, string(written)+"\n"); err != nil {
 		return err
 	}
-	// The token is shown only once RAS runs. Until then the settings that
-	// hold its hash are taken away again on a failure, so init can be run
-	// again: left there, they would lock out the one person who may act.
-	err = machine.offer()
+	// The token is handed over only once RAS runs. Until then the settings
+	// that hold its hash, and the token's file, are taken away again on a
+	// failure, so init can be run again: left there, the settings would
+	// lock out the one person who may act.
+	if tokenFile != "" {
+		err = machine.write(tokenFile, 0o600, token+"\n")
+	}
+	if err == nil {
+		err = machine.offer()
+	}
 	if err == nil {
 		err = machine.start(ctx, "ras.service", strings.ReplaceAll(serverUnit, "{program}", machine.program))
 	}
 	if err != nil {
-		if gone := os.Remove(filepath.Join(machine.root, "etc/ras/ras.json")); gone != nil {
-			return fmt.Errorf("%w; and /etc/ras/ras.json couldn't be taken away (%v): remove it before running ras init again", err, gone)
+		left := []string{"/etc/ras/ras.json"}
+		if tokenFile != "" {
+			left = append(left, tokenFile)
+		}
+		for _, file := range left {
+			if gone := os.Remove(filepath.Join(machine.root, file)); gone != nil && !errors.Is(gone, os.ErrNotExist) {
+				return fmt.Errorf("%w; and %s couldn't be taken away (%v): remove it before running ras init again", err, file, gone)
+			}
 		}
 		return err
 	}
 
 	fmt.Fprintf(out, "RAS is running on this machine and listens on 127.0.0.1:7300.\n\n")
-	fmt.Fprintf(out, "Your token, shown this once. RAS keeps only its hash:\n  %s\n\n", token)
+	held := "the token above"
+	if tokenFile != "" {
+		held = "the token in " + tokenFile
+		fmt.Fprintf(out, "Your token is in %s, readable only by root. RAS keeps only its hash.\n\n", tokenFile)
+	} else {
+		fmt.Fprintf(out, "Your token, shown this once. RAS keeps only its hash:\n  %s\n\n", token)
+	}
 	fmt.Fprintf(out, "Next:\n")
 	fmt.Fprintf(out, "  1. Put it behind TLS at %s. With Caddy that is one block: %s { reverse_proxy 127.0.0.1:7300 }\n", address, strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://"))
-	fmt.Fprintf(out, "  2. On your own machine: export RAS_URL=%s RAS_TOKEN=<the token above>\n", address)
+	fmt.Fprintf(out, "  2. On your own machine: export RAS_URL=%s RAS_TOKEN=<%s>\n", address, held)
 	fmt.Fprintf(out, "  3. Add each machine: ras host add -target %s   (it prints one line to run on the machine)\n", stages[0])
 	fmt.Fprintf(out, "  4. In a checkout of each repository: ras attach\n\n")
 	fmt.Fprintf(out, "The settings are in /etc/ras/ras.json. This machine's kind of ras program is offered to machines and pipelines; put the other kind beside it in /var/lib/ras-server/cli if yours differ.\n")

@@ -600,15 +600,25 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 	switch d.Manifest.Listens.Port = port; {
 	case port != 0:
 		because("listens.port: %s", why)
-		if on := c.outside(s); on != "" {
+		store := wellKnown[imageKind(d.Manifest.Image)] != 0
+		switch on := c.outside(s); {
+		case on == "80":
 			d.Manifest.Listens.Public = true
-			because("listens.public: %s publishes it on port %s of the machine, so it is each stage's way in from outside", c.file, on)
+			because("listens.public: %s publishes it on port 80 of the machine, so it is each stage's way in from outside", c.file)
+		case on != "" && !store:
+			d.offered = on // whether it is the way in is asked once every service is drafted
 		}
 		if at := probed.FindStringSubmatch(s.Healthcheck.Test.String()); at != nil && (at[1] == "" || at[1] == strconv.Itoa(port)) {
 			d.Manifest.Listens.Health = max(at[2], "/")
 			because("listens.health: its health check in %s asks %s", c.file, d.Manifest.Listens.Health)
-		} else if at != nil {
-			because("listens.health: its health check in %s asks port %s, not the one it listens on, so RAS doesn't take its path", c.file, at[1])
+		} else {
+			said := fmt.Sprintf("nothing in %s says which page answers when it works, so", c.file)
+			if at != nil {
+				said = fmt.Sprintf("its health check in %s asks port %s, not the one it listens on, so", c.file, at[1])
+			}
+			if s.Build != nil || d.offered != "" || d.Manifest.Listens.Public {
+				d.Asks = append(d.Asks, healthQuestion(d.Manifest.Service, said))
+			}
 		}
 	case s.Build == nil:
 		ask("listens.port: nothing in %s says which port it answers on, and RAS can't read its image. Say the port the other services call it on, or leave listens out if nothing calls it.", c.file)
@@ -698,6 +708,12 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 			because("%s gives it %s as scratch space that ends with its container; a release's container has its own", c.file, mount.target)
 		case s.Build != nil && path.Join(path.Dir(c.file), mount.source) == s.Build.Context:
 			because("%s mounts its code from %s for a developer's machine; its image already holds it", c.file, mount.source)
+		case !mount.kept() && d.Manifest.Data == "" && !held(repo, path.Join(path.Dir(c.file), mount.source)):
+			target := path.Clean(mount.target)
+			d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("data: %s mounts %s from the machine into %s, and the repository doesn't hold %s, so the service likely writes there. If it is data it keeps, say data: %s, or every release starts it empty.", c.file, mount.source, mount.target, mount.source, target), Choices: []Choice{
+				{Answer: "data it keeps", apply: on(d.Manifest.Service, func(d *Draft) { d.Manifest.Data = cmp.Or(d.Manifest.Data, target) })},
+				{Answer: "not data it keeps", apply: func([]Draft) {}},
+			}})
 		case !mount.kept():
 			ask("%s mounts %s from where Compose runs into its container. A release can't rely on that: build what it needs into the image.", c.file, mount.source)
 		case d.Manifest.Data == "":
@@ -753,30 +769,47 @@ func (c composed) port(local string, s composeService, dockerfile, image string)
 	if port := exposed(dockerfile); port != 0 {
 		return port, fmt.Sprintf("its Dockerfile exposes %d", port)
 	}
-	kind := path.Base(strings.SplitN(strings.SplitN(image, "@", 2)[0], ":", 2)[0])
+	kind := imageKind(image)
 	if port := wellKnown[kind]; port != 0 {
 		return port, fmt.Sprintf("the %s image listens on %d", kind, port)
 	}
 	return 0, ""
 }
 
-// outside returns "80" when the service is published on the machine's
-// port 80 to anyone, or "". A port published only on the machine's own
-// address is for the developer, not the world. Port 443 doesn't count:
-// what answers there speaks TLS, and the way in RAS opens is plain HTTP
-// on port 80.
+// held reports whether the repository holds a file or a folder at name.
+func held(repo fs.FS, name string) bool {
+	_, err := fs.Stat(repo, name)
+	return err == nil
+}
+
+// imageKind is an image's name without its registry, tag or digest:
+// "postgres" for docker.io/library/postgres:16.
+func imageKind(image string) string {
+	return path.Base(strings.SplitN(strings.SplitN(image, "@", 2)[0], ":", 2)[0])
+}
+
+// outside returns the machine's port the service is published on to
+// anyone: "80" when it is one of them, or "" when there is none. A port
+// published only on the machine's own address is for the developer, not
+// the world. Port 443 doesn't count: what answers there speaks TLS, and
+// the way in RAS opens is plain HTTP on port 80.
 func (c composed) outside(s composeService) string {
+	on := ""
 	for _, published := range s.Ports {
 		written, _ := filled(string(published), c.env)
 		parts := strings.Split(strings.SplitN(written, "/", 2)[0], ":")
 		if len(parts) < 2 || len(parts) == 3 && (parts[0] == "127.0.0.1" || parts[0] == "localhost") {
 			continue
 		}
-		if parts[len(parts)-2] == "80" {
+		switch port := parts[len(parts)-2]; port {
+		case "80":
 			return "80"
+		case "443":
+		default:
+			on = cmp.Or(on, port)
 		}
 	}
-	return ""
+	return on
 }
 
 // setting turns one value of a service's environment into a setting. It

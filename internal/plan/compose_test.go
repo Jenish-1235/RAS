@@ -512,16 +512,85 @@ func TestAComposeServicePublishedOnPort80IsTheWayInFromOutside(t *testing.T) {
 `,
 		"web/Dockerfile": "FROM scratch\n", "admin/Dockerfile": "FROM scratch\n", "api/Dockerfile": "FROM scratch\n", "tls/Dockerfile": "FROM scratch\n",
 	}), "shop")
-	if web := drafts["shop-web"].Manifest.Listens; !web.Public || web.Port != 8080 {
-		t.Errorf("web listens %+v, want it the way in, on its own port 8080", web)
-	}
-	// What answers on 443 speaks TLS, and the way in is plain HTTP on 80.
-	for _, name := range []string{"shop-admin", "shop-api", "shop-tls"} {
-		if d := drafts[name].Manifest.Listens; d.Public {
-			t.Errorf("%s is the way in, but it is published only on the machine itself or on a port people don't open", name)
+	// web on 80 and api on 3000 are both reached from outside: which one
+	// people open is asked, never guessed.
+	for _, name := range []string{"shop-web", "shop-api"} {
+		if d := drafts[name]; d.Manifest.Listens.Public || !strings.Contains(strings.Join(d.Asked(), "\n"), "listens.public: shop-api, shop-web are each reached from outside") {
+			t.Errorf("%s listens %+v asking %v, want it asked which one is the way in", name, d.Manifest.Listens, d.Asked())
 		}
+	}
+	// What answers on 443 speaks TLS, and the way in is plain HTTP on 80;
+	// what is published only on the machine itself is for the developer.
+	for _, name := range []string{"shop-admin", "shop-tls"} {
+		if d := drafts[name]; d.Manifest.Listens.Public || strings.Contains(strings.Join(d.Asked(), "\n"), "listens.public") {
+			t.Errorf("%s is offered as the way in, but it is published only on the machine itself or on a port people don't open", name)
+		}
+	}
+	alone := byService(t, files(map[string]string{"compose.yaml": "services:\n  web:\n    build: ./web\n    ports: [\"80:8080\"]\n", "web/Dockerfile": "FROM scratch\n"}), "shop")
+	if web := alone["shop-web"].Manifest.Listens; !web.Public || web.Port != 8080 {
+		t.Errorf("web listens %+v, want the one service on port 80 the way in", web)
 	}
 	if api := drafts["shop-api"].Manifest.Listens; api.Port != 3000 {
 		t.Errorf("api listens on %d, want the port its long form names", api.Port)
 	}
+}
+
+func TestWhatComposePublishesOnAnotherPortIsAskedAboutNotDropped(t *testing.T) {
+	// The voting app: two pages, on 8080 and 8081, and a database published
+	// for a developer, which is never the way in.
+	vote := byService(t, files(map[string]string{
+		"compose.yaml":    "services:\n  vote:\n    build: ./vote\n    ports: [\"8080:80\"]\n  result:\n    build: ./result\n    ports: [\"8081:80\"]\n  db:\n    image: postgres:15-alpine\n    ports: [\"5432:5432\"]\n",
+		"vote/Dockerfile": "FROM scratch\n", "result/Dockerfile": "FROM scratch\n",
+	}), "polls")
+	q := question(t, vote["polls-vote"], "listens.public")
+	if !strings.Contains(q.Text, "polls-result, polls-vote are each reached from outside") || len(q.Choices) != 3 {
+		t.Fatalf("asked %q with %d choices, want which of the two pages people open, or neither", q.Text, len(q.Choices))
+	}
+	if d := vote["polls-db"]; strings.Contains(strings.Join(d.Asked(), "\n"), "listens.public") || strings.Contains(strings.Join(d.Asked(), "\n"), "listens.health") {
+		t.Errorf("the database is asked %v, want it never offered as the way in nor asked for a page", d.Asked())
+	}
+
+	// Uptime Kuma: one service on 3001, keeping its database in a folder of
+	// the machine the repository doesn't hold.
+	kuma := byService(t, files(map[string]string{
+		"compose.yaml":       "services:\n  kuma:\n    image: louislam/uptime-kuma:2\n    ports: [\"3001:3001\"]\n    volumes: [\"./data:/app/data\", \"./conf:/app/conf\"]\n",
+		"conf/settings.json": "{}\n",
+	}), "monitor")["monitor-kuma"]
+	wayIn := question(t, kuma, "listens.public")
+	if !strings.Contains(wayIn.Text, "monitor-kuma is published on port 3001") || wayIn.Choices[0].Answer != "yes, people open it" {
+		t.Fatalf("asked %q, want whether the one service on 3001 is the way in", wayIn.Text)
+	}
+	data := question(t, kuma, "data")
+	if !strings.Contains(data.Text, "./data from the machine into /app/data") || kuma.Manifest.Data != "" {
+		t.Fatalf("asked %q with data %q, want the folder asked about and not assumed", data.Text, kuma.Manifest.Data)
+	}
+	// ./conf is in the repository: files it reads, so it is asked as before.
+	if !strings.Contains(strings.Join(kuma.Asked(), "\n"), "mounts ./conf from where Compose runs") {
+		t.Errorf("asks %v, want a folder the repository holds told to go into the image", kuma.Asked())
+	}
+	all := []Draft{kuma}
+	wayIn.Choices[0].Apply(all)
+	data.Choices[0].Apply(all)
+	if !all[0].Manifest.Listens.Public || all[0].Manifest.Data != "/app/data" {
+		t.Fatalf("after the answers it listens %+v and keeps %q, want the way in keeping /app/data", all[0].Manifest.Listens, all[0].Manifest.Data)
+	}
+	health := question(t, kuma, "listens.health")
+	if err := health.Give(all, "setup"); err == nil {
+		t.Fatal("a health path without its / was taken")
+	}
+	if err := health.Give(all, "/api/status"); err != nil || all[0].Manifest.Listens.Health != "/api/status" {
+		t.Fatalf("got %v and health %q, want /api/status taken", err, all[0].Manifest.Listens.Health)
+	}
+}
+
+// question is the one question of a draft about key.
+func question(t *testing.T, d Draft, key string) Question {
+	t.Helper()
+	for _, q := range d.Asks {
+		if strings.HasPrefix(q.Text, key+":") {
+			return q
+		}
+	}
+	t.Fatalf("%s isn't asked about %s; it asks %v", d.Manifest.Service, key, d.Asked())
+	return Question{}
 }

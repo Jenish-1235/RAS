@@ -685,21 +685,23 @@ func TestAttachAsksAPersonAtTheTerminalAndWritesTheAnswerIn(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
 	server.forge = hub.URL
 	dir := checkout(t, hub, twoWaysIn)
-	answering(t, "7\n2\n", true) // a slip, then web
+	// A slip, then web as the way in; admin's health page left; web's a slip, then /healthz.
+	answering(t, "7\n2\n\nhealthz\n/healthz\n", true)
 
 	said, err := say(t, "attach", "-dir", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(said, "RAS has 1 question it can ask you now") || !strings.Contains(said, `"7" isn't one of the answers`) {
+	if !strings.Contains(said, "RAS has 3 questions it can ask you now") || !strings.Contains(said, `"7" isn't one of the answers`) || !strings.Contains(said, `"healthz" isn't a path`) {
 		t.Fatalf("it said:\n%s\nwant the question asked once and the slip caught", said)
 	}
 	files := hub.commit["actions"].([]any)
 	for _, f := range files {
 		file := f.(map[string]any)
 		public := strings.Contains(file["content"].(string), "public: true")
-		if web := strings.HasPrefix(file["file_path"].(string), "web/"); public != web {
-			t.Errorf("%s says public %v, want only web the way in", file["file_path"], public)
+		web := strings.HasPrefix(file["file_path"].(string), "web/")
+		if public != web || web != strings.Contains(file["content"].(string), "health: /healthz") {
+			t.Errorf("%s says:\n%s\nwant only web the way in, answering on /healthz", file["file_path"], file["content"])
 		}
 	}
 	body := hub.request["description"].(string)
@@ -722,7 +724,7 @@ func TestAPersonMayLeaveAQuestionForTheTeamOrStopBeforeAnythingIsSent(t *testing
 		t.Fatalf("got %v with commit %v, want nothing sent", err, hub.commit)
 	}
 	// Enter leaves it for the team.
-	answering(t, "\n", true)
+	answering(t, "\n\n\n", true)
 	if _, err := say(t, "attach", "-dir", dir); err != nil {
 		t.Fatal(err)
 	}

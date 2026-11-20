@@ -55,7 +55,7 @@ Ask for all of it before you change anything:
 6. **Add the machines,** one at a time, with the person's agreement for each:
    - `ras host add -target <stage> -name <name>` prints one line. Run it at once on that machine, as root. Its code works once and only for 15 minutes, so don't keep it or show it again.
    - The machine makes its own token and sends RAS only its hash. RAS never holds a machine's credential.
-   - Check it joined: `ras status` lists it under its stage as online. If it doesn't within a minute, read `journalctl -u ras-agent -n 50` on the machine.
+   - Check it joined: in `GET https://<hostname>/api/state`, read with the person's token inside the command, the machine is in `targets[].hosts[]` under its stage with `online: true`. If it doesn't within a minute, read `journalctl -u ras-agent -n 50` on the machine.
 7. **Attach the repositories.** For each repository the person names, follow the `attach-a-repository` skill. Attaching happens in a checkout and needs the person's own `GITLAB_TOKEN`; it is never sent to RAS.
 8. **Report.** Use the `read-the-platform` skill and tell the person: RAS's address, each stage and its machines and whether each is online, the repositories attached, and that their token is at the path they chose. Mention anything you skipped or that failed.
 

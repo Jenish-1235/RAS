@@ -23,8 +23,12 @@ type Draft struct {
 	Guessed  []string          // why each part of it is what it is
 	Asks     []Question        // what a person has to answer before it can be followed
 
-	offered string // a port it is published on to anyone, other than 80: it may be the way in
+	offered string   // a port it is published on to anyone, other than 80: it may be the way in
+	secrets []unsure // settings named like secrets whose keeping is a person's call
 }
+
+// unsure is a setting named like a secret, and what RAS made of it.
+type unsure struct{ key, said string }
 
 // A Question is something RAS couldn't tell from the repository. Text is
 // the sentence `ras plan` and the merge request show. Choices, when it has

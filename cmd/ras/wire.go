@@ -128,6 +128,9 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		return err
 	}
 	srv := server.New(e, builds, tokens, time.Now, logger)
+	if settings.Forge != nil {
+		srv.Forge = strings.TrimSuffix(settings.Forge.URL, "/")
+	}
 	if identity != nil {
 		srv.Pipelines = func(ctx context.Context, token string) (policy.Actor, string, bool) {
 			pipeline, err := identity.Verify(ctx, token)

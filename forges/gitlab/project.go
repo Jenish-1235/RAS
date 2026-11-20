@@ -19,34 +19,52 @@ import (
 // scp is the short form of an SSH remote: git@gitlab.example.com:group/project.git.
 var scp = regexp.MustCompile(`^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(.+)$`)
 
-// Remote reads a git remote's address into the GitLab it is on and the
-// project's path there. A remote reached over SSH is taken to have its API
-// on HTTPS at the same name. Credentials in the address are dropped.
-func Remote(address string) (forge, project string, ok bool) {
+// ProjectOn reads a git remote's address into the path of a project on the
+// GitLab at forge, the one RAS takes pipelines from. A remote anywhere else
+// is not ok, because a person's GitLab token is sent only to forge: over
+// HTTP(S) the remote must have forge's scheme, host and port; over SSH its
+// host, since GitLab serves SSH on a port of its own. Credentials in the
+// address are dropped.
+func ProjectOn(forge, address string) (project string, ok bool) {
+	at, err := url.Parse(forge)
+	if err != nil || at.Host == "" {
+		return "", false
+	}
+	host := func(h string) bool { return strings.EqualFold(h, at.Hostname()) }
 	address = strings.TrimSpace(address)
-	host, path, scheme := "", "", "https"
+	path := ""
 	if short := scp.FindStringSubmatch(address); short != nil {
-		host, path = short[1], short[2]
+		ok, path = host(short[1]), short[2]
 	} else {
 		u, err := url.Parse(address)
 		if err != nil || u.Host == "" {
-			return "", "", false
+			return "", false
 		}
 		switch u.Scheme {
 		case "http", "https":
-			host, scheme = u.Host, u.Scheme
+			ok = u.Scheme == at.Scheme && host(u.Hostname()) && port(u) == port(at)
 		case "ssh":
-			host = u.Hostname() // the port is SSH's, not the API's
-		default:
-			return "", "", false
+			ok = host(u.Hostname())
 		}
 		path = u.Path
 	}
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
-	if path == "" {
-		return "", "", false
+	if !ok || path == "" {
+		return "", false
 	}
-	return scheme + "://" + host, path, true
+	return path, true
+}
+
+// port is the port an HTTP(S) address is reached on: its own, or its
+// scheme's when it names none.
+func port(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if u.Scheme == "http" {
+		return "80"
+	}
+	return "443"
 }
 
 // direct follows no redirect: the person's token travels in a header of

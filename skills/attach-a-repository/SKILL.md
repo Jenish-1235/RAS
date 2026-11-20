@@ -7,7 +7,7 @@ description: Put a repository's services under RAS, so that every push is checke
 
 Attaching tells RAS which services a repository has and makes the project's pipeline RAS's. After it, a push to the default branch is released. That is a change to how a team ships, so you do it only when a person asked for that repository, and only for the services a grant names.
 
-You need a checkout of the repository, `RAS_URL`, your own `RAS_TOKEN`, and a `GITLAB_TOKEN` of your own that may change the project's settings. The forge token is used from where you run and is never sent to RAS.
+You need a checkout of the repository, `RAS_URL`, your own `RAS_TOKEN`, and a `GITLAB_TOKEN` of your own that may change the project's settings. The forge token is used from where you run and is never sent to RAS. It goes only to the GitLab RAS takes pipelines from, so the checkout's `origin` must be the project there; if `ras attach` refuses origin, point origin at that GitLab rather than looking for another way.
 
 ## Steps
 

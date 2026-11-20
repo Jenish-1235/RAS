@@ -659,6 +659,13 @@ func TestWhatComposeDoesntBuildIsAskedAboutOrSaidNeverIgnored(t *testing.T) {
 	if m := all[0].Manifest; m.Image != "" || m.Build.Dockerfile != "../../Dockerfile" || m.Build.Context != "../.." || len(m.Checks) == 0 {
 		t.Fatalf("after building from it: %+v, want the repository's Dockerfile and its checks", m)
 	}
+	// Its checks are the repository's, so they run at its root, not in
+	// ras/umami where the manifest is.
+	for name, c := range all[0].Manifest.Checks {
+		if len(c.Run) == 0 || c.Run[0] != "cd ../.." {
+			t.Errorf("check %s runs %v, want it to start at the repository's root", name, c.Run)
+		}
+	}
 
 	// Uptime Kuma: an image named like the repository, and no Dockerfile RAS finds.
 	kuma := byService(t, files(map[string]string{

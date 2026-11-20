@@ -59,15 +59,17 @@ func (s *surroundings) check(ctx context.Context, actor policy.Actor) ([]server.
 		return nil, err
 	}
 	checks := []server.Check{s.https(ctx)}
+	near := s.gitlab != "" && s.onTailnet(ctx, s.gitlab)
 	if s.gitlab != "" {
-		near := s.onTailnet(ctx, s.gitlab)
-		checks = append(checks, s.keys(ctx, near), s.gitlabReaches(near), s.runnersReach(near))
+		checks = append(checks, s.keys(ctx, near))
 	}
 	if c, ok := machines(view, s.stages, s.kinds); ok {
 		checks = append(checks, c)
 	}
+	// The pipelines reach RAS only once a repository is attached and its
+	// first pipeline runs, so they come last.
 	if s.gitlab != "" {
-		checks = append(checks, repositories(view))
+		checks = append(checks, repositories(view), s.gitlabReaches(near), s.runnersReach(near))
 	}
 	return checks, nil
 }

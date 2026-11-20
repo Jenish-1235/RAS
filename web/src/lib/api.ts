@@ -24,7 +24,7 @@ export type Host = { id: string; online: boolean; services?: Record<string, { ve
 export type Target = { name: string; kind: string; hosts?: Host[] };
 export type Grant = { id: string; agent: string; services: string[]; actions: string[]; expires?: string; by: string; created: string };
 export type Agent = { id: string; name: string; grants: Grant[]; acted: number; denied: number };
-export type State = { at: string; headline: string; me: { id: string; name: string; kind: string }; services: Service[]; releases: Release[]; agents: Agent[]; targets: Target[]; names: Record<string, string>; actors: { id: string; name: string; kind: string }[]; acted: Record<string, number>; denied: Record<string, number>; first: string; events: number };
+export type State = { at: string; headline: string; me: { id: string; name: string; kind: string }; services: Service[]; releases: Release[]; agents: Agent[]; targets: Target[]; names: Record<string, string>; actors: { id: string; name: string; kind: string }[]; acted: Record<string, number>; denied: Record<string, number>; first?: string; events: number };
 export type Event = { seq: number; at: string; type: string; actor: string; service?: string; release?: string; summary: string; hash: string; prev: string };
 
 const KEY = "ras-token";
@@ -108,6 +108,24 @@ export function useVerified() {
     return () => clearInterval(timer);
   }, []);
   return check;
+}
+
+// SetupCheck is one thing RAS needs around it to release, and whether it has it.
+export type SetupCheck = { name: string; state: "ok" | "not yet" | "fix"; said: string; fix?: string };
+
+// useChecks asks RAS what it still needs around it. Each check may call
+// GitLab or RAS's own address, so it asks every 30 seconds, not every two.
+// A RAS too old to answer gives no checks, and the screen shows none.
+export function useChecks() {
+  const [checks, setChecks] = useState<SetupCheck[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const read = () => call<{ checks: SetupCheck[] }>("GET", "/api/checks").then((a) => alive && setChecks(a.checks)).catch(() => {});
+    read();
+    const timer = setInterval(() => document.visibilityState === "visible" && read(), 30000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
+  return checks;
 }
 
 // decoded is a part of the address as it was meant, or as written when it

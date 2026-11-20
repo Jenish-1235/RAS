@@ -16,7 +16,7 @@ You need a checkout of the repository, `RAS_URL`, your own `RAS_TOKEN`, and a `G
 2. Check your grant. Read `GET $RAS_URL/api/state` with your token: `me.id` is you, and your entry in `agents[]` lists your grants. You need a live grant to attach, and it must name each of those services: a grant for every service does not reach a service that doesn't exist yet. If one is missing, ask the person for it, naming the services exactly.
 3. Decide the stages with the person, not by yourself. A service that keeps data, or has a secret each machine makes for itself, runs on stages of one machine. Ask which stages when the platform has more than one path that could fit.
 4. Run `ras attach -reason "<who asked and why>"`, adding `-stages a,b` when not every stage applies. You run it without a terminal, so it asks you nothing: every question RAS has goes into the merge request, for the person to answer there or with the `describe-a-service` skill. RAS answers with each service and the port the platform gave it.
-5. Tell the person what happened: the services attached, the stages they go through, and that the next push to the default branch will be released. If a secret has to be put on a machine by a person before the first release, say which and where; RAS's refusal names the file.
+5. Tell the person what happened: the services attached, the stages they go through, and that the next push to the default branch will be released. If a secret has to be put on a machine by a person before the first release, say which and where: `ras attach` lists each one with its path, and RAS's refusal names the file too.
 
 ## Rules
 

@@ -197,7 +197,7 @@ Then, in a checkout of a repository:
 
 ```sh
 export RAS_URL=https://ras.example.com RAS_TOKEN=…   # yours, as a person
-export GITLAB_TOKEN=…                                # yours: api scope, Maintainer on the project
+export GITLAB_TOKEN=…                                # yours: api scope, Maintainer on the project; sent only to RAS's GitLab
 ras attach
 ```
 

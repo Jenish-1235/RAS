@@ -48,6 +48,7 @@ type ras struct {
 	tokens   []string // what each caller sent to prove who it is
 	versions []engine.Version
 	attached []engine.Service
+	forge    string // the GitLab it takes pipelines from, or "" for none
 }
 
 func newRAS(t *testing.T) *ras {
@@ -57,6 +58,13 @@ func newRAS(t *testing.T) *ras {
 		r.asked = append(r.asked, req.Method+" "+req.URL.Path)
 		r.tokens = append(r.tokens, req.Header.Get("Authorization"))
 		switch req.URL.Path {
+		case "/api/forge":
+			if r.forge == "" {
+				w.WriteHeader(http.StatusNotFound)
+				io.WriteString(w, `{"error": {"message": "RAS has no GitLab in its settings."}}`)
+				return
+			}
+			io.WriteString(w, `{"url": "`+r.forge+`"}`)
 		case "/api/state":
 			view := engine.View{Me: policy.Actor{ID: "gitlab:project-42", Name: "platform/api pipeline", Kind: policy.CI, Services: r.takes}}
 			for _, name := range r.takes {
@@ -490,6 +498,7 @@ func manifestOf(service string, port int) string {
 
 func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{
 		// Two services that listen on the same port are no trouble: each
 		// gets a port of its own on a machine.
@@ -540,6 +549,7 @@ func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testin
 
 func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesNothingElse(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{
 		"go.mod":             "module example.com/shop\n\ngo 1.26\n",
 		"Dockerfile":         "FROM scratch\nEXPOSE 8080\n",
@@ -553,7 +563,7 @@ func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesN
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(server.asked) != 0 || hub.settings != nil {
+	if !slices.Equal(server.asked, []string{"GET /api/forge"}) || hub.settings != nil {
 		t.Fatalf("RAS was asked %v and the project set to %v, want neither touched before the merge", server.asked, hub.settings)
 	}
 	if hub.commit["branch"] != "ras/describe-services" || hub.commit["start_branch"] != "main" {
@@ -593,6 +603,7 @@ func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesN
 
 func TestAttachLeavesUndescribedFoldersAloneUnlessAskedToDraftThem(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{
 		"src/cart/ras.yaml":   manifestOf("cart", 8080),
 		"src/cart/Dockerfile": "FROM scratch\n",
@@ -610,16 +621,46 @@ func TestAttachLeavesUndescribedFoldersAloneUnlessAskedToDraftThem(t *testing.T)
 
 func TestAttachSaysWhenThereIsNothingToAttachAndWhichTokenItNeeds(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{"README.md": "nothing here runs\n"})
 	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "found no service in lab/shop") {
 		t.Fatalf("got %v, want to be told there is nothing to attach", err)
 	}
-	if len(server.asked) != 0 || hub.settings != nil || hub.commit != nil {
+	if !slices.Equal(server.asked, []string{"GET /api/forge"}) || hub.settings != nil || hub.commit != nil {
 		t.Fatal("something was changed for a repository with no service")
 	}
 	t.Setenv("GITLAB_TOKEN", "")
 	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "never sent to RAS") {
 		t.Fatalf("got %v, want to be told which token is needed and where it goes", err)
+	}
+}
+
+func TestAttachSendsTheGitLabTokenOnlyToTheGitLabRASTrusts(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	var reached []string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		reached = append(reached, req.Method+" "+req.URL.Path+" "+req.Header.Get("PRIVATE-TOKEN"))
+		http.NotFound(w, req)
+	}))
+	defer elsewhere.Close()
+	dir := checkout(t, hub, map[string]string{"src/cart/ras.yaml": manifestOf("cart", 8080), "src/cart/Dockerfile": "FROM scratch\n"})
+	// A clone of the project from somewhere else, with a password in it.
+	git(t, dir, "remote", "set-url", "origin", strings.Replace(elsewhere.URL, "://", "://oauth2:hunter2@", 1)+"/lab/shop.git")
+
+	_, err := say(t, "attach", "-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "RAS has no GitLab in its settings") {
+		t.Fatalf("got %v, want a refusal while RAS names no GitLab", err)
+	}
+	server.forge = hub.URL
+	_, err = say(t, "attach", "-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "isn't a project on "+hub.URL) || !strings.Contains(err.Error(), "sent nowhere") {
+		t.Fatalf("got %v, want a refusal that names the GitLab RAS trusts", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatal("the refusal repeats the password in origin's address")
+	}
+	if len(reached) != 0 || len(server.attached) != 0 || hub.settings != nil {
+		t.Fatalf("the other host was sent %v and RAS attached %v, want nothing sent anywhere", reached, server.attached)
 	}
 }
 

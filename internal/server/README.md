@@ -6,7 +6,7 @@ The HTTP surface: the JSON API. It holds no rules. Layer: surface.
 - `Server`: `New` builds it and `Routes` returns a mux with the API. The caller may add more routes.
 - `Server.Actor`: identifies the caller from its bearer token. `cmd/ras` passes it to the MCP handler too.
 - `Server.Write` and `Server.Fail`: a JSON answer, and the API's one error shape, `{"error": {"code", "message"}}`.
-- Reads: `GET /api/state`, `/api/events` (all, or one release's with `?release=`, or one actor's with `?actor=`), `/api/ledger/verify`, `/api/services/{name}/format`. `?at=` on the first two replays a past moment. `GET /api/ledger` streams the whole ledger, one event to a line, to whoever policy lets read it (a person): a copy of it is the backup. `/api/events` leaves out what each event holds for anyone else.
+- Reads: `GET /api/forge` (the address of the GitLab RAS takes pipelines from, `Server.Forge`, to any caller it knows; not found when there is none), `GET /api/state`, `/api/events` (all, or one release's with `?release=`, or one actor's with `?actor=`), `/api/ledger/verify`, `/api/services/{name}/format`. `?at=` on the first two replays a past moment. `GET /api/ledger` streams the whole ledger, one event to a line, to whoever policy lets read it (a person): a copy of it is the backup. `/api/events` leaves out what each event holds for anyone else.
 - Writes: `POST /api/artifacts`, `/api/versions`, `/api/adoptions`, `/api/retirements`, `/api/attachments`, `/api/hosts`, `/api/drills`, `/api/releases`, `/api/releases/{id}/{action}`, `/api/rehearsals`, `/api/grants`, and `DELETE /api/grants/{id}`.
 - The port it declares: `Builds` (`Put`), where an uploaded build goes.
 

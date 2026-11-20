@@ -7,7 +7,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - `Identity.Verify`: returns the `Pipeline` a token proves, or why it proves nothing.
 - `Pipeline`: the project's ID and its full path today, the branch or tag, whether GitLab protects it, and who started the pipeline.
 - `Render(services, run)`: the pipeline for the services a run touches, as their manifests describe them: for each, its checks, its build and the hand-over to RAS.
-- `Remote(address)`: the GitLab a git remote is on and the project's path there, with any credentials in the address dropped.
+- `ProjectOn(forge, address)`: the project's path when a git remote is a project on the GitLab RAS trusts (same scheme, host and port over HTTP(S); same host over SSH), with any credentials in the address dropped; not ok anywhere else, so a person's token is never sent to another host.
 - `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID, path, default branch and whether its CI/CD is switched off. `UsePipeline` sets its CI/CD configuration file, makes its ID lead the subject of its ID tokens, and switches CI/CD on for the project's members when it was off, never widening who sees its pipelines. `Propose` puts new files on a branch of their own and opens the merge request for them.
 - `Entry(ras)`: the one pipeline every attached project shares. Its first job runs `ras plan -pipeline gitlab` and its second runs what that wrote.
 

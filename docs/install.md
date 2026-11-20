@@ -57,10 +57,12 @@ tailscale serve --bg 7300
 
 Its address is `https://<machine>.<tailnet>.ts.net`. Your tailnet's access rules must let GitLab, its runners and every stage machine reach it on 443. `ras init`'s closing steps mention Caddy either way; on a tailnet you don't need it.
 
-**With a public hostname:** install Caddy (`apt-get install -y caddy`), make `/etc/caddy/Caddyfile` this one line, and reload it (`systemctl reload caddy`):
+**With a public hostname:** install Caddy (`apt-get install -y caddy`), make `/etc/caddy/Caddyfile` these three lines, and reload it (`systemctl reload caddy`). Caddy refuses the block written on one line.
 
 ```
-ras.example.com { reverse_proxy 127.0.0.1:7300 }
+ras.example.com {
+	reverse_proxy 127.0.0.1:7300
+}
 ```
 
 When Caddy can't get a certificate, the cause is almost always DNS or port 80 (`journalctl -u caddy -n 50`).

@@ -11,7 +11,7 @@ You reach RAS over MCP. Reading needs no grant.
 
 ## Steps
 
-1. Call `ras_status` to find the release, or use the ID you were given.
+1. Use the ID you were given, or call `ras_status` to find the release. It lists only the eight latest releases; for an older one, ask for its ID.
 2. Call `ras_release_brief` with the release ID. Read:
    - the release's sentence: it names the step that failed, on which stage, and the number or the words that failed it;
    - which stages it had reached, and whether production was one of them;

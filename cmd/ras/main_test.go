@@ -365,6 +365,7 @@ func jobsOf(t *testing.T, dir string) []string {
 		t.Fatalf("the pipeline isn't JSON: %v\n%s", err, said)
 	}
 	delete(pipeline, "stages")
+	delete(pipeline, "workflow")
 	return slices.Sorted(maps.Keys(pipeline))
 }
 

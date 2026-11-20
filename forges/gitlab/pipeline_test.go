@@ -45,7 +45,7 @@ func render(t *testing.T, run Run, services ...manifest.Located) map[string]map[
 	}
 	jobs := map[string]map[string]any{}
 	for name, body := range pipeline {
-		if name == "stages" {
+		if name == "stages" || name == "workflow" {
 			continue
 		}
 		var j map[string]any
@@ -117,6 +117,28 @@ func TestAJobsImageIsBuiltAndPushedUnderItsService(t *testing.T) {
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the build runs:\n%s\nwant it to run %s", text, want)
+		}
+	}
+}
+
+func TestEveryJobIsInTheChildOfAMergeRequestsPipeline(t *testing.T) {
+	// GitLab adds no job without rules of its own to a merge request's
+	// pipeline, and fails a child pipeline that has no jobs.
+	for _, run := range []Run{releasing, {Takes: []string{"checkout"}}} {
+		raw, err := Render([]manifest.Located{checkout, mail}, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pipeline struct {
+			Workflow struct{ Rules []map[string]string }
+		}
+		if err := json.Unmarshal(raw, &pipeline); err != nil || len(pipeline.Workflow.Rules) != 1 || pipeline.Workflow.Rules[0]["when"] != "always" {
+			t.Fatalf("workflow = %+v (%v), want the pipeline always made", pipeline.Workflow, err)
+		}
+		for name, j := range render(t, run, checkout, mail) {
+			if rules, _ := j["rules"].([]any); len(rules) != 1 || rules[0].(map[string]any)["when"] != "on_success" {
+				t.Errorf("%s has rules %v, want it in every pipeline, a merge request's too", name, j["rules"])
+			}
 		}
 	}
 }

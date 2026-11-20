@@ -472,7 +472,7 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 	for _, local := range slices.Sorted(maps.Keys(c.called)) {
 		d := c.draft(repo, local, file.Services[local])
 		if len(others) > 0 {
-			d.Asks = append(d.Asks, fmt.Sprintf("compose: RAS read %s. %s %s Compose too: say if one of them says better how this runs where it is released.", c.file, strings.Join(others, ", "), map[bool]string{true: "is", false: "are"}[len(others) == 1]))
+			d.ask(fmt.Sprintf("compose: RAS read %s. %s %s Compose too: say if one of them says better how this runs where it is released.", c.file, strings.Join(others, ", "), map[bool]string{true: "is", false: "are"}[len(others) == 1]))
 		}
 		drafts = append(drafts, d)
 	}
@@ -553,7 +553,7 @@ func serviceName(repository, local string) string {
 func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 	d := Draft{Dir: path.Join(apart, local), Manifest: manifest.Manifest{Service: c.called[local]}}
 	because := func(format string, args ...any) { d.Guessed = append(d.Guessed, fmt.Sprintf(format, args...)) }
-	ask := func(format string, args ...any) { d.Asks = append(d.Asks, fmt.Sprintf(format, args...)) }
+	ask := func(format string, args ...any) { d.ask(fmt.Sprintf(format, args...)) }
 	if len(d.Manifest.Service) > 31 {
 		ask("service: %s is longer than the 31 characters a name may be. Give it a shorter one.", d.Manifest.Service)
 	}

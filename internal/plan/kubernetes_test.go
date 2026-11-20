@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -168,7 +169,7 @@ func TestKubernetesManifestsSayHowEachServiceRunsAndWhatItCalls(t *testing.T) {
 	if strings.Join(web.Command, " ") != "serve --quiet" {
 		t.Errorf("web is started with %q, want its args", web.Command)
 	}
-	if asks := strings.Join(drafts["web"].Asks, "\n"); !strings.Contains(asks, "settings.NODE") || strings.Contains(asks, "listens") {
+	if asks := strings.Join(drafts["web"].Asked(), "\n"); !strings.Contains(asks, "settings.NODE") || strings.Contains(asks, "listens") {
 		t.Errorf("web asks:\n%s\nwant the setting Kubernetes fills in asked about, and no port", asks)
 	}
 
@@ -184,7 +185,7 @@ func TestKubernetesManifestsSayHowEachServiceRunsAndWhatItCalls(t *testing.T) {
 	if loader.Manifest.Listens.Port != 0 || loader.Manifest.Settings["TARGET"] != (manifest.Setting{From: "web"}) {
 		t.Errorf("the loader is drafted as %+v, want it calling web and answering nothing", loader.Manifest)
 	}
-	if asks := strings.Join(loader.Asks, "\n"); strings.Contains(asks, "listens") {
+	if asks := strings.Join(loader.Asked(), "\n"); strings.Contains(asks, "listens") {
 		t.Errorf("the loader asks:\n%s\nwant no port asked for: nothing sends it traffic", asks)
 	}
 
@@ -233,12 +234,12 @@ spec:
 		t.Fatalf("drafted %v, want the app and its database", keys(drafts))
 	}
 	// The workload is called what the repository is, so it runs what the repository builds.
-	if api := drafts["shop"]; api.Manifest.Build.Dockerfile != "Dockerfile" || !strings.Contains(strings.Join(api.Asks, "\n"), "mounts /etc/api") {
-		t.Errorf("the app is drafted as %+v asking %v, want it built here and the ConfigMap it mounts asked about", api.Manifest, api.Asks)
+	if api := drafts["shop"]; api.Manifest.Build.Dockerfile != "Dockerfile" || !strings.Contains(strings.Join(api.Asked(), "\n"), "mounts /etc/api") {
+		t.Errorf("the app is drafted as %+v asking %v, want it built here and the ConfigMap it mounts asked about", api.Manifest, api.Asked())
 	}
 	db := drafts["shop-db"]
-	if db.Manifest.Data != "/var/lib/postgresql/data" || !strings.Contains(strings.Join(db.Asks, "\n"), "command:") {
-		t.Errorf("the database is drafted as %+v asking %v, want its claim kept as data and its entrypoint asked about", db.Manifest, db.Asks)
+	if db.Manifest.Data != "/var/lib/postgresql/data" || !strings.Contains(strings.Join(db.Asked(), "\n"), "command:") {
+		t.Errorf("the database is drafted as %+v asking %v, want its claim kept as data and its entrypoint asked about", db.Manifest, db.Asked())
 	}
 }
 
@@ -286,8 +287,30 @@ func TestTwoLoadBalancersMakeNeitherTheWayInAndAskWhichIs(t *testing.T) {
 		"k8s/admin.yaml":   {Data: []byte(balanced("admin"))},
 	})
 	for _, name := range []string{"web", "admin"} {
-		if d := drafts[name]; d.Manifest.Listens.Public || !strings.Contains(strings.Join(d.Asks, "\n"), "listens.public: admin, web are each reached from outside") {
-			t.Errorf("%s is drafted as %+v asking %v, want it asked which one is the way in", name, d.Manifest.Listens, d.Asks)
+		if d := drafts[name]; d.Manifest.Listens.Public || !strings.Contains(strings.Join(d.Asked(), "\n"), "listens.public: admin, web are each reached from outside") {
+			t.Errorf("%s is drafted as %+v asking %v, want it asked which one is the way in", name, d.Manifest.Listens, d.Asked())
+		}
+	}
+	// A person in the moment may answer it: each one, or neither.
+	q := drafts["web"].Asks[len(drafts["web"].Asks)-1]
+	var answers []string
+	for _, c := range q.Choices {
+		answers = append(answers, c.Answer)
+	}
+	if !slices.Equal(answers, []string{"admin", "web", "none of them"}) {
+		t.Fatalf("the way in may be answered %v, want each service and neither", answers)
+	}
+	for i, want := range map[int]string{0: "admin", 1: "web", 2: ""} {
+		all := []Draft{drafts["web"], drafts["admin"]}
+		q.Choices[i].Apply(all)
+		var public []string
+		for _, d := range all {
+			if d.Manifest.Listens.Public {
+				public = append(public, d.Manifest.Service)
+			}
+		}
+		if strings.Join(public, "") != want {
+			t.Errorf("answering %q made %v the way in, want only %q", q.Choices[i].Answer, public, want)
 		}
 	}
 }

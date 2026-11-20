@@ -32,7 +32,9 @@ type setup struct {
 	name      string // the machine's own name
 	systemctl func(ctx context.Context, args ...string) error
 	tailscale func(ctx context.Context, args ...string) ([]byte, error)
-	web       *http.Client // for asking GitLab and RAS's own address whether they answer
+	aptGet    func(ctx context.Context, args ...string) error // nil where there is no apt
+	listening func(port int) bool                             // whether something already listens on port
+	web       *http.Client                                    // for asking GitLab and RAS's own address whether they answer
 	lookup    func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	patience  time.Duration // how long to wait for RAS to answer at its address
 }
@@ -67,7 +69,33 @@ func thisMachine() (setup, error) {
 			return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(failed.Stderr)))
 		}
 		return out, err
-	}, web: &http.Client{Timeout: checkTimeout}, lookup: net.DefaultResolver.LookupNetIP, patience: time.Minute}, nil
+	}, web: &http.Client{Timeout: checkTimeout}, lookup: net.DefaultResolver.LookupNetIP, patience: time.Minute,
+		aptGet: aptGet(), listening: func(port int) bool {
+			l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+			if err != nil {
+				return true
+			}
+			_ = l.Close() // only asked whether the port was free
+			return false
+		}}, nil
+}
+
+// aptGet runs apt-get, or is nil on a machine without it.
+func aptGet() func(ctx context.Context, args ...string) error {
+	if _, err := exec.LookPath("apt-get"); err != nil {
+		return nil
+	}
+	return func(ctx context.Context, args ...string) error {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "apt-get", args...)
+		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			return fmt.Errorf("apt-get %s: %w: %s", strings.Join(args, " "), err, lines[len(lines)-1])
+		}
+		return nil
+	}
 }
 
 // write puts a file on the machine, making the folders above it.
@@ -216,9 +244,9 @@ func runInit(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		*address, *gitlab, *stages, *name = a.address, a.gitlab, strings.Join(a.stages, ","), a.name
+		return initServer(ctx, machine, a, *tokenFile, out)
 	}
-	return initServer(ctx, machine, *address, *gitlab, strings.Split(*stages, ","), *name, *tokenFile, out)
+	return initServer(ctx, machine, answers{address: *address, gitlab: *gitlab, stages: strings.Split(*stages, ","), name: *name}, *tokenFile, out)
 }
 
 // setUpBefore refuses a machine RAS was set up on before.
@@ -229,8 +257,8 @@ func (s setup) setUpBefore() error {
 	return nil
 }
 
-func initServer(ctx context.Context, machine setup, address, gitlab string, stages []string, name, tokenFile string, out io.Writer) error {
-	address, gitlab = strings.TrimSuffix(address, "/"), strings.TrimSuffix(gitlab, "/")
+func initServer(ctx context.Context, machine setup, a answers, tokenFile string, out io.Writer) error {
+	address, gitlab, stages, name := strings.TrimSuffix(a.address, "/"), strings.TrimSuffix(a.gitlab, "/"), a.stages, a.name
 	// Machines pipe RAS's join script into a shell as root, and RAS trusts
 	// the ID tokens GitLab's keys sign: neither may travel where it can be
 	// changed on the way.
@@ -314,9 +342,11 @@ func initServer(ctx context.Context, machine setup, address, gitlab string, stag
 
 	fmt.Fprintf(out, "RAS is running on this machine and listens on 127.0.0.1:7300.\n")
 	host := hostOf(address)
-	https := fmt.Sprintf("Put it behind TLS at %s. With Caddy that is one block: %s { reverse_proxy 127.0.0.1:7300 }", address, host)
+	https := fmt.Sprintf("Put it behind TLS at %s. %s", address, withCaddy(host))
 	if self := machine.tailnet(ctx); self.name != "" && host == self.name {
 		https = machine.serveTailnet(ctx, self, address, out)
+	} else if a.caddy {
+		https = machine.serveCaddy(ctx, address, out)
 	}
 	fmt.Fprintln(out)
 	held := "the token above"

@@ -49,7 +49,13 @@ Write the plan in a few lines: each machine and what you will install, write, st
    ```
 3. **Put RAS behind HTTPS.** RAS listens on `127.0.0.1:7300` and refuses `http://`.
    - On a tailnet: `tailscale serve --bg 7300`. The tailnet needs MagicDNS and HTTPS certificates on. Ask the person to check that the tailnet's access rules let GitLab, its runners and the stage machines reach this machine on 443, and that GitLab's outbound-request settings allow it (Admin, Settings, Network, Outbound requests).
-   - Otherwise: if the machine already runs a web server the person uses, ask how to add RAS to it. If not, install Caddy (`apt-get install -y caddy`), make `/etc/caddy/Caddyfile` exactly `<hostname> { reverse_proxy 127.0.0.1:7300 }`, and `systemctl reload caddy`. A certificate that can't be had almost always means DNS or port 80 is wrong (`journalctl -u caddy -n 50`).
+   - Otherwise: if the machine already runs a web server the person uses, ask how to add RAS to it. If not, install Caddy (`apt-get install -y caddy`), make `/etc/caddy/Caddyfile` exactly these three lines (Caddy refuses the block on one line), and `systemctl reload caddy`:
+     ```
+     <hostname> {
+     	reverse_proxy 127.0.0.1:7300
+     }
+     ```
+     A certificate that can't be had almost always means DNS or port 80 is wrong (`journalctl -u caddy -n 50`).
    - `curl -fsS https://<address>/healthz` must answer `{"ok":true}`. Never work around HTTPS with `http://` or a self-signed certificate.
 4. **Give the person their token without reading it,** over a channel that keeps no output:
    ```sh

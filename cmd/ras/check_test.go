@@ -112,7 +112,7 @@ func TestWhatIsBrokenSaysWhatWentWrongAndWhatToDo(t *testing.T) {
 	s.public = "https://ras.invalid"
 	s.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New("no such host") }
 	got := checked(t, s)
-	if c := got["HTTPS"]; c.State != toFix || !strings.Contains(c.Said, "https://ras.invalid") || !strings.Contains(c.Fix, "ras.invalid { reverse_proxy 127.0.0.1:7300 }") {
+	if c := got["HTTPS"]; c.State != toFix || !strings.Contains(c.Said, "https://ras.invalid") || !strings.Contains(c.Fix, "Caddyfile is three lines: ras.invalid {, then reverse_proxy 127.0.0.1:7300, then }") {
 		t.Errorf("HTTPS: %q %q / %q, want the Caddy block for its name", c.State, c.Said, c.Fix)
 	}
 	if c := got["GitLab"]; c.State != toFix || !strings.Contains(c.Said, "502") || c.Fix != "Let RAS's machine reach GitLab on 443." {

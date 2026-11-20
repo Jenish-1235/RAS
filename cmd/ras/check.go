@@ -81,7 +81,7 @@ func (s *surroundings) https(ctx context.Context) server.Check {
 	if err := s.get(ctx, s.public+"/healthz", nil); err != nil {
 		host := hostOf(s.public)
 		c.State, c.Said = toFix, fmt.Sprintf("RAS can't reach itself at %s: %v.", s.public, err)
-		c.Fix = fmt.Sprintf("Point %s at RAS's machine, let in 80 and 443, and put RAS behind TLS. With Caddy that is one block: %s { reverse_proxy 127.0.0.1:7300 }", host, host)
+		c.Fix = fmt.Sprintf("Point %s at RAS's machine, let in 80 and 443, and put RAS behind TLS. %s", host, withCaddy(host))
 		if strings.HasSuffix(host, ".ts.net") {
 			c.Fix = "On RAS's machine: tailscale serve --bg 7300. The tailnet needs MagicDNS and HTTPS certificates on."
 		}

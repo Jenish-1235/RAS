@@ -58,6 +58,7 @@ It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token onc
 ```sh
 ras host add -target staging      # prints one line to run on the machine
 ras attach                        # in a checkout of each repository
+ras check                         # what RAS still needs around it, each with what to do
 ```
 
 The line `ras host add` prints works once, for 15 minutes. Run on a machine, it fetches the `ras` program from RAS, makes the machine's own token there, registers only the token's hash, and starts the agent. RAS never connects to a machine and never holds a machine's token. No settings are edited and RAS isn't restarted.

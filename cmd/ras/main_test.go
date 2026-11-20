@@ -740,6 +740,35 @@ func TestAPersonMayLeaveAQuestionForTheTeamOrStopBeforeAnythingIsSent(t *testing
 	}
 }
 
+func TestAFolderAPersonLeavesOutIsNotProposedAndWhatRASCantBuildIsSaid(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir := checkout(t, hub, map[string]string{
+		"compose.yaml":     "services:\n  web:\n    build: ./web\n    healthcheck: {test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:8080/up\"]}\n",
+		"web/Dockerfile":   "FROM scratch\nEXPOSE 8080\n",
+		"tools/Dockerfile": "FROM scratch\n",
+	})
+	answering(t, "2\n", true) // tools is no service
+	if _, err := say(t, "attach", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range hub.commit["actions"].([]any) {
+		if name := f.(map[string]any)["file_path"].(string); strings.HasPrefix(name, "tools/") {
+			t.Fatalf("proposed %s, which the person left out", name)
+		}
+	}
+
+	// PetClinic's shape: Compose holds only a database, the app has no Dockerfile.
+	server, hub = newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir = checkout(t, hub, map[string]string{"compose.yaml": "services:\n  db:\n    image: postgres:18\n", "pom.xml": "<project/>\n"})
+	answering(t, "", false)
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil || !strings.Contains(said, "Not drafted: Java code in .") || !strings.Contains(hub.request["description"].(string), "Java code in .: no Compose service builds it") {
+		t.Fatalf("it said:\n%s\n%v\nwant the app RAS can't build said, in the output and the merge request", said, err)
+	}
+}
+
 func TestWaitingForAReleaseEndsWhenItWaitsForAPerson(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		waiting := engine.ReleaseView{Release: engine.Release{ID: "r-0007", Status: engine.Progressing},

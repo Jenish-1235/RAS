@@ -23,9 +23,14 @@ type Draft struct {
 	Guessed  []string          // why each part of it is what it is
 	Asks     []Question        // what a person has to answer before it can be followed
 
-	offered string   // a port it is published on to anyone, other than 80: it may be the way in
-	secrets []unsure // settings named like secrets whose keeping is a person's call
+	offered  string   // a port it is published on to anyone, other than 80: it may be the way in
+	secrets  []unsure // settings named like secrets whose keeping is a person's call
+	unwanted bool     // a person said it is no service RAS releases
 }
+
+// Wanted reports whether the draft is still proposed: a person may have
+// said a folder RAS found is no service of theirs.
+func (d Draft) Wanted() bool { return !d.unwanted }
 
 // unsure is a setting named like a secret, and what RAS made of it.
 type unsure struct{ key, said string }
@@ -111,7 +116,9 @@ func (d Draft) File() string { return path.Join(d.Dir, manifest.File) }
 // out, which belongs to no one service.
 func Drafts(repo fs.FS, name string) (drafts []Draft, notes []string) {
 	drafts = composeDrafts(repo, name)
-	if drafts == nil {
+	if drafts != nil {
+		drafts, notes = beside(repo, name, drafts)
+	} else {
 		for _, s := range Services(repo) {
 			if s.Name == "" {
 				s.Name = name

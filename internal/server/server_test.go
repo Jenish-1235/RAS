@@ -144,6 +144,25 @@ func TestRASSaysWhichGitLabItTrustsToWhoeverItKnows(t *testing.T) {
 	}
 }
 
+func TestChecksAreToldToWhoeverRASKnows(t *testing.T) {
+	srv := newServer(t)
+	if code, _ := do(srv.Routes(), http.MethodGet, "/api/checks", "person-token", ""); code != http.StatusNotFound {
+		t.Fatalf("with nothing to check: %d, want not found", code)
+	}
+	var asked policy.Actor
+	srv.Checks = func(_ context.Context, actor policy.Actor) ([]server.Check, error) {
+		asked = actor
+		return []server.Check{{Name: "Machines", State: "not yet", Said: "No machine calls in on staging.", Fix: "ras host add -target staging"}}, nil
+	}
+	if code, _ := do(srv.Routes(), http.MethodGet, "/api/checks", "", ""); code != http.StatusUnauthorized {
+		t.Fatalf("without a token: %d, want it kept from strangers", code)
+	}
+	code, body := do(srv.Routes(), http.MethodGet, "/api/checks", "agent-token", "")
+	if code != http.StatusOK || !strings.Contains(body, `"state":"not yet"`) || !strings.Contains(body, `"fix":"ras host add -target staging"`) || asked.ID != "bot" {
+		t.Fatalf("%d %s asked as %q, want the checks, looked at as the caller", code, body, asked.ID)
+	}
+}
+
 func TestAPipelineIsWhoTheForgeSaysItIs(t *testing.T) {
 	srv := newServer(t)
 	srv.Pipelines = func(_ context.Context, token string) (policy.Actor, string, bool) {

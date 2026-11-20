@@ -58,6 +58,19 @@ type Server struct {
 	// It is told to any caller RAS knows, so that a person's GitLab token
 	// is sent there and nowhere else.
 	Forge string
+
+	// Checks, when set, looks at what RAS needs around it to release:
+	// HTTPS, GitLab, machines and repositories. It may call other systems,
+	// so it is given the request's context and must keep to a timeout.
+	Checks func(ctx context.Context, actor policy.Actor) ([]Check, error)
+}
+
+// Check is one thing RAS needs around it, and whether it is so.
+type Check struct {
+	Name  string `json:"name"`
+	State string `json:"state"`         // ok, "not yet" (nothing is wrong, something is still to do) or fix
+	Said  string `json:"said"`          // what is true now, in a sentence
+	Fix   string `json:"fix,omitempty"` // what to do, when it isn't ok
 }
 
 // New returns a server. actors maps the SHA-256 of each token to its owner;
@@ -106,6 +119,7 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/ledger/verify", s.handle(s.verify))
 	mux.HandleFunc("GET /api/ledger", s.ledger)
 	mux.HandleFunc("GET /api/forge", s.handle(s.forge))
+	mux.HandleFunc("GET /api/checks", s.handle(s.checks))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { s.Write(w, http.StatusOK, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /api/services/{name}/format", s.handle(s.format))
 	mux.HandleFunc("POST /api/artifacts", s.upload)
@@ -152,6 +166,17 @@ func (s *Server) forge(_ *http.Request, _ policy.Actor) (any, error) {
 		return nil, &engine.Error{Kind: engine.NotFound, Msg: "RAS has no GitLab in its settings, so it takes no pipelines and nothing can be attached to it."}
 	}
 	return map[string]string{"url": s.Forge}, nil
+}
+
+func (s *Server) checks(r *http.Request, actor policy.Actor) (any, error) {
+	if s.Checks == nil {
+		return nil, &engine.Error{Kind: engine.NotFound, Msg: "This RAS doesn't check what it needs around it."}
+	}
+	checks, err := s.Checks(r.Context(), actor)
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]Check{"checks": checks}, nil
 }
 
 func (s *Server) state(r *http.Request, actor policy.Actor) (any, error) {

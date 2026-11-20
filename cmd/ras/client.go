@@ -22,6 +22,7 @@ import (
 	"github.com/Jenish-1235/ras/internal/engine"
 	"github.com/Jenish-1235/ras/internal/ledger"
 	"github.com/Jenish-1235/ras/internal/manifest"
+	"github.com/Jenish-1235/ras/internal/server"
 )
 
 // client is the command line talking to a running RAS over its API. It
@@ -35,6 +36,8 @@ func (c client) run(ctx context.Context, args []string) error {
 	switch {
 	case args[0] == "status":
 		return c.status(ctx)
+	case args[0] == "check":
+		return c.check(ctx)
 	case args[0] == "rehearse":
 		return c.rehearse(ctx, args[1:])
 	case args[0] == "adopt":
@@ -55,6 +58,29 @@ func (c client) run(ctx context.Context, args []string) error {
 		return c.act(ctx, args[1], args[2], args[3:])
 	}
 	return fmt.Errorf("that isn't a full command; run `ras help`")
+}
+
+// check prints what RAS still needs around it. It fails when something
+// must be put right, so a script can stop there.
+func (c client) check(ctx context.Context) error {
+	var answer struct{ Checks []server.Check }
+	if err := c.call(ctx, http.MethodGet, "/api/checks", nil, &answer); err != nil {
+		return err
+	}
+	broken := 0
+	for _, check := range answer.Checks {
+		fmt.Fprintf(c.out, "%-8s %s: %s\n", check.State, check.Name, check.Said)
+		if check.Fix != "" {
+			fmt.Fprintf(c.out, "%-8s %s\n", "", check.Fix)
+		}
+		if check.State == toFix {
+			broken++
+		}
+	}
+	if broken > 0 {
+		return fmt.Errorf("%s to put right", count(broken, "thing"))
+	}
+	return nil
 }
 
 func (c client) status(ctx context.Context) error {
@@ -551,6 +577,9 @@ func answer(res *http.Response, out any) error {
 		var failure struct{ Error struct{ Message string } }
 		if json.Unmarshal(raw, &failure) == nil && failure.Error.Message != "" {
 			return fmt.Errorf("%s", failure.Error.Message)
+		}
+		if res.StatusCode == http.StatusNotFound && res.Request != nil {
+			return fmt.Errorf("RAS doesn't know %s: it is older than this ras program, so update it", res.Request.URL.Path)
 		}
 		return fmt.Errorf("RAS answered %s", res.Status)
 	}

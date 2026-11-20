@@ -1,9 +1,10 @@
 // The first page answers one question: is anything moving, or waiting for
 // me? It says so in a sentence, shows the path every version takes with
 // how each stage stands, and gives room only to a release under way.
+import { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Hand } from "lucide-react";
-import { type Release, type Service, type State } from "../lib/api";
+import { Copy, Hand } from "lucide-react";
+import { type Release, type Service, type State, useChecks } from "../lib/api";
 import { day, list, mood, plural, short } from "../lib/format";
 import { Figure, Light, Panel } from "../components/ui";
 import { Ring } from "../components/charts";
@@ -30,16 +31,54 @@ export function Overview({ state, refresh }: { state: State; refresh: () => void
         </a>
       </header>
 
+      <FirstSteps />
       <AnimatePresence initial={false}>{under.map((r) => <Runway key={r.id} release={r} refresh={refresh} />)}</AnimatePresence>
       {built.map((s) => <Built key={s.name} service={s} refresh={refresh} />)}
 
       <Path state={state} under={under} />
 
       <p className="text-ash">
-        {plural(recent.length, "release")} in the last 14 days{back > 0 && `, ${back} of them stopped and taken back before they did harm`}. Every change since {day(state.first)} is in the{" "}
+        {plural(recent.length, "release")} in the last 14 days{back > 0 && `, ${back} of them stopped and taken back before they did harm`}. {state.first ? `Every change since ${day(state.first)} is` : "Every change will be"} in the{" "}
         <a href="#/ledger" className="text-chalk underline decoration-white/25 underline-offset-4 hover:decoration-white">ledger</a>.
       </p>
     </div>
+  );
+}
+
+// FirstSteps is what RAS still needs around it before it can release on
+// its own, in the order a person sets RAS up. The next thing to do is open
+// with what to do; the rest are a line each, opened on a click. It is gone
+// once RAS has all of it.
+function FirstSteps() {
+  const checks = useChecks();
+  const [open, setOpen] = useState("");
+  const left = checks.filter((c) => c.state !== "ok"), done = checks.filter((c) => c.state === "ok");
+  if (left.length === 0) return null;
+  const shown = left.some((c) => c.name === open) ? open : left[0].name;
+  return (
+    <Panel className="animate-rise grid gap-4 px-7 py-6">
+      <div>
+        <h2 className="text-[20px] font-medium tracking-[-0.02em]">{left.length === 1 ? "One thing is left" : `${left.length} things are left`} before RAS releases on its own.</h2>
+        {done.length > 0 && <p className="mt-1 text-[13px] text-smoke">In place: {list(done.map((c) => c.name))}.</p>}
+      </div>
+      <ol className="grid gap-1">
+        {left.map((c) => (
+          <li key={c.name}>
+            <button className="flex w-full items-baseline gap-3 rounded-lg py-1.5 text-left" onClick={() => setOpen(c.name)} aria-expanded={c.name === shown}>
+              <span className="self-center"><Light mood={c.state === "fix" ? "stopped" : "waiting"} size={7} /></span>
+              <span className="text-[15px] font-medium whitespace-nowrap">{c.name}</span>
+              <span className="min-w-0 truncate text-ash">{c.said}</span>
+            </button>
+            {c.name === shown && c.fix && (
+              <div className="ml-[19px] mb-2 mt-1 flex items-start gap-3 rounded-lg border border-edge bg-black/50 px-3 py-2.5 text-[13px] text-chalk">
+                <span className="min-w-0 flex-1 break-words">{c.fix}</span>
+                <button className="mt-0.5 text-smoke hover:text-chalk shrink-0" onClick={() => navigator.clipboard?.writeText(c.fix!)} aria-label="Copy"><Copy size={14} /></button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Panel>
   );
 }
 

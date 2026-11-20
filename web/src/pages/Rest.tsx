@@ -338,7 +338,7 @@ export function Ledger({ state, by }: { state: State; by: string }) {
   return (
     <div className="grid gap-9">
       <header className="animate-rise pt-6">
-        <h1 className={cx("text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[16em]", broken && "text-stop")}>{broken ? `The ledger doesn't check out: ${check!.problem}.` : `${plural(check?.events ?? state.events, "event")} since ${day(state.first)}. Nothing was changed or removed.`}</h1>
+        <h1 className={cx("text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[16em]", broken && "text-stop")}>{broken ? `The ledger doesn't check out: ${check!.problem}.` : `${plural(check?.events ?? state.events, "event")}${state.first ? ` since ${day(state.first)}` : ""}. Nothing was changed or removed.`}</h1>
         <p className="mt-5 text-ash max-w-[46em]">Every change to RAS is one of these, in order. Each carries the hash of the one before it, so the record can't be edited quietly.</p>
       </header>
 

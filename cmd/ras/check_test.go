@@ -57,7 +57,16 @@ func checked(t *testing.T, s *surroundings) map[string]server.Check {
 }
 
 func TestAFreshRASSaysWhatIsLeftToDoAndHowOnATailnet(t *testing.T) {
-	got := checked(t, around(t, engine.View{Targets: []engine.TargetView{{Name: "vms", Hosts: []driver.Host{{ID: "vm-1", Online: true}}}}}, `{"keys":[{"kid":"a"}]}`))
+	s := around(t, engine.View{Targets: []engine.TargetView{{Name: "vms", Hosts: []driver.Host{{ID: "vm-1", Online: true}}}}}, `{"keys":[{"kid":"a"}]}`)
+	checks, err := s.check(context.Background(), policy.Actor{ID: "you"})
+	var order []string
+	for _, c := range checks {
+		order = append(order, c.Name)
+	}
+	if err != nil || strings.Join(order, ", ") != "HTTPS, GitLab, Machines, Repositories, GitLab reaches RAS, Pipelines reach RAS" {
+		t.Fatalf("%v; checks in the order %v, want the order a person sets RAS up in", err, order)
+	}
+	got := checked(t, s)
 	want := map[string]struct{ state, says string }{
 		"HTTPS":               {isOK, "RAS answers at https://127.0.0.1"},
 		"GitLab":              {isOK, "publishes the keys"},

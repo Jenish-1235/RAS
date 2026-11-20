@@ -12,6 +12,7 @@ The screen people watch RAS on: one page and its files, kept in the binary and s
 - The page is served with a policy that lets a browser load only RAS's own files and forbids inline script and being framed. A style the page writes itself (the dialogs' scroll lock) must carry the nonce of the response that served the page: each response makes one, puts it in the policy and in the page's `csp-nonce` meta, and the page hands it to the code that writes styles. Text reaches the page as text, never as markup.
 - The token is kept in the tab (`sessionStorage`) and is gone when the tab closes. It may be handed over as `/#t=TOKEN`, which a browser never sends, and is taken out of the address at once.
 - Every page opens with the answer to its question in one sentence. What backs it is underneath.
+- Until RAS has everything it needs around it (`GET /api/checks`), the overview opens with what is left, in setup order: the next thing open with what to do and a copy button, the rest a line each. Checks are asked for every 30 seconds, since each may call GitLab; a RAS too old to answer shows none.
 - Matte black, white light. Colour appears only where something has a state: needs a person, live, failed.
 
 ## Connections

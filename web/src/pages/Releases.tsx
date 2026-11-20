@@ -40,7 +40,7 @@ export function Releases({ state, refresh, within }: { state: State; refresh: ()
       {within && <a href="#/releases" className="label inline-flex items-center gap-1.5 hover:text-chalk w-fit -mb-4"><ArrowLeft size={13} /> Projects</a>}
       <header className="animate-rise pt-6 flex flex-wrap items-end gap-x-16 gap-y-8">
         <div className="min-w-0 flex-1">
-          <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{within ? within : `${plural(mine.length, "release")} since ${day(state.first)}.`}</h1>
+          <h1 className="text-[52px] leading-[1.04] font-medium tracking-[-0.045em] max-w-[15em]">{within ? within : `${plural(mine.length, "release")}${state.first ? ` since ${day(state.first)}` : ""}.`}</h1>
           <p className="mt-5 text-ash">{within && `${plural(mine.length, "release")}. `}{n("completed")} went live{n("rolled-back") > 0 && `, ${n("rolled-back")} ${n("rolled-back") === 1 ? "was" : "were"} stopped and taken back before ${n("rolled-back") === 1 ? "it" : "they"} did harm`}.</p>
         </div>
         <div className="w-[320px] max-w-full"><Bars bars={bars} height={64} /></div>

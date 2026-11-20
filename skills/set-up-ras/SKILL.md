@@ -38,7 +38,7 @@ Write the plan in a few lines: each machine and what you will install, write, st
 ## 4. Carry it out, checking each step
 
 1. **Install `ras`** on the RAS machine (`curl -fsSL https://ras.devcat.site/install.sh | sudo sh`) and on the person's own computer (the same, without `sudo`). It checks the build against `SHA256SUMS` and refuses one that doesn't match.
-2. **Start RAS,** as root:
+2. **Start RAS,** as root. If the person is at the machine's terminal themselves, they can run `sudo ras init -token-file /root/ras-token`: it asks them the same things line by line and sets up HTTPS itself. When you run it, always pass flags, so it asks nothing:
    ```sh
    ras init -url https://<address> -gitlab https://<gitlab> -stages <stages> -name <the person's name> -token-file /root/ras-token
    ```
@@ -47,9 +47,9 @@ Write the plan in a few lines: each machine and what you will install, write, st
    curl -fsSL https://ras.devcat.site/dl/ras-linux-<arch> -o /var/lib/ras-server/cli/ras-linux-<arch>
    curl -fsSL https://ras.devcat.site/dl/SHA256SUMS | grep " ras-linux-<arch>$" >> /var/lib/ras-server/cli/SHA256SUMS
    ```
-3. **Put RAS behind HTTPS.** RAS listens on `127.0.0.1:7300` and refuses `http://`.
-   - On a tailnet: `tailscale serve --bg 7300`. The tailnet needs MagicDNS and HTTPS certificates on. Ask the person to check that the tailnet's access rules let GitLab, its runners and the stage machines reach this machine on 443, and that GitLab's outbound-request settings allow it (Admin, Settings, Network, Outbound requests).
-   - Otherwise: if the machine already runs a web server the person uses, ask how to add RAS to it. If not, install Caddy (`apt-get install -y caddy`), make `/etc/caddy/Caddyfile` exactly these three lines (Caddy refuses the block on one line), and `systemctl reload caddy`:
+3. **Make sure RAS answers over HTTPS.** Read what `ras init` printed under "Next": while HTTPS isn't done, its first step says what is left.
+   - On a tailnet, with `-url` the machine's tailnet name, `ras init` ran `tailscale serve --bg 7300` itself and waited for RAS to answer. If its first step says HTTPS certificates are off, or that something else already serves 443, tell the person and do what it says only with their yes. Ask the person to check that the tailnet's access rules let GitLab, its runners and the stage machines reach this machine on 443, and that GitLab's outbound-request settings allow it (Admin, Settings, Network, Outbound requests).
+   - Otherwise `ras init` installed nothing. If the machine already runs a web server the person uses, ask how to add RAS to it. If not, install Caddy (`apt-get install -y caddy`), make `/etc/caddy/Caddyfile` exactly these three lines (Caddy refuses the block on one line), and `systemctl reload caddy`:
      ```
      <hostname> {
      	reverse_proxy 127.0.0.1:7300
@@ -66,7 +66,7 @@ Write the plan in a few lines: each machine and what you will install, write, st
    - Docker if missing: `apt-get install -y docker.io`.
    - Log it in to the registry, the deploy token read from its file inside the command: `docker login <registry> -u <user> --password-stdin < <file>`.
    - `ras host add -target <stage> -name <name>` prints a few lines with one `curl ... | sudo sh -s -- <code>` line. Pass that line straight to the machine in the same command, without showing it. It works once, for 15 minutes.
-   - It has joined when `/api/state` lists it in `targets[].hosts[]` under its stage with `online: true`. If not within a minute, read `journalctl -u ras-agent -n 50` on the machine.
+   - It has joined when `ras check` no longer names its stage under Machines, or `/api/state` lists it in `targets[].hosts[]` under its stage with `online: true`. If not within a minute, read `journalctl -u ras-agent -n 50` on the machine.
 6. **Attach the repository** with the `attach-a-repository` skill. You run it with the person's token and no terminal, so its questions go into the merge request; a person needs no grant. Then:
    - Put every secret `ras attach` lists, with the person, at the path it gives, on every machine of its stages. A release is refused where one is missing.
    - Start the first pipeline on the default branch (`POST https://<gitlab>/api/v4/projects/<id>/pipeline?ref=<branch>`, or Run pipeline in GitLab) and follow it until it passes.
@@ -76,7 +76,7 @@ If a step fails, stop. Say exactly what was changed and what was not, and what y
 
 ## 5. Report
 
-From `/api/state` (or the `read-the-platform` skill once an MCP client is connected to `https://<address>/mcp` with a token as a bearer header), tell the person: RAS's address; each stage, its machines and whether each is online; the repository attached and its first release; where their token is; anything you skipped, left for them, or that failed. Say plainly that a first release goes to every machine of a stage at once with nothing to compare it with, and that a job after traffic, such as a smoke test, runs only after the hold.
+Run `ras check` with the person's token: every line that isn't `ok` says what to do, and the person sees the same list on RAS's screen until everything is in place. From it and `/api/state` (or the `read-the-platform` skill once an MCP client is connected to `https://<address>/mcp` with a token as a bearer header), tell the person: RAS's address; each stage, its machines and whether each is online; the repository attached and its first release; where their token is; anything you skipped, left for them, or that failed. Say plainly that a first release goes to every machine of a stage at once with nothing to compare it with, and that a job after traffic, such as a smoke test, runs only after the hold.
 
 ## Rules
 

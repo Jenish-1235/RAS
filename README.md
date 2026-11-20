@@ -47,13 +47,18 @@ Say more when you want more: `steps`, `checks`, `approval`, `soakSeconds`, an `s
 
 ## Run it for real
 
-On the machine that will be the RAS server, as root, with the `ras` program in `/usr/local/bin`:
+On the machine that will be the RAS server, a Linux machine with systemd:
 
 ```sh
-ras init -url https://ras.example.com -gitlab https://gitlab.example.com -stages staging,production
+curl -fsSL https://ras.devcat.site/install.sh | sudo sh
+sudo ras init
 ```
 
-Or run `sudo ras init` alone: it finds out what it can, such as the machine's tailnet name, asks the rest one line at a time, and sets up HTTPS itself: with `tailscale serve` on a tailnet, or elsewhere, on a machine with apt and no web server, by installing Caddy if you say yes. It writes `/etc/ras/ras.json`, starts RAS as a service, and shows your token once. Add `-token-file /root/ras-token` to have the token written to that file, readable only by root, instead of shown: what to use when an agent sets RAS up, so the token never reaches its transcript. Put RAS behind TLS at that address; RAS itself listens on `127.0.0.1:7300`. RAS sends a token only over HTTPS, or over plain HTTP to the machine it runs on, so an `http://` address for RAS or for GitLab is refused. `ras init` offers machines and pipelines the `ras` program for its own kind of CPU only; put the other kind beside it in `/var/lib/ras-server/cli` if they differ. Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set (and your own `GITLAB_TOKEN` for `ras attach`):
+`ras init` finds out what it can, such as the machine's tailnet name, and asks the rest one line at a time: RAS's address, your GitLab, the stages, your name. Nothing changes until the last answer. It writes `/etc/ras/ras.json`, starts RAS as a service on `127.0.0.1:7300`, and puts it behind HTTPS itself: with `tailscale serve` on a tailnet, or elsewhere, on a machine with apt and no web server, by installing Caddy if you say yes. A web server it finds is left alone, and it tells you what to add. It ends with the address to open and shows your token once; `-token-file /root/ras-token` writes the token to that root-only file instead.
+
+With flags it asks nothing, for scripts and agents: `ras init -url https://ras.example.com -gitlab https://gitlab.example.com -stages staging,production -token-file /root/ras-token`. It still sets up `tailscale serve` when the address is the machine's tailnet name, and installs nothing otherwise. RAS sends a token only over HTTPS, or over plain HTTP to the machine it runs on, so an `http://` address for RAS or for GitLab is refused. `ras init` offers machines and pipelines the `ras` program for its own kind of CPU only; put the other kind beside it in `/var/lib/ras-server/cli` if they differ.
+
+Then, from your own machine, with `RAS_URL` and `RAS_TOKEN` set (and your own `GITLAB_TOKEN` for `ras attach`), or on RAS's screen, which opens with the same list until everything is in place:
 
 ```sh
 ras host add -target staging      # prints one line to run on the machine

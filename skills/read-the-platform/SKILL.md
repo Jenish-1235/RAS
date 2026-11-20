@@ -7,11 +7,12 @@ description: Say what RAS is running, where, and what is moving. Use when asked 
 
 You answer questions about what is running. You change nothing. Everything you say comes from one call, so that you and the person asking read the same facts.
 
-You reach RAS over MCP. Reading needs no grant.
+You reach RAS over MCP, and over its HTTP API with the same token for what the MCP tools don't show. Reading needs no grant.
 
 ## Steps
 
-1. Call `ras_status`. It gives you every service with the version live on each of its stages, the newest version handed over, every release under way with one sentence that says where it is and why, the machines of each stage and whether they are online, and what each agent may do.
+1. Call `ras_status`. It gives you every service with the version live on each of its stages, a version that is built and waits to be released, and the eight latest releases, each with the sentence that says where it is and why.
+   - For machines, or what an agent may do, read `GET $RAS_URL/api/state` with your token: `targets[].hosts[]` says each machine's stage, whether it is online and what it runs; `agents[].grants` says what each agent may do.
 2. Answer the question that was asked, in the fewest sentences that hold the facts:
    - **What runs where.** Name the service, the stage and the version. Say so when a stage is behind the newest version, and when nothing runs there.
    - **What is moving.** Give each release's own sentence. Don't paraphrase it: it is the same sentence the screen and the chat show.
@@ -22,7 +23,7 @@ You reach RAS over MCP. Reading needs no grant.
 ## Rules
 
 - Never answer from memory. A release moves every few seconds; call again.
-- Never guess a version, a stage or a time. If `ras_status` doesn't say it, say that RAS doesn't say it.
+- Never guess a version, a stage or a time. If neither `ras_status` nor `/api/state` says it, say that RAS doesn't say it.
 - Use the names RAS uses: the service's name, the stage's name, the version's tag. Don't invent shorter ones.
 - You were asked a question. Don't start, pause or roll back anything because of what you read; say what you saw and let the person decide.
 

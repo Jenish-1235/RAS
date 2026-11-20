@@ -283,6 +283,7 @@ Point an MCP client at `https://your-ras/mcp` with the agent's token. An agent w
 
 | Skill | When |
 | --- | --- |
+| `set-up-ras` | RAS itself is to be installed: the agent works in the person's terminal, keeps every token out of its output and stops at each change to a machine |
 | `read-the-platform` | someone asks what runs where, or what is moving or waiting |
 | `describe-a-service` | a repository needs its `ras.yaml` written or corrected: RAS drafts by rule, the agent answers what RAS couldn't tell, a person merges |
 | `attach-a-repository` | a repository is to be put under RAS, for the services a grant names |

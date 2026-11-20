@@ -21,7 +21,39 @@ type Draft struct {
 	Dir      string            // the service's folder, where the manifest goes
 	Manifest manifest.Manifest // what RAS made of the code
 	Guessed  []string          // why each part of it is what it is
-	Asks     []string          // what a person has to answer before it can be followed
+	Asks     []Question        // what a person has to answer before it can be followed
+}
+
+// A Question is something RAS couldn't tell from the repository. Text is
+// the sentence `ras plan` and the merge request show. Choices, when it has
+// any, are the answers a person may give there and then, each with what it
+// changes in the drafts; a question without them is answered by editing
+// the manifest.
+type Question struct {
+	Text    string
+	Choices []Choice
+}
+
+// A Choice is one answer to a Question.
+type Choice struct {
+	Answer string
+	apply  func(drafts []Draft)
+}
+
+// Apply writes the answer into the drafts it concerns, found by service
+// name, so it holds however the drafts were filtered or ordered since.
+func (c Choice) Apply(drafts []Draft) { c.apply(drafts) }
+
+// ask adds a question that is answered by editing the manifest.
+func (d *Draft) ask(text string) { d.Asks = append(d.Asks, Question{Text: text}) }
+
+// Asked is every question as its sentence.
+func (d Draft) Asked() []string {
+	texts := make([]string, len(d.Asks))
+	for i, q := range d.Asks {
+		texts[i] = q.Text
+	}
+	return texts
 }
 
 // File is where the draft's manifest goes, from the repository's root.
@@ -62,11 +94,22 @@ func oneWayIn(drafts []Draft) []Draft {
 	if len(public) < 2 {
 		return drafts
 	}
+	q := Question{Text: fmt.Sprintf("listens.public: %s are each reached from outside, and a stage has one way in. Say public: true on the one people open.", strings.Join(public, ", "))}
+	for _, name := range public {
+		q.Choices = append(q.Choices, Choice{Answer: name, apply: func(drafts []Draft) {
+			for i := range drafts {
+				if drafts[i].Manifest.Service == name {
+					drafts[i].Manifest.Listens.Public = true
+				}
+			}
+		}})
+	}
+	q.Choices = append(q.Choices, Choice{Answer: "none of them", apply: func([]Draft) {}})
 	for i := range drafts {
 		if d := &drafts[i]; d.Manifest.Listens.Public {
 			d.Manifest.Listens.Public = false
 			d.Guessed = without(d.Guessed, "listens.public")
-			d.Asks = append(d.Asks, fmt.Sprintf("listens.public: %s are each reached from outside, and a stage has one way in. Say public: true on the one people open.", strings.Join(public, ", ")))
+			d.Asks = append(d.Asks, q)
 		}
 	}
 	return drafts
@@ -75,7 +118,9 @@ func oneWayIn(drafts []Draft) []Draft {
 // check adds the checks RAS read from a service's code to its draft, and
 // what it couldn't tell about them.
 func (d *Draft) check(p Plan) {
-	d.Asks = append(d.Asks, p.Unknown...)
+	for _, unknown := range p.Unknown {
+		d.ask(unknown)
+	}
 	for _, step := range p.Steps {
 		// ".NET test" is a name only once it is letters, digits and dashes.
 		name := strings.Trim(unnamed.ReplaceAllString(strings.ToLower(step.Name), "-"), "-")
@@ -86,7 +131,7 @@ func (d *Draft) check(p Plan) {
 		d.Guessed = append(d.Guessed, fmt.Sprintf("checks.%s: %s", name, step.Why))
 		// A test that skips passes, and nobody should call that tested.
 		if len(step.Skips) > 0 {
-			d.Asks = append(d.Asks, fmt.Sprintf("checks.%s: its tests read %s and skip without it, and a test that skips passes. Give it under env, and what the tests need next to them under beside.", name, strings.Join(step.Skips, " and ")))
+			d.ask(fmt.Sprintf("checks.%s: its tests read %s and skip without it, and a test that skips passes. Give it under env, and what the tests need next to them under beside.", name, strings.Join(step.Skips, " and ")))
 		}
 	}
 }
@@ -98,7 +143,7 @@ func draft(s Service) Draft {
 	d.check(s.Plan)
 	build := s.Plan.Build
 	if build == nil {
-		d.Asks = append(d.Asks, "listens.port: say which port the service answers on inside its container.")
+		d.ask("listens.port: say which port the service answers on inside its container.")
 		return d
 	}
 	d.Manifest.Build.Dockerfile = build.Dockerfile
@@ -110,7 +155,7 @@ func draft(s Service) Draft {
 		d.Guessed = append(d.Guessed, fmt.Sprintf("build.context: %s sits beside the code, so the build reads %s; change it if the Dockerfile copies from above", build.Dockerfile, folder))
 	}
 	if d.Manifest.Listens.Port = build.Port; build.Port == 0 {
-		d.Asks = append(d.Asks, fmt.Sprintf("listens.port: %s exposes no port. Say which port the service answers on inside its container, or leave listens out if nothing calls it.", build.Dockerfile))
+		d.ask(fmt.Sprintf("listens.port: %s exposes no port. Say which port the service answers on inside its container, or leave listens out if nothing calls it.", build.Dockerfile))
 	} else {
 		d.Guessed = append(d.Guessed, fmt.Sprintf("listens.port: %s exposes %d", build.Dockerfile, build.Port))
 	}
@@ -120,7 +165,7 @@ func draft(s Service) Draft {
 			job.When = manifest.Before
 			d.Guessed = append(d.Guessed, fmt.Sprintf("jobs.%s: %s; a migration runs before the new version takes traffic", part.Name, part.Why))
 		} else {
-			d.Asks = append(d.Asks, fmt.Sprintf("jobs.%s.when: say whether %s runs before or after a stage's traffic moves, or take the job out.", part.Name, part.Dockerfile))
+			d.ask(fmt.Sprintf("jobs.%s.when: say whether %s runs before or after a stage's traffic moves, or take the job out.", part.Name, part.Dockerfile))
 		}
 		if d.Manifest.Jobs == nil {
 			d.Manifest.Jobs = map[string]manifest.Job{}

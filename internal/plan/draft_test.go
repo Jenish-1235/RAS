@@ -30,7 +30,7 @@ func TestADraftKeepsApartWhatWasGuessedAndWhatMustBeAnswered(t *testing.T) {
 	if m.Jobs["migrate"].When != manifest.Before || m.Jobs["seed"].When != "" {
 		t.Fatalf("its jobs are %+v, want the migration before traffic and the other left to be answered", m.Jobs)
 	}
-	guessed, asks := strings.Join(d.Guessed, "\n"), strings.Join(d.Asks, "\n")
+	guessed, asks := strings.Join(d.Guessed, "\n"), strings.Join(d.Asked(), "\n")
 	for _, want := range []string{"checks.test:", "build:", "listens.port: Dockerfile exposes 8080", "jobs.migrate:"} {
 		if !strings.Contains(guessed, want) {
 			t.Errorf("guessed:\n%s\nwant it to say why of %s", guessed, want)
@@ -44,7 +44,7 @@ func TestADraftKeepsApartWhatWasGuessedAndWhatMustBeAnswered(t *testing.T) {
 func TestADraftAsksForWhatNoFileShows(t *testing.T) {
 	all, _ := Drafts(fstest.MapFS{"Dockerfile": {Data: []byte("FROM scratch\n")}}, "worker")
 	d := all[0]
-	if asks := strings.Join(d.Asks, "\n"); !strings.Contains(asks, "listens.port: Dockerfile exposes no port") {
+	if asks := strings.Join(d.Asked(), "\n"); !strings.Contains(asks, "listens.port: Dockerfile exposes no port") {
 		t.Fatalf("asks:\n%s\nwant the port asked for", asks)
 	}
 	if _, err := d.Manifest.Write(); err != nil {
@@ -81,7 +81,7 @@ func TestARepositoryWhoseDockerfilesAreKeptApartFromItsCodeIsOneService(t *testi
 	if m.Checks["test"].Image == "" {
 		t.Errorf("its checks are %+v, want those of the code at the root", m.Checks)
 	}
-	asks := strings.Join(drafts[0].Asks, "\n")
+	asks := strings.Join(drafts[0].Asked(), "\n")
 	if !strings.Contains(asks, "packaging/debian/Dockerfile, packaging/rpm/Dockerfile build this repository too") || strings.Contains(asks, "found no Dockerfile") {
 		t.Errorf("asks:\n%s\nwant the other Dockerfiles named, to choose between", asks)
 	}

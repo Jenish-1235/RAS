@@ -109,12 +109,12 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 			t.Errorf("settings.%s = %+v, want %+v", key, m.Settings[key], setting)
 		}
 	}
-	if asks := strings.Join(app.Asks, "\n"); strings.Contains(asks, "mounts") {
+	if asks := strings.Join(app.Asked(), "\n"); strings.Contains(asks, "mounts") {
 		t.Errorf("asks:\n%s\nwant nothing asked about its own code being mounted", asks)
 	}
 	// What .env says is a developer's, and the draft is committed.
-	if _, kept := m.Settings["REGION"]; kept || !strings.Contains(strings.Join(app.Asks, "\n"), "settings.REGION: compose.yaml takes REGION from the .env file") {
-		t.Errorf("REGION is %+v and asks are %v, want it asked for and never copied from .env", m.Settings["REGION"], app.Asks)
+	if _, kept := m.Settings["REGION"]; kept || !strings.Contains(strings.Join(app.Asked(), "\n"), "settings.REGION: compose.yaml takes REGION from the .env file") {
+		t.Errorf("REGION is %+v and asks are %v, want it asked for and never copied from .env", m.Settings["REGION"], app.Asked())
 	}
 
 	worker := drafts["shop-worker"].Manifest
@@ -137,7 +137,7 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 	if got := db.Manifest.Settings["POSTGRES_PASSWORD"]; got != (manifest.Setting{Secret: "db-password", Generate: true}) {
 		t.Errorf("its password is %+v, want the secret the app's address holds too", got)
 	}
-	if asks := strings.Join(db.Asks, "\n"); !strings.Contains(asks, "settings.POSTGRES_INITDB_ARGS_KEY") {
+	if asks := strings.Join(db.Asked(), "\n"); !strings.Contains(asks, "settings.POSTGRES_INITDB_ARGS_KEY") {
 		t.Errorf("asks:\n%s\nwant a secret written out in the file pointed at", asks)
 	}
 
@@ -212,7 +212,7 @@ services:
 `}), "an-unusually-long-repository-name")
 
 	api := drafts["an-unusually-long-repository-name-api-server"]
-	asks := strings.Join(api.Asks, "\n")
+	asks := strings.Join(api.Asked(), "\n")
 	for _, want := range []string{
 		"service:", "alias:", "build: compose.yml builds it from ../elsewhere/Dockerfile",
 		"command:", "settings.REGION:", "settings.DSN:", "env_file", "mounts ./config.yml", "data: compose.yml keeps /b as well as /a",
@@ -224,7 +224,7 @@ services:
 	if len(api.Manifest.Settings) != 0 || api.Manifest.Command != nil {
 		t.Errorf("drafted %+v, want nothing filled in for what was asked", api.Manifest)
 	}
-	bridge := strings.Join(drafts["an-unusually-long-repository-name-bridge"].Asks, "\n")
+	bridge := strings.Join(drafts["an-unusually-long-repository-name-bridge"].Asked(), "\n")
 	if !strings.Contains(bridge, "image:") || !strings.Contains(bridge, "listens.port:") {
 		t.Errorf("asks:\n%s\nwant its image and its port asked", bridge)
 	}
@@ -289,7 +289,7 @@ func TestADraftHoldsNothingFromTheDotEnvFile(t *testing.T) {
 	if strings.Contains(string(written), password) || strings.Contains(string(written), "debug") {
 		t.Fatalf("the draft holds what .env says:\n%s", written)
 	}
-	if asks := strings.Join(app.Asks, "\n"); !strings.Contains(asks, "settings.DATABASE_URL:") || !strings.Contains(asks, "settings.LOG_LEVEL:") {
+	if asks := strings.Join(app.Asked(), "\n"); !strings.Contains(asks, "settings.DATABASE_URL:") || !strings.Contains(asks, "settings.LOG_LEVEL:") {
 		t.Fatalf("asks:\n%s\nwant both settings .env gives asked for", asks)
 	}
 }
@@ -306,8 +306,8 @@ func TestNoDraftLandsOutsideTheRepository(t *testing.T) {
 		if d.Manifest.Service != "shop-app" {
 			t.Fatalf("drafted %s, want nothing from a name Compose itself refuses", d.Manifest.Service)
 		}
-		if !strings.Contains(strings.Join(d.Asks, "\n"), "which this repository doesn't hold") {
-			t.Fatalf("asks %v, want the build outside the repository asked about", d.Asks)
+		if !strings.Contains(strings.Join(d.Asked(), "\n"), "which this repository doesn't hold") {
+			t.Fatalf("asks %v, want the build outside the repository asked about", d.Asked())
 		}
 	}
 }
@@ -357,8 +357,8 @@ func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
 	if api.Manifest.Listens.Health != "" {
 		t.Errorf("api's health is %q, taken from a check of another port", api.Manifest.Listens.Health)
 	}
-	if worker.Manifest.Command != nil || !strings.Contains(strings.Join(worker.Asks, "\n"), "QUEUE") {
-		t.Errorf("worker starts with %q and asks %v, want a word only .env fills asked for", worker.Manifest.Command, worker.Asks)
+	if worker.Manifest.Command != nil || !strings.Contains(strings.Join(worker.Asked(), "\n"), "QUEUE") {
+		t.Errorf("worker starts with %q and asks %v, want a word only .env fills asked for", worker.Manifest.Command, worker.Asked())
 	}
 	if worker.Manifest.Data != "" || cache.Manifest.Data != "/data" {
 		t.Errorf("data is %q for the worker and %q for the cache, want none for scratch space and /data for the volume", worker.Manifest.Data, cache.Manifest.Data)
@@ -366,8 +366,8 @@ func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
 	if cache.Manifest.Image != "redis:7.4" {
 		t.Errorf("the cache runs %q, want the default: a variable set to nothing counts as unset with :-", cache.Manifest.Image)
 	}
-	if proxy.Manifest.Image != "caddy:2" || strings.Contains(strings.Join(proxy.Asks, "\n"), "image:") {
-		t.Errorf("the proxy runs %q and asks %v, want the variable that is set, and nothing missing", proxy.Manifest.Image, proxy.Asks)
+	if proxy.Manifest.Image != "caddy:2" || strings.Contains(strings.Join(proxy.Asked(), "\n"), "image:") {
+		t.Errorf("the proxy runs %q and asks %v, want the variable that is set, and nothing missing", proxy.Manifest.Image, proxy.Asked())
 	}
 }
 
@@ -418,7 +418,7 @@ func TestAComposeFileIsFoundWhereverItIsKept(t *testing.T) {
 	if built := path.Join(control.Dir, control.Manifest.Build.Dockerfile); built != "deploy/Dockerfile" || control.Manifest.Listens.Port != 8080 {
 		t.Errorf("control is built from %s and listens on %d, want the paths read from the Compose file's own folder", built, control.Manifest.Listens.Port)
 	}
-	asks := strings.Join(control.Asks, "\n")
+	asks := strings.Join(control.Asked(), "\n")
 	if !strings.Contains(asks, "RAS read deploy/local/docker-compose.yml. e2e/compose.yaml is Compose too") || strings.Contains(asks, "vendor") || strings.Contains(asks, "override") {
 		t.Errorf("asks:\n%s\nwant the other Compose file named, and nothing from vendor or an override", asks)
 	}
@@ -461,8 +461,8 @@ func TestAServiceThatRunsOnceWithAnothersBuildIsAJobOfIt(t *testing.T) {
 	if !slices.Contains(app.Manifest.Needs, "shop-db") {
 		t.Errorf("the app needs %v, want the database its migration needs", app.Manifest.Needs)
 	}
-	if !strings.Contains(strings.Join(app.Asks, "\n"), "jobs.migrate: compose.yaml gives it MIGRATE_LOCK") {
-		t.Errorf("asks %v, want the setting only the migration has asked about", app.Asks)
+	if !strings.Contains(strings.Join(app.Asked(), "\n"), "jobs.migrate: compose.yaml gives it MIGRATE_LOCK") {
+		t.Errorf("asks %v, want the setting only the migration has asked about", app.Asked())
 	}
 }
 

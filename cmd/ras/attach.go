@@ -135,7 +135,7 @@ func request(ctx context.Context, out io.Writer, projects gitlab.Projects, proje
 		proposal.Files[d.File()] = string(content)
 		fmt.Fprintf(&body, "\n### %s (`%s`)\n", d.Manifest.Service, d.File())
 		list(&body, "What RAS guessed, and why", d.Guessed)
-		list(&body, "What a person has to decide before merging", d.Asks)
+		list(&body, "What a person has to decide before merging", d.Asked())
 	}
 	proposal.Description = body.String()
 	address, fresh, err := projects.Propose(ctx, project, proposal)
@@ -149,7 +149,7 @@ func request(ctx context.Context, out io.Writer, projects gitlab.Projects, proje
 	fmt.Fprintf(out, "%s in %s had no %s. RAS drafted one for each and opened a merge request:\n  %s\n\n", count(len(drafts), "service"), project.Path, manifest.File, address)
 	for _, d := range drafts {
 		fmt.Fprintf(out, "  %-26s %s\n", d.Manifest.Service, d.File())
-		for _, ask := range d.Asks {
+		for _, ask := range d.Asked() {
 			fmt.Fprintf(out, "      to decide: %s\n", ask)
 		}
 	}

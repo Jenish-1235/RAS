@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -26,6 +28,7 @@ var personName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 type answers struct {
 	address, gitlab, name string
 	stages                []string
+	caddy                 bool // install Caddy to give RAS HTTPS at its address
 }
 
 // interview finds out what it can about this machine and asks a person
@@ -83,6 +86,23 @@ func (s setup) interview(ctx context.Context, in io.Reader, out io.Writer) (answ
 		var err error
 		if a.address, err = ask("Which address will RAS have? Its name must point at this machine, such as https://ras.example.com: ", "", config.Secure); err != nil {
 			return a, err
+		}
+		host := hostOf(a.address)
+		if addrs, err := s.lookup(ctx, "ip", host); err != nil || len(addrs) == 0 {
+			fmt.Fprintf(out, "  %s doesn't resolve yet. Point it at this machine, with 80 and 443 open, or no certificate can be had for it.\n", host)
+		}
+		_, err = os.Stat(filepath.Join(s.root, "etc/caddy/Caddyfile"))
+		switch {
+		case err == nil || s.listening(80) || s.listening(443):
+			fmt.Fprintln(out, "  This machine already runs a web server, so RAS leaves it alone. At the end you'll get what to add to it.")
+		case s.aptGet == nil:
+			fmt.Fprintln(out, "  RAS can install Caddy only with apt, which this machine hasn't. At the end you'll get what to set up.")
+		default:
+			install, err := ask(fmt.Sprintf("Install Caddy to get RAS a certificate for %s? [Y/n] ", host), "y", yesOrNo)
+			if err != nil {
+				return a, err
+			}
+			a.caddy = strings.EqualFold(install, "y")
 		}
 	}
 
@@ -217,6 +237,37 @@ func (s setup) serveTailnet(ctx context.Context, self tailnetSelf, address strin
 	c := s.answering(ctx, &surroundings{public: address, web: s.web})
 	if c.State != isOK {
 		return c.Said + " " + c.Fix
+	}
+	fmt.Fprintln(out, c.Said)
+	return ""
+}
+
+// serveCaddy installs Caddy, which gets RAS a certificate for its address
+// and passes requests on to it, and waits for RAS to answer there. The
+// interview offers it only where no web server runs, so the Caddyfile it
+// writes replaces only the one its package came with. It returns what is
+// still to do, or "" when RAS answers.
+func (s setup) serveCaddy(ctx context.Context, address string, out io.Writer) string {
+	host := hostOf(address)
+	block := fmt.Sprintf("%s { reverse_proxy 127.0.0.1:7300 }", host)
+	fmt.Fprintln(out, "Installing Caddy to get a certificate.")
+	// A fresh machine's package lists may be too old to find Caddy.
+	err := s.aptGet(ctx, "update")
+	if err == nil {
+		err = s.aptGet(ctx, "install", "-y", "caddy")
+	}
+	if err == nil {
+		err = s.write("etc/caddy/Caddyfile", 0o644, block+"\n")
+	}
+	if err == nil {
+		err = s.systemctl(ctx, "reload", "caddy")
+	}
+	if err != nil {
+		return fmt.Sprintf("Caddy couldn't be set up: %v. Put RAS behind TLS at %s yourself; with Caddy that is one block: %s", err, address, block)
+	}
+	c := s.answering(ctx, &surroundings{public: address, web: s.web})
+	if c.State != isOK {
+		return c.Said + " Caddy is installed; a certificate that can't be had almost always means DNS or port 80 is wrong: journalctl -u caddy -n 50"
 	}
 	fmt.Fprintln(out, c.Said)
 	return ""

@@ -53,7 +53,11 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	forge, projectPath, err := remote(ctx, *dir)
+	forge, err := trusted(ctx, client{settings, out})
+	if err != nil {
+		return err
+	}
+	projectPath, err := remote(ctx, *dir, forge)
 	if err != nil {
 		return err
 	}
@@ -176,24 +180,34 @@ func drafted(drafts []plan.Draft) []string {
 	return names
 }
 
-// remote returns the GitLab a checkout's origin is on and the project's
-// path there.
-func remote(ctx context.Context, dir string) (forge, project string, err error) {
+// trusted asks RAS which GitLab it takes pipelines from. The person's own
+// GitLab token is sent there and nowhere else: never to wherever a
+// checkout's origin happens to point.
+func trusted(ctx context.Context, ras client) (string, error) {
+	var forge struct{ URL string }
+	if err := ras.call(ctx, http.MethodGet, "/api/forge", nil, &forge); err != nil {
+		return "", fmt.Errorf("RAS didn't say which GitLab it takes pipelines from, so your GitLab token was sent nowhere: %w", err)
+	}
+	if err := config.Secure(forge.URL); err != nil {
+		return "", fmt.Errorf("the GitLab RAS takes pipelines from: %w", err)
+	}
+	return strings.TrimSuffix(forge.URL, "/"), nil
+}
+
+// remote returns the path of the checkout's project on forge. Its origin's
+// address isn't repeated in an error, since it may hold credentials.
+func remote(ctx context.Context, dir, forge string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	address, err := exec.CommandContext(ctx, "git", "-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil {
-		return "", "", fmt.Errorf("%s isn't a checkout with a remote called origin, so RAS can't tell which project it is", dir)
+		return "", fmt.Errorf("%s isn't a checkout with a remote called origin, so RAS can't tell which project it is", dir)
 	}
-	forge, project, ok := gitlab.Remote(string(address))
+	project, ok := gitlab.ProjectOn(forge, string(address))
 	if !ok {
-		return "", "", fmt.Errorf("the origin of %s isn't the address of a project on a GitLab", dir)
+		return "", fmt.Errorf("the origin of %s isn't a project on %s, the GitLab RAS takes pipelines from, so your GitLab token was sent nowhere. Point origin at the project there (git remote set-url origin %s/<group>/<project>.git) and run ras attach again", dir, forge, forge)
 	}
-	// Your own GitLab token is sent there.
-	if err := config.Secure(forge); err != nil {
-		return "", "", fmt.Errorf("the origin of %s: %w", dir, err)
-	}
-	return forge, project, nil
+	return project, nil
 }
 
 // stages names the stages the first of the services goes through. Services

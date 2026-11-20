@@ -128,6 +128,22 @@ func TestNothingIsServedButTheAPI(t *testing.T) {
 	}
 }
 
+func TestRASSaysWhichGitLabItTrustsToWhoeverItKnows(t *testing.T) {
+	srv := newServer(t)
+	if code, body := do(srv.Routes(), http.MethodGet, "/api/forge", "person-token", ""); code != http.StatusNotFound || !strings.Contains(body, "no GitLab in its settings") {
+		t.Fatalf("with no GitLab: %d %s, want a plain no", code, body)
+	}
+	srv.Forge = "https://gitlab.example.com"
+	if code, _ := do(srv.Routes(), http.MethodGet, "/api/forge", "", ""); code != http.StatusUnauthorized {
+		t.Fatalf("without a token: %d, want it kept from strangers", code)
+	}
+	for _, token := range []string{"person-token", "ci-token", "agent-token"} {
+		if code, body := do(srv.Routes(), http.MethodGet, "/api/forge", token, ""); code != http.StatusOK || !strings.Contains(body, `"url":"https://gitlab.example.com"`) {
+			t.Fatalf("%s: %d %s, want the GitLab's address", token, code, body)
+		}
+	}
+}
+
 func TestAPipelineIsWhoTheForgeSaysItIs(t *testing.T) {
 	srv := newServer(t)
 	srv.Pipelines = func(_ context.Context, token string) (policy.Actor, string, bool) {

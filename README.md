@@ -10,6 +10,8 @@ RAS takes the build, uploads it to where it runs, gives it to a few users, watch
 
 One Go binary and no database. Its one dependency beyond the standard library is a YAML parser, for the file a service describes itself in. It releases to **Cloudflare Workers**, to **bare metal and VMs** as systemd units or Docker containers, and to **Kubernetes** (tried on k3s).
 
+The guide, from what RAS is to a running server, is in [`docs/`](docs/README.md).
+
 ## See what it makes of your repository
 
 ```sh

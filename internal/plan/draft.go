@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"path"
@@ -130,6 +131,26 @@ func Drafts(repo fs.FS, name string) (drafts []Draft, notes []string) {
 	return slices.DeleteFunc(drafts, func(d Draft) bool { return has(repo, d.File()) }), notes
 }
 
+// expectQuestion asks for a text the health page shows only when the
+// service works: an app waiting to be set up answers every page.
+func expectQuestion(service string) Question {
+	return Question{
+		Text: "listens.expect: an app can answer its health page while it is broken or waiting to be set up. Give a text that page of " + service + " shows only when it works, or leave it.",
+		set: func(drafts []Draft, given string) error {
+			if strings.ContainsAny(given, "\n\r") || len(given) > 200 {
+				return fmt.Errorf("%q isn't a text a page shows on one line", given)
+			}
+			for _, d := range drafts {
+				if d.Manifest.Service == service && d.Manifest.Listens.Health == "" {
+					return fmt.Errorf("give %s's health page first; the text is what that page shows", service)
+				}
+			}
+			on(service, func(d *Draft) { d.Manifest.Listens.Expect = given })(drafts)
+			return nil
+		},
+	}
+}
+
 // oneWayIn keeps the way in from outside to one service: a stage has one.
 // One service the repository makes the way in on port 80 is drafted as it.
 // Anything else is a person's call, so none is drafted as it and each asks:
@@ -213,11 +234,29 @@ func draft(s Service) Draft {
 		d.Manifest.Build.Context = folder
 		d.Guessed = append(d.Guessed, fmt.Sprintf("build.context: %s sits beside the code, so the build reads %s; change it if the Dockerfile copies from above", build.Dockerfile, folder))
 	}
-	if d.Manifest.Listens.Port = build.Port; build.Port == 0 {
+	switch d.Manifest.Listens.Port = build.Port; {
+	case len(build.Ports) > 1:
+		// EXPOSE 22 3000 is SSH and the web: which one the platform's port
+		// leads to is a person's call, never the first one by chance.
+		d.Manifest.Listens.Port = 0
+		q := Question{Text: fmt.Sprintf("listens.port: %s exposes %s. Say which one the service answers on, the one other services and the way in reach.", build.Dockerfile, strings.Trim(fmt.Sprint(build.Ports), "[]"))}
+		for _, port := range build.Ports {
+			q.Choices = append(q.Choices, Choice{Answer: fmt.Sprint(port), apply: on(s.Name, func(d *Draft) { d.Manifest.Listens.Port = port })})
+		}
+		d.Asks = append(d.Asks, q)
+		d.Asks = append(d.Asks, healthQuestion(s.Name, "nothing in the repository says which page answers when it works, so"), expectQuestion(s.Name))
+	case build.Port == 0:
 		d.ask(fmt.Sprintf("listens.port: %s exposes no port. Say which port the service answers on inside its container, or leave listens out if nothing calls it.", build.Dockerfile))
-	} else {
+	default:
 		d.Guessed = append(d.Guessed, fmt.Sprintf("listens.port: %s exposes %d", build.Dockerfile, build.Port))
-		d.Asks = append(d.Asks, healthQuestion(s.Name, "nothing in the repository says which page answers when it works, so"))
+		d.Asks = append(d.Asks, healthQuestion(s.Name, "nothing in the repository says which page answers when it works, so"), expectQuestion(s.Name))
+	}
+	if len(build.Volumes) > 0 {
+		kept := build.Volumes[0]
+		d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("data: %s declares %s a VOLUME, so the image keeps something there. If it is data the service keeps, say data: %s, or every release starts it empty.", build.Dockerfile, strings.Join(build.Volumes, ", "), kept), Choices: []Choice{
+			{Answer: "data it keeps", apply: on(s.Name, func(d *Draft) { d.Manifest.Data = cmp.Or(d.Manifest.Data, kept) })},
+			{Answer: "not data it keeps", apply: func([]Draft) {}},
+		}})
 	}
 	for _, part := range build.Parts {
 		job := manifest.Job{Dockerfile: part.Dockerfile}

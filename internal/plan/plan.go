@@ -29,9 +29,11 @@ type Step struct {
 // Build is how the repository becomes something a target can run: the
 // image its Dockerfile describes.
 type Build struct {
-	Dockerfile string // its path in the repository
-	Port       int    // the port the Dockerfile says the service listens on; 0 when it says none
-	Parts      []Part // other images built with it, such as a migration
+	Dockerfile string   // its path in the repository
+	Port       int      // the port the Dockerfile says the service listens on; 0 when it says none
+	Ports      []int    // every port its last EXPOSE names: more than one is a person's call
+	Volumes    []string // the folders it declares a VOLUME: the image keeps something there
+	Parts      []Part   // other images built with it, such as a migration
 	Why        string
 }
 
@@ -100,7 +102,9 @@ func Read(repo fs.FS) Plan {
 
 // builtFrom makes dockerfile the plan's build, with the parts beside it.
 func (p *Plan) builtFrom(repo fs.FS, dockerfile string) {
-	p.Build = &Build{Dockerfile: dockerfile, Port: exposed(read(repo, dockerfile)),
+	text := read(repo, dockerfile)
+	ports := exposedAll(text)
+	p.Build = &Build{Dockerfile: dockerfile, Port: exposed(text), Ports: ports, Volumes: volumes(text),
 		Why: dockerfile + " is the service's Dockerfile, so the build is the image it describes"}
 	// A Dockerfile.<name> beside it is a job that belongs to the service,
 	// such as a migration. It is built as the part <name> and released
@@ -121,6 +125,41 @@ func (p *Plan) builtFrom(repo fs.FS, dockerfile string) {
 }
 
 var expose = regexp.MustCompile(`(?mi)^[ \t]*EXPOSE[ \t]+([0-9]{1,5})\b`)
+
+// exposedAll returns every port the last EXPOSE of a Dockerfile names,
+// which is the image that ships: EXPOSE 22 3000 is [22 3000].
+func exposedAll(dockerfile string) []int {
+	lines := exposeLine.FindAllStringSubmatch(dockerfile, -1)
+	if len(lines) == 0 {
+		return nil
+	}
+	var ports []int
+	for _, word := range strings.Fields(lines[len(lines)-1][1]) {
+		if port, err := strconv.Atoi(strings.SplitN(word, "/", 2)[0]); err == nil && port > 0 && port < 65536 {
+			ports = append(ports, port)
+		}
+	}
+	return ports
+}
+
+var (
+	exposeLine = regexp.MustCompile(`(?mi)^[ \t]*EXPOSE[ \t]+([^\n]+)$`)
+	volumeLine = regexp.MustCompile(`(?mi)^[ \t]*VOLUME[ \t]+([^\n]+)$`)
+)
+
+// volumes returns the folders a Dockerfile declares a VOLUME, in either
+// form: VOLUME /data or VOLUME ["/data", "/logs"].
+func volumes(dockerfile string) []string {
+	var found []string
+	for _, line := range volumeLine.FindAllStringSubmatch(dockerfile, -1) {
+		for _, word := range strings.FieldsFunc(line[1], func(r rune) bool { return strings.ContainsRune(" \t[],\"'", r) }) {
+			if strings.HasPrefix(word, "/") && !slices.Contains(found, path.Clean(word)) {
+				found = append(found, path.Clean(word))
+			}
+		}
+	}
+	return found
+}
 
 // exposed returns the port a Dockerfile says its image listens on: the
 // first one of its last EXPOSE, which is the one of the image that ships.
@@ -143,9 +182,15 @@ var partName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 var dockerfiles = []string{"Dockerfile", "deploy/Dockerfile", "docker/Dockerfile", "build/Dockerfile", "src/Dockerfile"}
 
 // has reports whether the repository has a file at path.
-func has(repo fs.FS, path string) bool {
-	info, err := fs.Stat(repo, path)
-	return err == nil && !info.IsDir()
+func has(repo fs.FS, name string) bool {
+	info, err := fs.Stat(repo, name)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	// A disk that ignores case finds docker/Dockerfile for docker/dockerfile,
+	// and the runner that builds it won't: the name must be the real one.
+	entries, err := fs.ReadDir(repo, path.Dir(name))
+	return err == nil && slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == path.Base(name) })
 }
 
 // read returns a file's text, or "" when it isn't there. A plan is made

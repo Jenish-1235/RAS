@@ -587,10 +587,53 @@ func TestWhatComposePublishesOnAnotherPortIsAskedAboutNotDropped(t *testing.T) {
 func question(t *testing.T, d Draft, key string) Question {
 	t.Helper()
 	for _, q := range d.Asks {
-		if strings.HasPrefix(q.Text, key+":") {
+		if strings.HasPrefix(q.Text, key+":") || strings.HasPrefix(q.Text, key+" (") {
 			return q
 		}
 	}
 	t.Fatalf("%s isn't asked about %s; it asks %v", d.Manifest.Service, key, d.Asked())
 	return Question{}
+}
+
+func TestHowASecretIsKeptIsAskedOnceAndAnsweredForEveryServiceThatSharesIt(t *testing.T) {
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": `services:
+  app:
+    build: .
+    environment:
+      DB_PASSWORD: umami
+      APP_SECRET: ${APP_SECRET:-replace-me}
+  db:
+    image: postgres:16
+    environment:
+      DB_PASSWORD: umami
+  audit:
+    image: postgres:16
+    environment:
+      DB_PASSWORD: other
+`,
+		"Dockerfile": "FROM scratch\n",
+	}), "umami")
+	shared := question(t, drafts["umami"], "settings.DB_PASSWORD")
+	if !strings.Contains(shared.Text, "(umami, umami-db)") || len(shared.Choices) != 3 {
+		t.Fatalf("asked %q with %d choices, want one question for both services sharing it, keeping included", shared.Text, len(shared.Choices))
+	}
+	if apart := question(t, drafts["umami-audit"], "settings.DB_PASSWORD"); apart.Text == shared.Text {
+		t.Fatal("a password of the same name but another value is asked together with the shared one")
+	}
+	fallback := question(t, drafts["umami"], "settings.APP_SECRET")
+	if !strings.Contains(fallback.Text, "one machine per stage") || len(fallback.Choices) != 2 || strings.Contains(strings.Join(drafts["umami"].Guessed, "\n"), "APP_SECRET") {
+		t.Fatalf("asked %q with %d choices, want a machine-made secret asked about, not guessed", fallback.Text, len(fallback.Choices))
+	}
+
+	all := []Draft{drafts["umami"], drafts["umami-db"], drafts["umami-audit"]}
+	shared.Choices[1].Apply(all) // a person puts the same value on every machine
+	for _, d := range all[:2] {
+		if got := d.Manifest.Settings["DB_PASSWORD"]; got != (manifest.Setting{Secret: "db-password"}) {
+			t.Errorf("%s has DB_PASSWORD %+v, want the secret a person puts there", d.Manifest.Service, got)
+		}
+	}
+	if got := all[2].Manifest.Settings["DB_PASSWORD"]; got.Value != "other" {
+		t.Errorf("audit has DB_PASSWORD %+v, want its own value untouched", got)
+	}
 }

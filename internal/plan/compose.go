@@ -476,7 +476,54 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 		}
 		drafts = append(drafts, d)
 	}
-	return oneWayIn(drafts)
+	return askSecrets(oneWayIn(drafts))
+}
+
+// askSecrets asks once how each secret is kept, naming every service that
+// has the same setting, and an answer changes it in all of them, so the
+// services that share a secret still agree. Two settings of one name but
+// different values are asked apart.
+func askSecrets(drafts []Draft) []Draft {
+	type shared struct {
+		key     string
+		setting manifest.Setting
+	}
+	var order []shared
+	services, said := map[shared][]string{}, map[shared]string{}
+	for _, d := range drafts {
+		for _, u := range d.secrets {
+			s := shared{u.key, d.Manifest.Settings[u.key]}
+			if _, seen := said[s]; !seen {
+				order = append(order, s)
+				said[s] = u.said
+			}
+			services[s] = append(services[s], d.Manifest.Service)
+		}
+	}
+	for _, s := range order {
+		to := func(setting manifest.Setting) func([]Draft) {
+			return func(drafts []Draft) {
+				for i := range drafts {
+					if was, ok := drafts[i].Manifest.Settings[s.key]; ok && was == s.setting && slices.Contains(services[s], drafts[i].Manifest.Service) {
+						drafts[i].Manifest.Settings[s.key] = setting
+					}
+				}
+			}
+		}
+		q := Question{Text: fmt.Sprintf("settings.%s (%s): its name says it is a secret, and %s. Say how it is kept.", s.key, strings.Join(services[s], ", "), said[s]), Choices: []Choice{
+			{Answer: "each machine makes its own, and the service runs on one machine per stage", apply: to(manifest.Setting{Secret: secretName(s.key), Generate: true})},
+			{Answer: "a person puts the same value on every machine", apply: to(manifest.Setting{Secret: secretName(s.key)})},
+		}}
+		if s.setting.Value != "" {
+			q.Choices = append(q.Choices, Choice{Answer: "keep the value written in the repository", apply: func([]Draft) {}})
+		}
+		for i := range drafts {
+			if slices.Contains(services[s], drafts[i].Manifest.Service) {
+				drafts[i].Asks = append(drafts[i].Asks, q)
+			}
+		}
+	}
+	return drafts
 }
 
 // runsOnceFor returns the service a built Compose service is a job of, or
@@ -676,10 +723,14 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 		case question != "":
 			ask("settings.%s: %s", key, question)
 			continue
+		case why != "" && setting.Generate && setting.As == "":
+			// Each machine making its own keeps the service on one machine
+			// per stage, which is a person's call, not a guess.
+			d.secrets = append(d.secrets, unsure{key, fmt.Sprintf("the value %s falls back to is for a developer's machine, so RAS drafted it as one each machine makes for itself, which keeps the service on one machine per stage", c.file)})
 		case why != "":
 			because("settings.%s: %s", key, why)
 		case looksSecret.MatchString(key):
-			ask("settings.%s: its name says it is a secret, and %s writes its value out. RAS kept it, so the services that share it still agree. Make it a secret before this is released anywhere real.", key, c.file)
+			d.secrets = append(d.secrets, unsure{key, fmt.Sprintf("%s writes its value out, so RAS kept it and the services that share it still agree; make it a secret before this is released anywhere real", c.file)})
 		}
 		if d.Manifest.Settings == nil {
 			d.Manifest.Settings = map[string]manifest.Setting{}

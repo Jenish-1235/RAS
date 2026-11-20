@@ -13,8 +13,11 @@ One Go binary and no database. Its one dependency beyond the standard library is
 ## See what it makes of your repository
 
 ```sh
-go run ./cmd/ras plan -dir /path/to/a/repository
+curl -fsSL https://ras.devcat.site/install.sh | sh   # or: make build, in a checkout
+ras plan -dir /path/to/a/repository
 ```
+
+`install.sh` puts the `ras` for your machine (Linux or macOS, amd64 or arm64) on your PATH after checking it against the published `SHA256SUMS`; the builds are at `https://ras.devcat.site/dl/`.
 
 RAS reads the repository and shows the `ras.yaml` it would write for each service: what it is built from, what is checked first, where it listens, and what runs before its traffic. Beside each file it lists what it guessed and why, and what it couldn't tell. It needs no settings, no token and no running RAS, and it changes nothing. `-write` puts the files in the checkout for you to review and commit.
 

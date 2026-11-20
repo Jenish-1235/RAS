@@ -19,6 +19,7 @@ cli:
 	GOOS=linux  GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/ras-linux-amd64 ./cmd/ras
 	GOOS=linux  GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/ras-linux-arm64 ./cmd/ras
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/ras-darwin-arm64 ./cmd/ras
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/ras-darwin-amd64 ./cmd/ras
 	cd dist && shasum -a 256 ras-* > SHA256SUMS
 
 # The screen: built from web/ into internal/ui/app, which is committed.

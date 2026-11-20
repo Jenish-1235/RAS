@@ -248,8 +248,6 @@ func (s setup) serveTailnet(ctx context.Context, self tailnetSelf, address strin
 // writes replaces only the one its package came with. It returns what is
 // still to do, or "" when RAS answers.
 func (s setup) serveCaddy(ctx context.Context, address string, out io.Writer) string {
-	host := hostOf(address)
-	block := fmt.Sprintf("%s { reverse_proxy 127.0.0.1:7300 }", host)
 	fmt.Fprintln(out, "Installing Caddy to get a certificate.")
 	// A fresh machine's package lists may be too old to find Caddy.
 	err := s.aptGet(ctx, "update")
@@ -257,13 +255,13 @@ func (s setup) serveCaddy(ctx context.Context, address string, out io.Writer) st
 		err = s.aptGet(ctx, "install", "-y", "caddy")
 	}
 	if err == nil {
-		err = s.write("etc/caddy/Caddyfile", 0o644, block+"\n")
+		err = s.write("etc/caddy/Caddyfile", 0o644, caddyfile(hostOf(address)))
 	}
 	if err == nil {
 		err = s.systemctl(ctx, "reload", "caddy")
 	}
 	if err != nil {
-		return fmt.Sprintf("Caddy couldn't be set up: %v. Put RAS behind TLS at %s yourself; with Caddy that is one block: %s", err, address, block)
+		return fmt.Sprintf("Caddy couldn't be set up: %v. Put RAS behind TLS at %s yourself. %s", err, address, withCaddy(hostOf(address)))
 	}
 	c := s.answering(ctx, &surroundings{public: address, web: s.web})
 	if c.State != isOK {
@@ -271,6 +269,18 @@ func (s setup) serveCaddy(ctx context.Context, address string, out io.Writer) st
 	}
 	fmt.Fprintln(out, c.Said)
 	return ""
+}
+
+// caddyfile is the Caddyfile that gives RAS a certificate for host and
+// passes requests on to it. Caddy wants the closing brace on a line of its
+// own: on one line, the whole block is refused.
+func caddyfile(host string) string {
+	return host + " {\n\treverse_proxy 127.0.0.1:7300\n}\n"
+}
+
+// withCaddy says, in a sentence, what that Caddyfile is.
+func withCaddy(host string) string {
+	return fmt.Sprintf("With Caddy, /etc/caddy/Caddyfile is three lines: %s {, then reverse_proxy 127.0.0.1:7300, then }", host)
 }
 
 // answering waits for RAS to answer at its address, as it starts and its

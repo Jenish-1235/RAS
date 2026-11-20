@@ -342,7 +342,7 @@ func initServer(ctx context.Context, machine setup, a answers, tokenFile string,
 
 	fmt.Fprintf(out, "RAS is running on this machine and listens on 127.0.0.1:7300.\n")
 	host := hostOf(address)
-	https := fmt.Sprintf("Put it behind TLS at %s. With Caddy that is one block: %s { reverse_proxy 127.0.0.1:7300 }", address, host)
+	https := fmt.Sprintf("Put it behind TLS at %s. %s", address, withCaddy(host))
 	if self := machine.tailnet(ctx); self.name != "" && host == self.name {
 		https = machine.serveTailnet(ctx, self, address, out)
 	} else if a.caddy {

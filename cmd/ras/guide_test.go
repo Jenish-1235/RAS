@@ -123,7 +123,7 @@ func TestInitAsksAgainForWhatItCantTakeAndPointsAtCaddyOffATailnet(t *testing.T)
 	if err := initServer(context.Background(), machine, a, "", &out); err != nil {
 		t.Fatal(err)
 	}
-	if said := out.String(); !strings.Contains(said, "  1. Put it behind TLS at https://ras.example.com. With Caddy that is one block: ras.example.com { reverse_proxy 127.0.0.1:7300 }") {
+	if said := out.String(); !strings.Contains(said, "  1. Put it behind TLS at https://ras.example.com. With Caddy, /etc/caddy/Caddyfile is three lines: ras.example.com {, then reverse_proxy 127.0.0.1:7300, then }") {
 		t.Fatalf("it said:\n%s", said)
 	}
 }
@@ -190,7 +190,7 @@ func TestInitInstallsCaddyWhereNoWebServerRuns(t *testing.T) {
 	}
 	caddyfile, _ := read(t, machine, "etc/caddy/Caddyfile")
 	said := out.String()
-	if strings.Join(*apt, "; ") != "update; install -y caddy" || caddyfile != "ras.example.com { reverse_proxy 127.0.0.1:7300 }\n" || !slices.Contains(*started, "reload caddy") {
+	if strings.Join(*apt, "; ") != "update; install -y caddy" || caddyfile != "ras.example.com {\n\treverse_proxy 127.0.0.1:7300\n}\n" || !slices.Contains(*started, "reload caddy") {
 		t.Fatalf("apt %v, systemctl %v, Caddyfile %q", *apt, *started, caddyfile)
 	}
 	if !strings.Contains(said, "RAS answers at https://ras.example.com.") || !strings.Contains(said, "Open https://ras.example.com and paste") || strings.Contains(said, "Put it behind TLS") {

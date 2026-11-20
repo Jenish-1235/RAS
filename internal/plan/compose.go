@@ -241,21 +241,26 @@ func (d *depends) UnmarshalYAML(node *yaml.Node) error {
 
 // composeMount is something mounted into a service's container: a volume
 // Compose keeps, a folder of the machine it runs on, or scratch space.
-type composeMount struct{ source, target, kind string }
+type composeMount struct {
+	source, target, kind string
+	readOnly             bool // mounted read-only: files it reads, never data it keeps
+}
 
 func (m *composeMount) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.MappingNode {
 		var long struct {
-			Type   string `yaml:"type"`
-			Source string `yaml:"source"`
-			Target string `yaml:"target"`
+			Type     string `yaml:"type"`
+			Source   string `yaml:"source"`
+			Target   string `yaml:"target"`
+			ReadOnly bool   `yaml:"read_only"`
 		}
 		err := node.Decode(&long)
-		m.source, m.target, m.kind = long.Source, long.Target, long.Type
+		m.source, m.target, m.kind, m.readOnly = long.Source, long.Target, long.Type, long.ReadOnly
 		return err
 	}
 	if parts := strings.Split(node.Value, ":"); len(parts) > 1 {
 		m.source, m.target = parts[0], parts[1]
+		m.readOnly = len(parts) > 2 && slices.Contains(strings.Split(parts[2], ","), "ro")
 	} else {
 		m.target = parts[0] // a volume with no name
 	}
@@ -664,7 +669,7 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 				said = fmt.Sprintf("its health check in %s asks port %s, not the one it listens on, so", c.file, at[1])
 			}
 			if s.Build != nil || d.offered != "" || d.Manifest.Listens.Public {
-				d.Asks = append(d.Asks, healthQuestion(d.Manifest.Service, said))
+				d.Asks = append(d.Asks, healthQuestion(d.Manifest.Service, said), expectQuestion(d.Manifest.Service))
 			}
 		}
 	case s.Build == nil:
@@ -759,6 +764,8 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 			because("%s gives it %s as scratch space that ends with its container; a release's container has its own", c.file, mount.target)
 		case s.Build != nil && path.Join(path.Dir(c.file), mount.source) == s.Build.Context:
 			because("%s mounts its code from %s for a developer's machine; its image already holds it", c.file, mount.source)
+		case mount.readOnly:
+			ask("%s mounts %s read-only into %s: files the service reads, not data it keeps. A release can't rely on that: build them into the image.", c.file, mount.source, mount.target)
 		case !mount.kept() && d.Manifest.Data == "" && !held(repo, path.Join(path.Dir(c.file), mount.source)):
 			target := path.Clean(mount.target)
 			d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("data: %s mounts %s from the machine into %s, and the repository doesn't hold %s, so the service likely writes there. If it is data it keeps, say data: %s, or every release starts it empty.", c.file, mount.source, mount.target, mount.source, target), Choices: []Choice{
@@ -939,7 +946,10 @@ func beside(repo fs.FS, name string, drafts []Draft) ([]Draft, []string) {
 		if built[dockerfile] {
 			continue
 		}
-		if i := slices.IndexFunc(drafts, func(d Draft) bool { return own(d) && !matched[d.Manifest.Service] }); i >= 0 {
+		// Only the repository's own build, at its root or kept in deploy,
+		// docker, build or src, may be what its published image is; a
+		// Dockerfile in another folder builds something else.
+		if i := slices.IndexFunc(drafts, func(d Draft) bool { return own(d) && !matched[d.Manifest.Service] }); i >= 0 && s.Dir == "." {
 			d := &drafts[i]
 			matched[d.Manifest.Service] = true
 			d.Guessed = without(d.Guessed, "image")

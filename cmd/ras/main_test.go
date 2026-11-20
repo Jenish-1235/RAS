@@ -685,14 +685,14 @@ func TestAttachAsksAPersonAtTheTerminalAndWritesTheAnswerIn(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
 	server.forge = hub.URL
 	dir := checkout(t, hub, twoWaysIn)
-	// A slip, then web as the way in; admin's health page left; web's a slip, then /healthz.
-	answering(t, "7\n2\n\nhealthz\n/healthz\n", true)
+	// A slip, then web as the way in; admin's health page and text left; web's page a slip, then /healthz; its text left.
+	answering(t, "7\n2\n\n\nhealthz\n/healthz\n\n", true)
 
 	said, err := say(t, "attach", "-dir", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(said, "RAS has 3 questions it can ask you now") || !strings.Contains(said, `"7" isn't one of the answers`) || !strings.Contains(said, `"healthz" isn't a path`) {
+	if !strings.Contains(said, "RAS has 5 questions it can ask you now") || !strings.Contains(said, `"7" isn't one of the answers`) || !strings.Contains(said, `"healthz" isn't a path`) {
 		t.Fatalf("it said:\n%s\nwant the question asked once and the slip caught", said)
 	}
 	files := hub.commit["actions"].([]any)
@@ -724,7 +724,7 @@ func TestAPersonMayLeaveAQuestionForTheTeamOrStopBeforeAnythingIsSent(t *testing
 		t.Fatalf("got %v with commit %v, want nothing sent", err, hub.commit)
 	}
 	// Enter leaves it for the team.
-	answering(t, "\n\n\n", true)
+	answering(t, "\n\n\n\n\n", true)
 	if _, err := say(t, "attach", "-dir", dir); err != nil {
 		t.Fatal(err)
 	}

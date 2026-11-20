@@ -694,3 +694,84 @@ func TestWhatComposeDoesntBuildIsAskedAboutOrSaidNeverIgnored(t *testing.T) {
 		t.Fatal("leaving the worker out didn't leave only it out")
 	}
 }
+
+func TestWhatADockerfileSaysIsAskedNotGuessed(t *testing.T) {
+	// Gitea: SSH and the web in one EXPOSE, and everything kept in a VOLUME.
+	gitea := byService(t, files(map[string]string{
+		"Dockerfile": "FROM golang AS build\nEXPOSE 8080\nFROM alpine\nEXPOSE 22 3000/tcp\nVOLUME [\"/data\"]\n",
+		"go.mod":     "module code.gitea.io/gitea\n\ngo 1.26\n",
+	}), "gitea")["gitea"]
+	port := question(t, gitea, "listens.port")
+	if gitea.Manifest.Listens.Port != 0 || len(port.Choices) != 2 || port.Choices[0].Answer != "22" || port.Choices[1].Answer != "3000" {
+		t.Fatalf("listens on %d, asked %q with %v, want no guess and a choice of 22 or 3000", gitea.Manifest.Listens.Port, port.Text, port.Choices)
+	}
+	data := question(t, gitea, "data")
+	all := []Draft{gitea}
+	port.Choices[1].Apply(all)
+	data.Choices[0].Apply(all)
+	if all[0].Manifest.Listens.Port != 3000 || all[0].Manifest.Data != "/data" {
+		t.Fatalf("after the answers: port %d, data %q; want 3000 and /data", all[0].Manifest.Listens.Port, all[0].Manifest.Data)
+	}
+	// The text a working page shows needs that page first.
+	expect := question(t, gitea, "listens.expect")
+	if err := expect.Give(all, "Gitea"); err == nil {
+		t.Fatal("a health text was taken with no health page")
+	}
+	if err := question(t, gitea, "listens.health").Give(all, "/api/healthz"); err != nil {
+		t.Fatal(err)
+	}
+	if err := expect.Give(all, "pass"); err != nil || all[0].Manifest.Listens.Expect != "pass" {
+		t.Fatalf("got %v and expect %q, want the text taken", err, all[0].Manifest.Listens.Expect)
+	}
+
+	// MySQL's config folder, mounted read-only in both of Compose's forms.
+	db := byService(t, files(map[string]string{
+		"compose.yaml": "services:\n  mysql:\n    image: mysql:9\n    volumes: [\"./conf.d:/etc/mysql/conf.d:ro\", {type: bind, source: ./more, target: /etc/more, read_only: true}]\n",
+	}), "clinic")["clinic-mysql"]
+	if asked := strings.Join(db.Asked(), "\n"); db.Manifest.Data != "" || strings.Contains(asked, "data:") || strings.Count(asked, "read-only into") != 2 {
+		t.Fatalf("data %q, asks %v; want read-only folders never offered as data", db.Manifest.Data, db.Asked())
+	}
+
+	// Uptime Kuma: a Dockerfile in another folder builds something else.
+	kuma := byService(t, files(map[string]string{
+		"compose.yaml":                      "services:\n  uptime-kuma:\n    image: louislam/uptime-kuma:2\n",
+		"extra/uptime-kuma-push/Dockerfile": "FROM golang\n",
+	}), "uptime-kuma")
+	if asked := strings.Join(kuma["uptime-kuma"].Asked(), "\n"); strings.Contains(asked, "build: Compose runs") || !strings.Contains(asked, "found no Dockerfile that builds it") {
+		t.Errorf("asks %v, want the push tool's Dockerfile never offered as the app's build", kuma["uptime-kuma"].Asked())
+	}
+	if _, drafted := kuma["uptime-kuma-push"]; !drafted {
+		t.Errorf("drafted %v, want the push tool asked about as a service of its own", keys(kuma))
+	}
+}
+
+// caseless is a disk that ignores case, as macOS's does by default.
+type caseless struct{ fstest.MapFS }
+
+func (c caseless) Open(name string) (fs.File, error) {
+	for real := range c.MapFS {
+		if strings.EqualFold(real, name) {
+			return c.MapFS.Open(real)
+		}
+	}
+	return c.MapFS.Open(name)
+}
+
+func (c caseless) Stat(name string) (fs.FileInfo, error) {
+	for real := range c.MapFS {
+		if strings.EqualFold(real, name) {
+			return c.MapFS.Stat(real)
+		}
+	}
+	return c.MapFS.Stat(name)
+}
+
+func TestADockerfileIsFoundOnlyByItsRealName(t *testing.T) {
+	disk := caseless{files(map[string]string{"docker/dockerfile": "FROM node\n", "package.json": "{}"})}
+	if has(disk, "docker/Dockerfile") {
+		t.Fatal("docker/dockerfile was taken for docker/Dockerfile, which a Linux runner won't have")
+	}
+	if !has(disk, "docker/dockerfile") {
+		t.Fatal("a file wasn't found by its real name")
+	}
+}

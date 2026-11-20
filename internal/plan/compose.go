@@ -904,3 +904,78 @@ func (c composed) setting(value string) (setting manifest.Setting, why, question
 func secretName(variable string) string {
 	return strings.Trim(unnamed.ReplaceAllString(strings.ToLower(variable), "-"), "-")
 }
+
+// beside reads the Dockerfiles and code a Compose file says nothing of,
+// since a Compose file is often only what a developer runs, not what is
+// released. A published image named like the repository may be what the
+// repository's own Dockerfile builds: which one is released is asked, as
+// releasing the image means a push changes nothing that runs. A Dockerfile
+// no Compose service builds is drafted and asked whether it is a service.
+// Code that no Compose service builds and no Dockerfile builds is said, in
+// notes, never dropped without a word.
+func beside(repo fs.FS, name string, drafts []Draft) ([]Draft, []string) {
+	built := map[string]bool{}
+	for _, d := range drafts {
+		if d.Manifest.Build.Dockerfile != "" {
+			built[path.Join(d.Dir, d.Manifest.Build.Dockerfile)] = true
+		}
+	}
+	// own reports whether a published image is named like this repository
+	// or the service that runs it.
+	own := func(d Draft) bool {
+		kind := imageKind(d.Manifest.Image)
+		return d.Manifest.Image != "" && wellKnown[kind] == 0 && (kind == name || d.Manifest.Service == kind || strings.HasSuffix(d.Manifest.Service, "-"+kind))
+	}
+	var notes []string
+	matched := map[string]bool{}
+	for _, s := range Services(repo) {
+		if s.Plan.Build == nil {
+			if len(s.Plan.Languages) > 0 {
+				notes = append(notes, fmt.Sprintf("%s code in %s: no Compose service builds it and RAS found no Dockerfile for it, so RAS can't build or release it. Add a Dockerfile, then run ras attach -draft.", strings.Join(s.Plan.Languages, " and "), s.Dir))
+			}
+			continue
+		}
+		dockerfile := path.Join(s.Dir, s.Plan.Build.Dockerfile)
+		if built[dockerfile] {
+			continue
+		}
+		if i := slices.IndexFunc(drafts, func(d Draft) bool { return own(d) && !matched[d.Manifest.Service] }); i >= 0 {
+			d := &drafts[i]
+			matched[d.Manifest.Service] = true
+			d.Guessed = without(d.Guessed, "image")
+			d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("build: Compose runs %s, a published image, and this repository has %s, which may build it. RAS releases what it builds: from %s every push is checked and released; from the image a push changes nothing that runs until someone publishes a new one.", d.Manifest.Image, dockerfile, dockerfile), Choices: []Choice{
+				{Answer: "build it from " + dockerfile, apply: on(d.Manifest.Service, func(d *Draft) {
+					d.Manifest.Image = ""
+					d.Manifest.Build.Dockerfile = toward(d.Dir, dockerfile)
+					if context := toward(d.Dir, s.Dir); context != "." {
+						d.Manifest.Build.Context = context
+					}
+					d.check(s.Plan)
+				})},
+				{Answer: "release the published image", apply: func([]Draft) {}},
+			}})
+			continue
+		}
+		service := s
+		service.Name = cmp.Or(serviceName(name, s.Name), name)
+		if s.Name == "" {
+			service.Name = name
+		}
+		if slices.ContainsFunc(drafts, func(d Draft) bool { return d.Manifest.Service == service.Name }) {
+			continue
+		}
+		d := draft(service)
+		d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("service: no Compose service builds %s, but it has %s. Is it a service RAS releases?", s.Dir, dockerfile), Choices: []Choice{
+			{Answer: "yes, release it", apply: func([]Draft) {}},
+			{Answer: "no, leave it out", apply: on(service.Name, func(d *Draft) { d.unwanted = true })},
+		}})
+		drafts = append(drafts, d)
+	}
+	for i := range drafts {
+		if d := &drafts[i]; own(*d) && !matched[d.Manifest.Service] {
+			d.Guessed = without(d.Guessed, "image")
+			d.ask(fmt.Sprintf("image: Compose runs %s, which is named like this repository, but RAS found no Dockerfile that builds it. RAS releases that published image, so a push to this repository changes nothing that runs. Say where its Dockerfile is to release this code instead.", d.Manifest.Image))
+		}
+	}
+	return drafts, notes
+}

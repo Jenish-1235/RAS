@@ -303,6 +303,11 @@ func TestNoDraftLandsOutsideTheRepository(t *testing.T) {
 		if !fs.ValidPath(d.File()) {
 			t.Fatalf("a draft would be written at %s", d.File())
 		}
+		// The Dockerfile at the root, which no Compose service builds, is
+		// drafted and asked about rather than ignored.
+		if d.Manifest.Service == "shop" && strings.Contains(strings.Join(d.Asked(), "\n"), "service: no Compose service builds .") {
+			continue
+		}
 		if d.Manifest.Service != "shop-app" {
 			t.Fatalf("drafted %s, want nothing from a name Compose itself refuses", d.Manifest.Service)
 		}
@@ -635,5 +640,57 @@ func TestHowASecretIsKeptIsAskedOnceAndAnsweredForEveryServiceThatSharesIt(t *te
 	}
 	if got := all[2].Manifest.Settings["DB_PASSWORD"]; got.Value != "other" {
 		t.Errorf("audit has DB_PASSWORD %+v, want its own value untouched", got)
+	}
+}
+
+func TestWhatComposeDoesntBuildIsAskedAboutOrSaidNeverIgnored(t *testing.T) {
+	// Umami: Compose runs the published image of the very code here.
+	umami := byService(t, files(map[string]string{
+		"docker-compose.yml": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:latest\n    ports: [\"3000:3000\"]\n",
+		"Dockerfile":         "FROM node:22\nEXPOSE 3000\n",
+		"package.json":       `{"scripts": {"test": "jest"}}`,
+	}), "umami")["umami"]
+	q := question(t, umami, "build")
+	if !strings.Contains(q.Text, "this repository has Dockerfile") || q.Choices[0].Answer != "build it from Dockerfile" {
+		t.Fatalf("asked %q, want whether to build from the repository's Dockerfile or release the image", q.Text)
+	}
+	all := []Draft{umami}
+	q.Choices[0].Apply(all)
+	if m := all[0].Manifest; m.Image != "" || m.Build.Dockerfile != "../../Dockerfile" || m.Build.Context != "../.." || len(m.Checks) == 0 {
+		t.Fatalf("after building from it: %+v, want the repository's Dockerfile and its checks", m)
+	}
+
+	// Uptime Kuma: an image named like the repository, and no Dockerfile RAS finds.
+	kuma := byService(t, files(map[string]string{
+		"compose.yaml":      "services:\n  uptime-kuma:\n    image: louislam/uptime-kuma:2\n",
+		"docker/dockerfile": "FROM node:22\n",
+	}), "uptime-kuma")["uptime-kuma"]
+	if !strings.Contains(strings.Join(kuma.Asked(), "\n"), "a push to this repository changes nothing that runs") {
+		t.Errorf("asks %v, want it said that the published image is released, not this code", kuma.Asked())
+	}
+
+	// PetClinic: Compose holds only its databases; the app has no Dockerfile.
+	_, notes := Drafts(files(map[string]string{
+		"docker-compose.yml": "services:\n  mysql:\n    image: mysql:9\n  postgres:\n    image: postgres:18\n",
+		"pom.xml":            "<project/>\n",
+	}), "spring-petclinic")
+	if !strings.Contains(strings.Join(notes, "\n"), "Java code in .: no Compose service builds it") {
+		t.Errorf("notes %v, want the app RAS can't build said", notes)
+	}
+
+	// A Dockerfile Compose doesn't build is drafted and asked about.
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml":      "services:\n  web:\n    build: ./web\n",
+		"web/Dockerfile":    "FROM scratch\n",
+		"worker/Dockerfile": "FROM scratch\n",
+	}), "shop")
+	extra := question(t, drafts["shop-worker"], "service")
+	if !strings.Contains(extra.Text, "no Compose service builds worker") {
+		t.Fatalf("asked %q, want whether the worker is a service", extra.Text)
+	}
+	all = []Draft{drafts["shop-web"], drafts["shop-worker"]}
+	extra.Choices[1].Apply(all)
+	if !all[0].Wanted() || all[1].Wanted() {
+		t.Fatal("leaving the worker out didn't leave only it out")
 	}
 }

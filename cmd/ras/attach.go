@@ -83,16 +83,27 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	// Only what RAS can build is worth proposing: a draft with no
-	// Dockerfile behind it describes nothing.
+	// Dockerfile behind it describes nothing. It is said, never dropped
+	// without a word.
 	all, read := plan.Drafts(repo, path.Base(project.Path))
 	drafts := slices.DeleteFunc(all, func(d plan.Draft) bool {
-		return d.Manifest.Build.Dockerfile == "" && d.Manifest.Image == ""
+		unbuildable := d.Manifest.Build.Dockerfile == "" && d.Manifest.Image == ""
+		if unbuildable {
+			read = append(read, fmt.Sprintf("%s (%s): RAS found no Dockerfile for it, so it can't build or release it. Add one, then run ras attach -draft.", d.Manifest.Service, d.Dir))
+		}
+		return unbuildable
 	})
+	for _, line := range read {
+		if strings.Contains(line, "can't build or release it") {
+			fmt.Fprintf(out, "Not drafted: %s\n", line)
+		}
+	}
 	switch {
 	case len(found) == 0 && len(drafts) == 0:
 		return fmt.Errorf("RAS found no service in %s: no %s and no Dockerfile", project.Path, manifest.File)
 	case len(found) == 0 || (*draft && len(drafts) > 0):
-		if err := request(ctx, out, client{settings, out}, projects, project, drafts, read); err != nil {
+		opened, err := request(ctx, out, client{settings, out}, projects, project, drafts, read)
+		if err != nil || !opened {
 			return err
 		}
 	case len(drafts) > 0:
@@ -138,20 +149,25 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 // A person at a terminal is first asked what RAS knows the answers to, and
 // their answers are in it with their name. What RAS read of the repository
 // as a whole comes first: it belongs to no one service.
-func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Projects, project gitlab.Project, drafts []plan.Draft, read []string) error {
+func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Projects, project gitlab.Project, drafts []plan.Draft, read []string) (opened bool, err error) {
 	open, err := projects.Opened(ctx, project, proposed)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if open != "" {
 		fmt.Fprintf(out, "A merge request with the manifests RAS drafted is already open:\n  %s\n", open)
-		return nil
+		return true, nil
 	}
 	var answered []string
 	if in, person := terminal(); person {
 		if answered, err = settle(drafts, in, out); err != nil {
-			return err
+			return false, err
 		}
+	}
+	drafts = slices.DeleteFunc(drafts, func(d plan.Draft) bool { return !d.Wanted() })
+	if len(drafts) == 0 {
+		fmt.Fprintf(out, "You left every drafted service out, so no merge request was opened.\n")
+		return false, nil
 	}
 	proposal := gitlab.Proposal{Branch: proposed, Title: "Describe each service in a " + manifest.File, Files: map[string]string{}}
 	var body strings.Builder
@@ -160,7 +176,7 @@ func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Pro
 	if len(answered) > 0 {
 		var view struct{ Me struct{ Name string } }
 		if err := ras.call(ctx, http.MethodGet, "/api/state", nil, &view); err != nil {
-			return err
+			return false, err
 		}
 		fmt.Fprintf(&body, "\n### Answered when attaching\n")
 		list(&body, "What "+cmp.Or(view.Me.Name, "the person who attached")+" answered, already written into the files", answered)
@@ -172,7 +188,7 @@ func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Pro
 	for _, d := range drafts {
 		content, err := d.Manifest.Write()
 		if err != nil {
-			return err
+			return false, err
 		}
 		proposal.Files[d.File()] = string(content)
 		fmt.Fprintf(&body, "\n### %s (`%s`)\n", d.Manifest.Service, d.File())
@@ -182,11 +198,11 @@ func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Pro
 	proposal.Description = body.String()
 	address, fresh, err := projects.Propose(ctx, project, proposal)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !fresh {
 		fmt.Fprintf(out, "A merge request with the manifests RAS drafted is already open:\n  %s\n", address)
-		return nil
+		return true, nil
 	}
 	fmt.Fprintf(out, "%s in %s had no %s. RAS drafted one for each and opened a merge request:\n  %s\n\n", count(len(drafts), "service"), project.Path, manifest.File, address)
 	for _, d := range drafts {
@@ -195,7 +211,7 @@ func request(ctx context.Context, out io.Writer, ras client, projects gitlab.Pro
 			fmt.Fprintf(out, "      to decide: %s\n", ask)
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // settle asks a person at the terminal each question RAS can take an

@@ -97,7 +97,7 @@ func TestJoinMakesTheMachinesTokenOnTheMachineAndSendsRASOnlyItsHash(t *testing.
 func TestInitWritesSettingsRASStartsWithAndShowsTheTokenOnce(t *testing.T) {
 	machine, started := pretendMachine(t)
 	var out bytes.Buffer
-	err := initServer(context.Background(), machine, "https://ras.example.com/", "https://gitlab.example.com", []string{"staging", "production"}, "maya", &out)
+	err := initServer(context.Background(), machine, "https://ras.example.com/", "https://gitlab.example.com", []string{"staging", "production"}, "maya", "", &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestInitWritesSettingsRASStartsWithAndShowsTheTokenOnce(t *testing.T) {
 	}
 
 	// A second run must not make a second token or touch what is there.
-	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", &out); err == nil || !strings.Contains(err.Error(), "set up here before") {
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", "", &out); err == nil || !strings.Contains(err.Error(), "set up here before") {
 		t.Fatalf("got %v, want a machine that was set up left alone", err)
 	}
 }
@@ -148,7 +148,7 @@ func TestInitRefusesWhatItCannotSetUp(t *testing.T) {
 		"can't be a stage's name":       {"https://ras.example.com", "", "Staging One"},
 	} {
 		machine, started := pretendMachine(t)
-		err := initServer(context.Background(), machine, try[0], try[1], strings.Split(try[2], ","), "maya", io.Discard)
+		err := initServer(context.Background(), machine, try[0], try[1], strings.Split(try[2], ","), "maya", "", io.Discard)
 		if err == nil || !strings.Contains(err.Error(), want) || len(*started) != 0 {
 			t.Errorf("got %v, want a refusal about %q and nothing started", err, want)
 		}
@@ -180,15 +180,73 @@ func TestHostAddPrintsTheOneLineToRunOnTheMachine(t *testing.T) {
 func TestInitThatFailsLeavesNoSettingsBehind(t *testing.T) {
 	machine, _ := pretendMachine(t)
 	machine.systemctl = func(context.Context, ...string) error { return errors.New("the port is taken") }
-	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", io.Discard); err == nil {
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", "", io.Discard); err == nil {
 		t.Fatal("init said it worked though RAS never started")
 	}
 	if _, err := os.Stat(filepath.Join(machine.root, "etc/ras/ras.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the settings, with the hash of a token nobody was shown, were left: %v", err)
 	}
 	machine.systemctl = func(context.Context, ...string) error { return nil }
-	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", io.Discard); err != nil {
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", "", io.Discard); err != nil {
 		t.Fatalf("init didn't work the second time: %v", err)
+	}
+}
+
+func TestInitWithATokenFileKeepsTheTokenOutOfWhatItSays(t *testing.T) {
+	machine, _ := pretendMachine(t)
+	var out bytes.Buffer
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", "/root/ras-token", &out); err != nil {
+		t.Fatal(err)
+	}
+	held, mode := read(t, machine, "root/ras-token")
+	token := strings.TrimSpace(held)
+	sum := sha256.Sum256([]byte(token))
+	settings, err := config.Load(filepath.Join(machine.root, "etc/ras/ras.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != 0o600 || !strings.HasPrefix(token, "ras_") || settings.Actors[0].TokenSHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("the file (mode %o) doesn't hold the token whose hash RAS keeps", mode)
+	}
+	if said := out.String(); strings.Contains(said, token) || !strings.Contains(said, "Your token is in /root/ras-token") {
+		t.Fatalf("it said:\n%s", said)
+	}
+}
+
+func TestInitRefusesATokenFileItCouldLoseOrOverwrite(t *testing.T) {
+	for want, file := range map[string]string{
+		"takes a full path": "ras-token",
+		"is already there":  "/root/ras-token",
+	} {
+		machine, started := pretendMachine(t)
+		if err := machine.write("root/ras-token", 0o600, "someone's token\n"); err != nil {
+			t.Fatal(err)
+		}
+		err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", file, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), want) || len(*started) != 0 {
+			t.Errorf("got %v, want a refusal about %q and nothing started", err, want)
+		}
+		if _, err := os.Stat(filepath.Join(machine.root, "etc/ras/ras.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("settings were written though %q was refused", file)
+		}
+		if kept, _ := read(t, machine, "root/ras-token"); kept != "someone's token\n" {
+			t.Errorf("the file that was there now holds %q", kept)
+		}
+	}
+}
+
+func TestInitThatFailsTakesItsTokenFileAway(t *testing.T) {
+	machine, _ := pretendMachine(t)
+	machine.systemctl = func(context.Context, ...string) error { return errors.New("the port is taken") }
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", "/root/ras-token", io.Discard); err == nil {
+		t.Fatal("init said it worked though RAS never started")
+	}
+	if _, err := os.Stat(filepath.Join(machine.root, "root/ras-token")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the token of settings that were taken away was left: %v", err)
+	}
+	machine.systemctl = func(context.Context, ...string) error { return nil }
+	if err := initServer(context.Background(), machine, "https://ras.example.com", "", []string{"staging"}, "maya", "/root/ras-token", io.Discard); err != nil {
+		t.Fatalf("init didn't work the second time with the same file: %v", err)
 	}
 }
 

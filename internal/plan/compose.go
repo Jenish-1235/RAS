@@ -960,7 +960,18 @@ func beside(repo fs.FS, name string, drafts []Draft) ([]Draft, []string) {
 					if context := toward(d.Dir, s.Dir); context != "." {
 						d.Manifest.Build.Context = context
 					}
+					// The code's checks run where its code is: a check job
+					// starts in the manifest's folder, which may hold none.
+					had := maps.Clone(d.Manifest.Checks)
 					d.check(s.Plan)
+					if code := toward(d.Dir, s.Dir); code != "." {
+						for name, c := range d.Manifest.Checks {
+							if _, before := had[name]; !before {
+								c.Run = append([]string{"cd " + code}, c.Run...)
+								d.Manifest.Checks[name] = c
+							}
+						}
+					}
 				})},
 				{Answer: "release the published image", apply: func([]Draft) {}},
 			}})

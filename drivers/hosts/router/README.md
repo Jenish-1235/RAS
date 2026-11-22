@@ -10,6 +10,7 @@ The program on each machine of a hosts target that owns port 80: it sends each r
 - A route leads only to `127.0.0.1:<port>`. Nothing in the file can send a request to another machine.
 - A file that can't be read whole, or names a hostname or port that isn't one, is refused and the routes before it stay: a half-written file never takes a site down. A file not there yet means no routes.
 - A request for a name with no route gets a plain 404 that names no service. Names match lower-cased, with any port dropped.
+- The router's own answers, that 404 and the 502 for a service that doesn't answer, carry `X-Ras-Router` (`hosts.RouterAnswer`), so the agent's probe can tell them from the service's.
 - The service is told who asked (`X-Forwarded-For`) and the name asked for (`Host`). `X-Forwarded-Proto` is passed on when an edge in front set it (HTTPS ends there), else it is `http`.
 - Streamed answers and websockets pass through: each piece is flushed at once, and the server has no read or write deadline, only `ReadHeaderTimeout` and `IdleTimeout`. Reaching a service has a 5 second dial timeout and 5 minutes for its first answer; one that doesn't answer is a 502 for that name only. While waiting for its port, it says so once a minute.
 - While another program holds the port, as a container published on 80 before there was a router does until its next release, `Run` waits for it, trying every second.

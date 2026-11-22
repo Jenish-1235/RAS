@@ -115,6 +115,7 @@ type Agent struct {
 	routed []byte // the routes as last written
 
 	healthOverride string // tests point each pretend host at its own health server
+	wayIn          string // where the router answers on this machine; tests point it elsewhere
 
 	mu       sync.Mutex
 	restarts map[string]int // how often each service had restarted at its last probe
@@ -130,6 +131,7 @@ func New(url, token, dir string, port int, runner Runner, log *slog.Logger) *Age
 		url: strings.TrimSuffix(url, "/"), token: token, dir: dir, port: port, runner: runner, log: log,
 		client: &http.Client{Timeout: 10 * time.Minute}, StartTimeout: 30 * time.Second,
 		services: map[string]*service{}, jobs: map[string]hosts.JobStatus{}, restarts: map[string]int{},
+		wayIn: "127.0.0.1:80",
 	}
 }
 
@@ -689,7 +691,7 @@ func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 			return probe{}
 		}
 		_ = conn.Close() // nothing was sent, so nothing can be lost
-		return probe{ok: true, ms: float64(time.Since(start).Microseconds()) / 1000}
+		return probe{ok: a.reachedThroughRouter(ctx, run, "/"), ms: float64(time.Since(start).Microseconds()) / 1000}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -706,7 +708,27 @@ func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 		page, err := io.ReadAll(io.LimitReader(res.Body, maxPage))
 		ok = err == nil && strings.Contains(string(page), run.Expect)
 	}
-	return probe{ok: ok, ms: float64(time.Since(start).Microseconds()) / 1000}
+	return probe{ok: ok && a.reachedThroughRouter(ctx, run, req.URL.Path), ms: float64(time.Since(start).Microseconds()) / 1000}
+}
+
+// reachedThroughRouter asks a public service the way people reach it,
+// through the machine's router on port 80: a service that answers on its
+// own port but not there isn't the way in, and mustn't pass as healthy.
+// It is true for a service that isn't the way in, or a machine with no router.
+func (a *Agent) reachedThroughRouter(ctx context.Context, run hosts.Run, path string) bool {
+	if a.Routes == "" || run.Container == nil || !run.Container.Public {
+		return true
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+a.wayIn+path, nil)
+	if err != nil {
+		return false
+	}
+	res, err := a.client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = res.Body.Close() // only whose answer it was matters: the service's health was asked on its own port
+	return res.Header.Get(hosts.RouterAnswer) == ""
 }
 
 // sync reports what runs and returns what should.

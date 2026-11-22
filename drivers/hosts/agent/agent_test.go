@@ -886,3 +886,30 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 		t.Fatalf("routes %s, want none once no service is the way in", raw)
 	}
 }
+
+func TestAPublicServiceIsHealthyOnlyWhenTheRouterReachesIt(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer service.Close()
+	routed := true
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !routed {
+			w.Header().Set(hosts.RouterAnswer, "no route")
+			http.NotFound(w, nil)
+		}
+	}))
+	defer router.Close()
+	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Routes, a.wayIn = "routes.json", strings.TrimPrefix(router.URL, "http://")
+	run := hosts.Run{Health: service.URL + "/health", Container: &hosts.Container{Publish: []string{"20006:8080"}, Public: true}}
+	if !a.probe(context.Background(), "frontend", run).ok {
+		t.Fatal("a public service the router reaches failed its probe")
+	}
+	routed = false
+	if a.probe(context.Background(), "frontend", run).ok {
+		t.Fatal("a public service the router answers 404 for passed its probe: people can't reach it")
+	}
+	run.Container.Public = false
+	if !a.probe(context.Background(), "frontend", run).ok {
+		t.Fatal("a service that isn't the way in was asked through the router")
+	}
+}

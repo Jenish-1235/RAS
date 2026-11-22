@@ -120,6 +120,11 @@ func IsImage(version string) bool {
 // reads them, in a folder of its own: /etc/ras is root's alone.
 const RoutesFile = "/etc/ras-router/routes.json"
 
+// RouterAnswer is the header the router puts on an answer it gives itself,
+// no route or no answer from the service, so a probe through it can tell
+// that from the service's own.
+const RouterAnswer = "X-Ras-Router"
+
 // Route sends the requests for one hostname to a port of the machine
 // itself. An empty Host takes every request: the stage's one way in when
 // its target names no domain.

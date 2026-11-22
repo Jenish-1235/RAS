@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Jenish-1235/ras/drivers/hosts"
 )
 
 // service is a pretend service on this machine that says who it is and
@@ -132,5 +134,19 @@ func TestTheFirstRequestOnThePortIsRoutedByTheLatestRoutes(t *testing.T) {
 	defer res.Body.Close()
 	if body, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusOK || !strings.HasPrefix(string(body), "front") {
 		t.Fatalf("the first request got %d %q, want the route the agent wrote while the router waited", res.StatusCode, body)
+	}
+}
+
+func TestTheRoutersOwnAnswersSaySo(t *testing.T) {
+	for _, c := range []struct{ routes, want string }{
+		{`[{"host":"","port":1}]`, "no answer"}, // nothing listens on port 1
+		{"", "no route"},
+	} {
+		r, _ := routed(t, c.routes)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://vote.example.com/", nil))
+		if rec.Header().Get(hosts.RouterAnswer) != c.want {
+			t.Errorf("%d %q, want an answer the router marks %q", rec.Code, rec.Header().Get(hosts.RouterAnswer), c.want)
+		}
 	}
 }

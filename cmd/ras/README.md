@@ -38,6 +38,7 @@ The `ras` binary. It wires the engine to its drivers and surfaces, and it is als
 - The HTTP server has header, read, write and idle timeouts. Each tick has a 5 minute deadline, because a tick can include uploading a build to a target that has never run the service, and each `Observe` one minute.
 - After a start, `Reassert` runs every ten ticks until it has returned nil once.
 - A token is `ras_` plus 24 bytes from `crypto/rand`, in hex. RAS keeps only its SHA-256.
+- `layers_test.go` checks the whole module against AGENTS.md: each package's layer and imports, and that only `cmd/ras` and adapters read the clock or use `math/rand`, and only `internal/config` reads the environment. A new package fails it until it is given a layer in `layerOf`.
 
 ## Connections
 - Imports: `internal/config` for settings and the environment, every other internal package except `internal/gates`, all four driver packages, `forges/gitlab`, `chats/slack` and `pkg/driver`, to wire them.

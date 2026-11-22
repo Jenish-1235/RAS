@@ -425,8 +425,8 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	// outage nobody asked for.
 	beside, _ := a.Containers.(Beside)
 	if version, way, err := a.Containers.Running(ctx, name); err == nil && version == order.Version && way == order.Revision && a.probe(ctx, name, order.Run).ok {
-		if beside != nil {
-			a.slotOf(ctx, beside, name)
+		if beside != nil && !a.slotOf(ctx, beside, name) {
+			a.intoSlot(ctx, beside, name, order)
 		}
 		return false, nil
 	}
@@ -525,13 +525,37 @@ func (a *Agent) switchBeside(ctx context.Context, beside Beside, name string, ne
 	return nil
 }
 
-// slotOf learns the slot of a container that runs, after the agent started.
-func (a *Agent) slotOf(ctx context.Context, beside Beside, name string) {
-	if slot, slotted, err := beside.Slot(ctx, name); err == nil && slotted {
+// slotOf learns the slot of a container that runs, after the agent
+// started, and reports whether it runs in one.
+func (a *Agent) slotOf(ctx context.Context, beside Beside, name string) bool {
+	slot, slotted, err := beside.Slot(ctx, name)
+	if err == nil && slotted {
 		a.mu.Lock()
 		a.slots[name] = slot
 		a.mu.Unlock()
 	}
+	return err == nil && slotted
+}
+
+// intoSlot moves a container from before there were slots into one, when
+// the agent starts: the same version, switched beside itself. Moving it
+// hands its platform port from the container to the router, which drops
+// requests for a moment once; done here, that moment falls outside any
+// release, so it can't fail one. When it can't be moved, it runs as it was.
+func (a *Agent) intoSlot(ctx context.Context, beside Beside, name string, order hosts.Order) {
+	how := *order.Container
+	if at, err := url.Parse(order.Health); err == nil && strings.HasPrefix(at.Scheme, "http") {
+		how.Probe = at.Path
+	}
+	next, ok := a.besideSlot(ctx, beside, name, how)
+	if !ok {
+		return
+	}
+	if err := a.switchBeside(ctx, beside, name, next, order, how); err != nil {
+		a.log.Warn("couldn't move into a slot; it runs as it was, and moves at its next release", "service", name, "err", err)
+		return
+	}
+	a.log.Info("moved into a slot", "service", name, "slot", next)
 }
 
 // unslot forgets a service's slot and gives its platform port back.

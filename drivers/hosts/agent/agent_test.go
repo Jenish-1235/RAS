@@ -1000,3 +1000,20 @@ func TestASwitchStartsBesideMovesTheRouterAndOnlyThenStopsTheOldOne(t *testing.T
 		t.Fatalf("routes %s, slot %d: want the router left on the version that works", now, a.slots["frontend"])
 	}
 }
+
+func TestAContainerFromBeforeSlotsMovesIntoOneWhenTheAgentStarts(t *testing.T) {
+	v1 := "ok.example/catalog@sha256:" + strings.Repeat("1", 64)
+	p := &pair{box: box{running: v1}}
+	health := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer health.Close()
+	router := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer router.Close()
+	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Containers, a.Routes, a.wayIn, a.healthOverride, a.StartTimeout = p, filepath.Join(t.TempDir(), "routes.json"), strings.TrimPrefix(router.URL, "http://"), health.URL, time.Second
+	how := hosts.Container{Publish: []string{"20008:3550"}}
+	order := hosts.Order{Version: v1, Run: hosts.Run{Container: &how, Health: "http://127.0.0.1:20008/"}}
+	switched, err := a.switchImage(context.Background(), "catalog", order)
+	if err != nil || switched || strings.Join(p.steps, "; ") != "start "+v1+" in slot 0; stop the old one" || a.slots["catalog"] != 0 {
+		t.Fatalf("switched %v, %v, steps %v: want the running version moved into slot 0, reported as no switch", switched, err, p.steps)
+	}
+}

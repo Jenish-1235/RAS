@@ -866,6 +866,7 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 	public := &hosts.Container{Publish: []string{"20006:8080"}, Public: true}
 	orders := hosts.Orders{Services: map[string]hosts.Order{
 		"frontend": {Version: "v1", Run: hosts.Run{Container: public}},
+		"admin":    {Version: "v1", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20007:80"}, Public: true, Host: "admin.staging.example.com"}}},
 		"cart":     {Version: "v1", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20002:7070"}}}},
 		"gone":     {Version: "", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20009:80"}, Public: true}}},
 	}}
@@ -875,10 +876,11 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 	raw, _ := os.ReadFile(a.Routes)
 	info, _ := os.Stat(a.Routes)
 	folder, _ := os.Stat(filepath.Dir(a.Routes))
-	if string(raw) != `[{"host":"","port":20006}]` || info.Mode().Perm() != 0o644 || folder.Mode().Perm()&0o005 != 0o005 {
+	if string(raw) != `[{"host":"admin.staging.example.com","port":20007},{"host":"","port":20006}]` || info.Mode().Perm() != 0o644 || folder.Mode().Perm()&0o005 != 0o005 {
 		t.Fatalf("routes %s (mode %o, folder %o), want only the running public service, which the router's user can reach and read", raw, info.Mode().Perm(), folder.Mode().Perm())
 	}
 	public.Public = false
+	delete(orders.Services, "admin")
 	if err := a.route(orders); err != nil {
 		t.Fatal(err)
 	}
@@ -890,8 +892,9 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 func TestAPublicServiceIsHealthyOnlyWhenTheRouterReachesIt(t *testing.T) {
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
 	defer service.Close()
-	routed := true
-	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	routed, asked := true, ""
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.Host
 		if !routed {
 			w.Header().Set(hosts.RouterAnswer, "no route")
 			http.NotFound(w, nil)
@@ -900,9 +903,9 @@ func TestAPublicServiceIsHealthyOnlyWhenTheRouterReachesIt(t *testing.T) {
 	defer router.Close()
 	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	a.Routes, a.wayIn = "routes.json", strings.TrimPrefix(router.URL, "http://")
-	run := hosts.Run{Health: service.URL + "/health", Container: &hosts.Container{Publish: []string{"20006:8080"}, Public: true}}
-	if !a.probe(context.Background(), "frontend", run).ok {
-		t.Fatal("a public service the router reaches failed its probe")
+	run := hosts.Run{Health: service.URL + "/health", Container: &hosts.Container{Publish: []string{"20006:8080"}, Public: true, Host: "shop.staging.example.com"}}
+	if !a.probe(context.Background(), "frontend", run).ok || asked != "shop.staging.example.com" {
+		t.Fatalf("a public service the router reaches failed its probe, or was asked as %q, not by its name", asked)
 	}
 	routed = false
 	if p := a.probe(context.Background(), "frontend", run); p.ok || p.unreached != "the router has no route for it" {

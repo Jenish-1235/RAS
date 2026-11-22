@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,9 @@ import (
 	"github.com/Jenish-1235/ras/pkg/driver"
 )
 
+// domainName is a target's domain: two or more lower-case DNS labels.
+var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
 const (
 	// tickEvery is how often releases are moved forward.
 	tickEvery = time.Second
@@ -46,9 +50,12 @@ const (
 func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 	drivers, meters := map[string]driver.Driver{}, map[string]driver.Meter{}
 	kinds, formats := map[string]string{}, map[string]string{}
-	fleets, provides := map[string]*hosts.Fleet{}, map[string]map[string]string{}
+	fleets, provides, domains := map[string]*hosts.Fleet{}, map[string]map[string]string{}, map[string]string{}
 	for _, t := range settings.Targets {
-		kinds[t.Name], provides[t.Name] = t.Kind, t.Provides
+		kinds[t.Name], provides[t.Name], domains[t.Name] = t.Kind, t.Provides, t.Domain
+		if t.Domain != "" && (t.Kind != "hosts" || !domainName.MatchString(t.Domain)) {
+			return fmt.Errorf("target %s: a domain, such as staging.example.com, names a hosts target's public services; %q can't be one", t.Name, t.Domain)
+		}
 		switch t.Kind {
 		case "simulator":
 			sim := simulator.New(t.RequestsPerSecond)
@@ -122,7 +129,7 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		return err
 	}
 	e, err := engine.New(engine.Config{
-		Services: services, Path: path, Provides: provides, Machines: machines, Actors: actors, Ledger: log, Builds: builds,
+		Services: services, Path: path, Provides: provides, Domains: domains, Machines: machines, Actors: actors, Ledger: log, Builds: builds,
 		Drivers: drivers, Meters: meters, Kinds: kinds, Formats: formats,
 	})
 	if err != nil {

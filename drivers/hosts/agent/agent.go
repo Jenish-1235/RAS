@@ -209,7 +209,7 @@ func (a *Agent) route(orders hosts.Orders) error {
 		if err != nil {
 			return fmt.Errorf("%s publishes %q, which names no port of the machine", name, how.Publish[0])
 		}
-		routes = append(routes, hosts.Route{Port: port})
+		routes = append(routes, hosts.Route{Host: how.Host, Port: port})
 	}
 	raw, err := json.Marshal(routes)
 	if err != nil || bytes.Equal(raw, a.routed) {
@@ -735,6 +735,7 @@ func (a *Agent) reachedThroughRouter(ctx context.Context, run hosts.Run, path st
 	if err != nil {
 		return err.Error()
 	}
+	req.Host = run.Container.Host // asked by its name, as people ask; any name reaches the one way in
 	res, err := a.client.Do(req)
 	if err != nil {
 		return "the router isn't answering"

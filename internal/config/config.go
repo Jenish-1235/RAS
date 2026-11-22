@@ -24,6 +24,9 @@ type Target struct {
 	Token     string `json:"-"`                   // read from TokenEnv; never written anywhere
 
 	Services json.RawMessage `json:"services,omitempty"` // hosts: how each service runs; the driver owns the shape
+	// Domain is what a hosts target's public services are named under: vote
+	// is reached at vote.<domain>. Without one, the target has one way in.
+	Domain string `json:"domain,omitempty"`
 
 	// Provides says where this target keeps what its services share and RAS
 	// doesn't release, by name: {"redis": "redis.internal:6379"}.

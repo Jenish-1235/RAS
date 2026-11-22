@@ -120,9 +120,12 @@ type Listens struct {
 	Port   int    `yaml:"port"`
 	Health string `yaml:"health,omitempty"` // the path that answers over HTTP when the service is healthy; without one, taking a connection is enough
 	Expect string `yaml:"expect,omitempty"` // a text that page must show: answering with something else is not healthy
-	// Public makes it the stage's way in from outside: it answers on port
-	// 80 of each machine, and on a cluster's load balancer.
+	// Public makes it a way in from outside: it answers on port 80 of each
+	// machine, and on a cluster's load balancer.
 	Public bool `yaml:"public,omitempty"`
+	// Host is its name under the domain of each stage that has one, such
+	// as vote for vote.staging.example.com; without it, the service's name.
+	Host string `yaml:"host,omitempty"`
 }
 
 // Setting is one entry of a service's environment. It is one of three
@@ -272,6 +275,8 @@ func (m Manifest) validate() error {
 		return errors.New("listens.health: a health path is asked on a port, so say which under listens.port")
 	case m.Listens.Port == 0 && m.Listens.Public:
 		return errors.New("listens.public: the way in from outside leads to a port, so say which under listens.port")
+	case m.Listens.Host != "" && (!m.Listens.Public || !name.MatchString(m.Listens.Host)):
+		return fmt.Errorf("listens.host: %q names a public service under its stage's domain, such as vote; it goes with public: true", m.Listens.Host)
 	case m.Alias != "" && !name.MatchString(m.Alias):
 		return fmt.Errorf("alias: %q isn't a name a service can be reached by, such as db", m.Alias)
 	case slices.ContainsFunc(m.Needs, func(needed string) bool { return !name.MatchString(needed) || needed == m.Service }):

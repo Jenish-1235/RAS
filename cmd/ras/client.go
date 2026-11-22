@@ -236,7 +236,7 @@ func asManifestSays(v *engine.Version, dir string) error {
 		if s.Service != v.Service {
 			continue
 		}
-		v.Listens = &engine.Listens{Port: s.Listens.Port, Health: s.Listens.Health, Expect: s.Listens.Expect, Public: s.Listens.Public}
+		v.Listens = &engine.Listens{Port: s.Listens.Port, Health: s.Listens.Health, Expect: s.Listens.Expect, Public: s.Listens.Public, Host: s.Listens.Host}
 		v.Command, v.Data, v.OnRequest = s.Command, s.Data, s.Release == manifest.OnRequest
 		v.Needs, v.Alias = s.Needs, s.Alias
 		for _, name := range slices.Sorted(maps.Keys(s.Settings)) {

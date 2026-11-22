@@ -267,6 +267,41 @@ func TestOneServiceOfAStageIsItsWayInFromOutside(t *testing.T) {
 	}
 }
 
+func TestUnderADomainEachPublicServiceHasANameOfItsOwn(t *testing.T) {
+	staging, production := &scripted{}, &scripted{}
+	full := []engine.Step{{Weight: 100, HoldSeconds: 60}}
+	e, err := engine.New(engine.Config{
+		Path:    []engine.StageSpec{{Name: "staging", Target: "staging", Steps: full}, {Name: "production", Target: "production", Steps: full}},
+		Domains: map[string]string{"staging": "staging.example.com", "production": "example.com"},
+		Actors:  []policy.Actor{you, ci, agent}, Ledger: ledger.Memory(),
+		Drivers: map[string]driver.Driver{"staging": staging, "production": production},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, now := context.Background(), start
+	if _, err := e.Attach(you, []engine.Service{{Name: "front", Origin: storefront}, {Name: "admin", Origin: storefront}, {Name: "shop", Origin: storefront}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []engine.Version{
+		{Service: "front", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080, Public: true, Host: "www"}},
+		{Service: "admin", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080, Public: true}},
+	} {
+		r, err := e.PushVersion(ctx, ci, v, now)
+		if err != nil {
+			t.Fatalf("%s: %v, want two public services on one stage, each by its own name", v.Service, err)
+		}
+		e.FastForward(ctx, r.ID, now, &you)
+	}
+	if got := production.last().StableSpec.Host; got != "admin.example.com" {
+		t.Fatalf("production was told %q, want the service's name under the stage's domain", got)
+	}
+	taken := engine.Version{Service: "shop", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080, Public: true, Host: "www"}}
+	if _, err := e.PushVersion(ctx, ci, taken, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "www.staging.example.com is front's already on staging") {
+		t.Fatalf("got %v, want a name another service holds refused", err)
+	}
+}
+
 func TestARetiredServiceIsOutOfSightUntilItIsWorkedOnAgain(t *testing.T) {
 	e := platform(t, ledger.Memory(), &scripted{}, &scripted{})
 	ctx, now := context.Background(), start

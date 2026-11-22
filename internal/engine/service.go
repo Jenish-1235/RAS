@@ -77,8 +77,12 @@ type Config struct {
 	Drivers  map[string]driver.Driver // by target
 	Meters   map[string]driver.Meter  // by target; a target without one can't run checks
 	Kinds    map[string]string        // by target: what sort of place it is, for display
-	Formats  map[string]string        // by target: the kind of build it takes, when RAS uploads builds there
-	Builds   Builds                   // where builds handed to RAS are kept; nil when it only takes refs
+	// Domains are the names public services are reached under, by target:
+	// vote on staging.example.com is vote.staging.example.com. A target
+	// with none has one way in, taken by every name.
+	Domains map[string]string
+	Formats map[string]string // by target: the kind of build it takes, when RAS uploads builds there
+	Builds  Builds            // where builds handed to RAS are kept; nil when it only takes refs
 }
 
 // Builds is where the builds handed to RAS are kept, named by their SHA-256.

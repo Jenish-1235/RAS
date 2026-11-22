@@ -49,7 +49,7 @@ func (t *traffic) record(port int, at time.Time, failed bool, ms float64) {
 	if failed {
 		s.failures++
 	}
-	if len(s.times) < keepTimes {
+	if ms >= 0 && len(s.times) < keepTimes { // a negative time is none to keep
 		s.times = append(s.times, ms)
 	}
 }

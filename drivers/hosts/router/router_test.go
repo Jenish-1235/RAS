@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -193,6 +194,26 @@ func TestAnInternalNameAnswersOnlyFromInside(t *testing.T) {
 	}
 }
 
+func TestTheRelaysRunWhileSomethingElseHoldsPort80(t *testing.T) {
+	slot, platform := echo(t, "catalog"), freePort(t)
+	held, err := net.Listen("tcp", "127.0.0.1:0") // someone else's program on the router's port
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	file := filepath.Join(t.TempDir(), "routes.json")
+	if err := os.WriteFile(file, []byte(`{"edge":[],"routes":[],"relays":[{"listen":`+strconv.Itoa(platform)+`,"to":`+strconv.Itoa(slot)+`}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := New(file, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	go func() { _ = r.Run(t.Context(), held.Addr().String()) }()
+	conn, in := dial(t, platform)
+	defer conn.Close()
+	if got := say(t, conn, in, "ping"); got != "catalog ping" {
+		t.Fatalf("got %q: want the platform port relayed though the router can't have port 80", got)
+	}
+}
+
 func TestTheRouterCountsWhatEachVersionsRequestsDid(t *testing.T) {
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/fail") {
@@ -220,22 +241,41 @@ func TestTheRouterCountsWhatEachVersionsRequestsDid(t *testing.T) {
 	}
 	if later := r.counts.minute(time.Now().Add(2 * time.Minute)); len(later) != 0 {
 		t.Fatalf("a minute later the count still says %+v", later)
-func TestTheRelaysRunWhileSomethingElseHoldsPort80(t *testing.T) {
-	slot, platform := echo(t, "catalog"), freePort(t)
-	held, err := net.Listen("tcp", "127.0.0.1:0") // someone else's program on the router's port
+	}
+}
+
+func TestAWebsocketCountsAsARequestNotAFailureOrALatency(t *testing.T) {
+	socket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = rw.Flush()
+		time.Sleep(300 * time.Millisecond) // the socket stays open a while; that is no latency
+	}))
+	defer socket.Close()
+	port := socket.Listener.Addr().(*net.TCPAddr).Port
+	r, _ := routed(t, `[{"host":"","port":`+strconv.Itoa(port)+`}]`)
+	front := httptest.NewServer(r)
+	defer front.Close()
+	conn, err := net.Dial("tcp", front.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer held.Close()
-	file := filepath.Join(t.TempDir(), "routes.json")
-	if err := os.WriteFile(file, []byte(`{"edge":[],"routes":[],"relays":[{"listen":`+strconv.Itoa(platform)+`,"to":`+strconv.Itoa(slot)+`}]}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r := New(file, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	go func() { _ = r.Run(t.Context(), held.Addr().String()) }()
-	conn, in := dial(t, platform)
 	defer conn.Close()
-	if got := say(t, conn, in, "ping"); got != "catalog ping" {
-		t.Fatalf("got %q: want the platform port relayed though the router can't have port 80", got)
+	fmt.Fprint(conn, "GET / HTTP/1.1\r\nHost: chat.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+	_, _ = io.ReadAll(conn) // until the service closes its side
+	_ = conn.Close()        // and the person theirs: the socket is over
+	for range 100 {         // the router records once the socket has closed
+		if got := r.counts.minute(time.Now())[strconv.Itoa(port)]; got.Requests == 1 {
+			if got.Failures != 0 || got.P95 != 0 {
+				t.Fatalf("got %+v, want one request, no failure and no timing", got)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	t.Fatal("the websocket was never counted")
 }

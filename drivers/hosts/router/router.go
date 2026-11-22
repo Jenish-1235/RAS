@@ -185,11 +185,13 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	start := time.Now()
 	answer := &timed{ResponseWriter: w}
 	proxy.ServeHTTP(answer, req)
-	began := answer.began
-	if began.IsZero() {
-		began = time.Now()
+	if answer.status == 0 {
+		// The proxy took the connection over (a websocket): the service
+		// answered, and how long the socket stayed open is no latency.
+		r.counts.record(port, start, false, -1)
+		return
 	}
-	r.counts.record(port, start, answer.status == 0 || answer.status >= 500, float64(began.Sub(start).Microseconds())/1000)
+	r.counts.record(port, start, answer.status >= 500, float64(answer.began.Sub(start).Microseconds())/1000)
 }
 
 // Run serves on listen until ctx ends, taking the routes again every second.

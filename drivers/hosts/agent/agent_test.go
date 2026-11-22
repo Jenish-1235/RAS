@@ -3,11 +3,13 @@ package agent
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -918,5 +920,83 @@ func TestAPublicServiceIsHealthyOnlyWhenTheRouterReachesIt(t *testing.T) {
 	run.Container.Public = false
 	if !a.probe(context.Background(), "frontend", run).ok {
 		t.Fatal("a service that isn't the way in was asked through the router")
+	}
+}
+
+// pair is a pretend Docker that can run a version beside another: what it
+// was asked, in order, and which slot runs now.
+type pair struct {
+	box
+	slot    int
+	slotted bool
+	next    string // the image started beside, until settled
+	steps   []string
+}
+
+func (p *pair) Slot(context.Context, string) (int, bool, error) { return p.slot, p.slotted, nil }
+
+func (p *pair) StartBeside(_ context.Context, _, image, _ string, slot int, _ hosts.Container) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.next = image
+	p.steps = append(p.steps, fmt.Sprintf("start %s in slot %d", image, slot))
+	return nil
+}
+
+func (p *pair) Settle(_ context.Context, _ string, keep bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if keep {
+		p.running, p.slot, p.slotted = p.next, 1-p.slot, true
+		if len(p.steps) == 1 { // the first: from no slot to slot 0
+			p.slot = 0
+		}
+		p.steps = append(p.steps, "stop the old one")
+	} else {
+		p.steps = append(p.steps, "remove "+p.next)
+	}
+	p.next = ""
+	return nil
+}
+
+func TestASwitchStartsBesideMovesTheRouterAndOnlyThenStopsTheOldOne(t *testing.T) {
+	p := &pair{box: box{running: "ok-v1"}}
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if now := cmp.Or(p.next, p.running); !strings.HasPrefix(now, "ok") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer health.Close()
+	router := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer router.Close()
+	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Containers, a.Routes, a.wayIn, a.healthOverride, a.StartTimeout = p, filepath.Join(t.TempDir(), "routes.json"), strings.TrimPrefix(router.URL, "http://"), health.URL, time.Second
+	how := hosts.Container{Publish: []string{"20006:8080"}, Public: true}
+	order := func(image string) hosts.Order {
+		return hosts.Order{Version: image, Run: hosts.Run{Container: &how, Health: "http://127.0.0.1:20006/"}}
+	}
+	a.mu.Lock()
+	_ = a.route(hosts.Orders{Services: map[string]hosts.Order{"frontend": order("ok-v1")}})
+	a.mu.Unlock()
+
+	if err := a.switchBeside(context.Background(), p, "frontend", 0, order("ok-v2"), how); err != nil {
+		t.Fatal(err)
+	}
+	routes, _ := os.ReadFile(a.Routes)
+	if strings.Join(p.steps, "; ") != "start ok-v2 in slot 0; stop the old one" || !strings.Contains(string(routes), `"relays":[{"listen":20006,"to":30012}]`) || !strings.Contains(string(routes), `"port":30012`) {
+		t.Fatalf("steps %v, routes %s: want the new one beside in slot 0, the router moved to it, then the old one stopped", p.steps, routes)
+	}
+
+	p.steps = nil
+	if err := a.switchBeside(context.Background(), p, "frontend", 1, order("broken-v3"), how); err == nil {
+		t.Fatal("a version that doesn't answer was switched to")
+	}
+	if strings.Join(p.steps, "; ") != "start broken-v3 in slot 1; remove broken-v3" || p.running != "ok-v2" {
+		t.Fatalf("steps %v, running %s: want the broken one removed and the one before never stopped", p.steps, p.running)
+	}
+	if now, _ := os.ReadFile(a.Routes); string(now) != string(routes) || a.slots["frontend"] != 0 {
+		t.Fatalf("routes %s, slot %d: want the router left on the version that works", now, a.slots["frontend"])
 	}
 }

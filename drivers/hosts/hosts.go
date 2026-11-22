@@ -116,9 +116,8 @@ func IsImage(version string) bool {
 	return pinnedImage.MatchString(version)
 }
 
-// RoutesFile is where a host's agent writes its routes and its router
-// reads them. It holds no secret: which name leads to which local port. Its
-// folder is its own, readable by the router's user: /etc/ras is root's alone.
+// RoutesFile is where the agent writes routes (no secret) and the router
+// reads them, in a folder of its own: /etc/ras is root's alone.
 const RoutesFile = "/etc/ras-router/routes.json"
 
 // Route sends the requests for one hostname to a port of the machine

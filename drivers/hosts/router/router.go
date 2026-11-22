@@ -34,8 +34,7 @@ type Router struct {
 	read   []byte // the file as last taken, so an unchanged one is not parsed again
 }
 
-// table is one set of routes. Each proxy reaches one port of this machine.
-type table struct {
+type table struct { // one set of routes
 	byHost map[string]*httputil.ReverseProxy
 	any    *httputil.ReverseProxy // the route with no hostname, which takes every request
 }

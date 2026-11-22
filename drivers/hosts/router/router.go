@@ -39,6 +39,7 @@ type table struct { // one set of routes
 	byHost   map[string]*httputil.ReverseProxy
 	internal map[string]bool        // the names that answer only from inside
 	edge     []netip.Prefix         // where the public way in comes from
+	relays   map[int]int            // platform port to the port of the slot that runs it
 	any      *httputil.ReverseProxy // the route with no hostname, which takes every request
 }
 
@@ -92,7 +93,13 @@ func (r *Router) Load() error {
 	if err := json.Unmarshal(raw, &routes); err != nil {
 		return fmt.Errorf("%s: %w; the routes before it stay", r.file, err)
 	}
-	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}}
+	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}, relays: map[int]int{}}
+	for _, relay := range routes.Relays {
+		if relay.Listen < 1 || relay.Listen > 65535 || relay.To < 1 || relay.To > 65535 || relay.Listen == relay.To {
+			return fmt.Errorf("%s: %d to %d isn't a relay; the routes before it stay", r.file, relay.Listen, relay.To)
+		}
+		t.relays[relay.Listen] = relay.To
+	}
 	for _, edge := range routes.Edge {
 		prefix, err := netip.ParsePrefix(edge)
 		if err != nil {
@@ -209,6 +216,9 @@ func (r *Router) serve(ctx context.Context, socket net.Listener) error {
 	r.log.Info("routing", "listen", socket.Addr().String(), "routes", r.file)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	open := &relays{log: r.log, open: map[int]*relay{}}
+	defer open.close()
+	open.follow(ctx, r.routes.Load().relays)
 	for {
 		select {
 		case err := <-served:
@@ -219,6 +229,7 @@ func (r *Router) serve(ctx context.Context, socket net.Listener) error {
 			return server.Shutdown(stop)
 		case <-ticker.C:
 			r.reload()
+			open.follow(ctx, r.routes.Load().relays)
 		}
 	}
 }

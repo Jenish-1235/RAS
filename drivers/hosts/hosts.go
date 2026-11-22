@@ -137,6 +137,27 @@ type Routes struct {
 	// forwarded, reaches no internal name.
 	Edge   []string `json:"edge"`
 	Routes []Route  `json:"routes"`
+	// Relays join each service's platform port to the port of the slot
+	// that runs it now, so a switch moves the service without a gap.
+	Relays []Relay `json:"relays,omitempty"`
+}
+
+// Relay joins connections to one port of the machine to another, byte for
+// byte, whatever they speak.
+type Relay struct {
+	Listen int `json:"listen"`
+	To     int `json:"to"`
+}
+
+// SlotPort is the loopback port of one of a service's two slots on a
+// machine, from the platform's port: below 32768, where Linux takes ports
+// for outgoing connections. It is 0 for a platform port beyond the slots.
+func SlotPort(platform, slot int) int {
+	port := 30000 + 2*(platform-20000) + slot
+	if platform < 20000 || port >= 32768 {
+		return 0
+	}
+	return port
 }
 
 // Route sends the requests for one hostname to a port of the machine

@@ -78,6 +78,11 @@ type Service struct {
 	Port  int        `json:"port,omitempty"`
 	SLO   *Objective `json:"slo,omitempty"`   // what the service promises; measured on the last stage
 	Drill *DrillSpec `json:"drill,omitempty"` // how to make a build misbehave on purpose
+	// Public is the name the service's manifest asks to be reached by from
+	// outside, given when it is attached so a name another service holds is
+	// refused then, not when a build is handed over. It isn't kept: each
+	// build says what it is.
+	Public string `json:"public,omitempty"`
 }
 
 // Origin is the forge project a service is built from. That project's

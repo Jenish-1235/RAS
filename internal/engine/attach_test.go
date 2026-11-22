@@ -300,6 +300,14 @@ func TestUnderADomainEachPublicServiceHasANameOfItsOwn(t *testing.T) {
 	if _, err := e.PushVersion(ctx, ci, taken, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "www.staging.example.com is front's already on staging") {
 		t.Fatalf("got %v, want a name another service holds refused", err)
 	}
+	// Attaching asks for the name the manifest gives, and is refused then, not at 2 a.m.
+	if _, err := e.Attach(you, []engine.Service{{Name: "blog", Origin: storefront, Public: "www"}}, "", now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "www.staging.example.com is front's already") {
+		t.Fatalf("got %v, want a taken name refused at attach", err)
+	}
+	attached, err := e.Attach(you, []engine.Service{{Name: "shop", Origin: storefront, Public: "shop"}}, "", now)
+	if err != nil || attached[0].Public != "" {
+		t.Fatalf("got %+v, %v: want a free name taken, and not kept with the service", attached, err)
+	}
 }
 
 func TestARetiredServiceIsOutOfSightUntilItIsWorkedOnAgain(t *testing.T) {

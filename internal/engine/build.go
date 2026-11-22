@@ -74,30 +74,12 @@ func (e *Engine) settled(svc Service, v Version) error {
 			}
 		}
 	}
-	// A machine has one port 80. Under a domain each public service has a
-	// name of its own there; without one, a stage has one way in, and two
-	// services answering there would take it from each other.
 	if v.Listens != nil && v.Listens.Public {
 		if v.Listens.Port == 0 {
 			return invalid("%s is the way in from outside, which leads to a port, and this version answers on none.", v.Service)
 		}
-		mine := v.Listens.name(v.Service)
-		for _, other := range e.inOrder() {
-			versions := e.state.versions[other.Name]
-			if other.Name == v.Service || e.state.retired[other.Name] || len(versions) == 0 || versions[len(versions)-1].Listens == nil || !versions[len(versions)-1].Listens.Public {
-				continue
-			}
-			theirs := versions[len(versions)-1].Listens.name(other.Name)
-			for _, st := range svc.Path {
-				domain := e.cfg.Domains[st.Target]
-				switch {
-				case !slices.ContainsFunc(other.Path, func(o StageSpec) bool { return o.Target == st.Target }):
-				case domain == "":
-					return invalid("%s is the way in from outside on %s already, and a stage without a domain has one. Give the stage's target a domain, so each public service is reached by its own name, or take public off one of them.", other.Name, st.Name)
-				case theirs == mine:
-					return invalid("%s.%s is %s's already on %s. Give one of them another name under listens.host.", mine, domain, other.Name, st.Name)
-				}
-			}
+		if err := e.wayInTaken(v.Service, svc.Path, v.Listens.name(v.Service)); err != nil {
+			return err
 		}
 	}
 	// What one machine keeps for a service, several would each keep
@@ -512,4 +494,29 @@ func (e *Engine) Review(actor policy.Actor, id string, ok bool, note string, now
 	}
 	cause := sentence(fmt.Sprintf("Paused: %s objected", actor.Name), note) + " A person decides: resume or roll back."
 	return e.emit(now, evPaused, actor.ID, r.Service, id, cause, payload{Cause: cause})
+}
+
+// wayInTaken refuses a public service a name another service holds on a
+// stage they share. A machine has one port 80: under a domain each public
+// service has a name of its own there; without one, a stage has one way
+// in, and two services answering there would take it from each other.
+func (e *Engine) wayInTaken(service string, path []StageSpec, mine string) error {
+	for _, other := range e.inOrder() {
+		versions := e.state.versions[other.Name]
+		if other.Name == service || e.state.retired[other.Name] || len(versions) == 0 || versions[len(versions)-1].Listens == nil || !versions[len(versions)-1].Listens.Public {
+			continue
+		}
+		theirs := versions[len(versions)-1].Listens.name(other.Name)
+		for _, st := range path {
+			domain := e.cfg.Domains[st.Target]
+			switch {
+			case !slices.ContainsFunc(other.Path, func(o StageSpec) bool { return o.Target == st.Target }):
+			case domain == "":
+				return invalid("%s is the way in from outside on %s already, and a stage without a domain has one. Give the stage's target a domain, so each public service is reached by its own name, or take public off one of them.", other.Name, st.Name)
+			case theirs == mine:
+				return invalid("%s.%s is %s's already on %s. Give one of them another name under listens.host.", mine, domain, other.Name, st.Name)
+			}
+		}
+	}
+	return nil
 }

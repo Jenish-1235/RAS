@@ -123,6 +123,10 @@ func runAttach(ctx context.Context, args []string, out io.Writer) error {
 	services := make([]engine.Service, len(found))
 	for i, s := range found {
 		services[i] = engine.Service{Name: s.Service, Origin: origin, Stages: stagesOf}
+		// The name it asks to be reached by, so RAS refuses a taken one now.
+		if s.Listens.Public {
+			services[i].Public = cmp.Or(s.Listens.Host, s.Service)
+		}
 	}
 	var reply struct{ Services []engine.Service }
 	in := map[string]any{"services": services, "reason": *reason}

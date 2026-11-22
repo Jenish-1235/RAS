@@ -183,6 +183,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // there was a router, until its next release), it waits for the port.
 func (r *Router) Run(ctx context.Context, listen string) error {
 	r.reload()
+	// The relays don't wait for port 80: a service in a slot is reached on
+	// its platform port whether or not something else holds port 80.
+	open := &relays{log: r.log, open: map[int]*relay{}}
+	defer open.close()
+	open.follow(ctx, r.routes.Load().relays)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	socket, err := net.Listen("tcp", listen)
@@ -195,16 +200,17 @@ func (r *Router) Run(ctx context.Context, listen string) error {
 			return nil
 		case <-ticker.C:
 			r.reload()
+			open.follow(ctx, r.routes.Load().relays)
 			socket, err = net.Listen("tcp", listen)
 		}
 	}
-	return r.serve(ctx, socket)
+	return r.serve(ctx, socket, open)
 }
 
 // serve answers on socket until ctx ends, with the routes read again first
 // and every second after: the first request is routed by what the agent
 // wrote last, however long the router waited for its port.
-func (r *Router) serve(ctx context.Context, socket net.Listener) error {
+func (r *Router) serve(ctx context.Context, socket net.Listener, open *relays) error {
 	r.reload()
 	server := &http.Server{
 		Handler: r, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
@@ -216,8 +222,6 @@ func (r *Router) serve(ctx context.Context, socket net.Listener) error {
 	r.log.Info("routing", "listen", socket.Addr().String(), "routes", r.file)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	open := &relays{log: r.log, open: map[int]*relay{}}
-	defer open.close()
 	open.follow(ctx, r.routes.Load().relays)
 	for {
 		select {

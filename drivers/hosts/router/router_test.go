@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net"
@@ -108,5 +109,28 @@ func TestTheServiceIsToldWhoAskedAndHowTheEdgeWasReached(t *testing.T) {
 	}
 	if _, body := ask(r, "vote.example.com"); !strings.Contains(body, "proto=http") {
 		t.Fatalf("got %q, want http when no edge said otherwise", body)
+	}
+}
+
+func TestTheFirstRequestOnThePortIsRoutedByTheLatestRoutes(t *testing.T) {
+	front := service(t, "front")
+	r, file := routed(t, "") // started before the agent wrote any route
+	if err := os.WriteFile(file, []byte(`[{"host":"","port":`+strconv.Itoa(front)+`}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	socket, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = r.serve(ctx, socket) }()
+	res, err := http.Get("http://" + socket.Addr().String() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if body, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusOK || !strings.HasPrefix(string(body), "front") {
+		t.Fatalf("the first request got %d %q, want the route the agent wrote while the router waited", res.StatusCode, body)
 	}
 }

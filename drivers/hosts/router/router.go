@@ -132,14 +132,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // While another program holds the port (a container published on it before
 // there was a router, until its next release), it waits for the port.
 func (r *Router) Run(ctx context.Context, listen string) error {
-	if err := r.Load(); err != nil {
-		r.log.Warn("routes", "err", err)
-	}
-	server := &http.Server{
-		Handler: r, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
-		// No read or write deadline, so websockets and streams last; a silent
-		// connection is closed by ReadHeaderTimeout and IdleTimeout.
-	}
+	r.reload()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	socket, err := net.Listen("tcp", listen)
@@ -151,12 +144,28 @@ func (r *Router) Run(ctx context.Context, listen string) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			r.reload()
 			socket, err = net.Listen("tcp", listen)
 		}
 	}
+	return r.serve(ctx, socket)
+}
+
+// serve answers on socket until ctx ends, with the routes read again first
+// and every second after: the first request is routed by what the agent
+// wrote last, however long the router waited for its port.
+func (r *Router) serve(ctx context.Context, socket net.Listener) error {
+	r.reload()
+	server := &http.Server{
+		Handler: r, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		// No read or write deadline, so websockets and streams last; a silent
+		// connection is closed by ReadHeaderTimeout and IdleTimeout.
+	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(socket) }()
-	r.log.Info("routing", "listen", listen, "routes", r.file)
+	r.log.Info("routing", "listen", socket.Addr().String(), "routes", r.file)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 	for {
 		select {
 		case err := <-served:
@@ -166,9 +175,13 @@ func (r *Router) Run(ctx context.Context, listen string) error {
 			defer cancel()
 			return server.Shutdown(stop)
 		case <-ticker.C:
-			if err := r.Load(); err != nil {
-				r.log.Warn("routes", "err", err)
-			}
+			r.reload()
 		}
+	}
+}
+
+func (r *Router) reload() {
+	if err := r.Load(); err != nil {
+		r.log.Warn("routes", "err", err)
 	}
 }

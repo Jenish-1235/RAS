@@ -22,12 +22,16 @@ import (
 const usage = `ras: release any system
 
 Set it up
-  ras init -url URL [-gitlab URL] [-stages staging,production]
+  ras init [-url URL -gitlab URL -stages staging,production -name NAME] [-token-file PATH]
                                 once, as root, on the machine that will be the RAS server: writes
-                                the settings, makes your token and starts the service
+                                the settings, makes your token, starts the service and puts it
+                                behind HTTPS; with no -url at a terminal it asks, line by line;
+                                -token-file keeps the token in a root-only file instead of showing it
   ras host add -target STAGE [-name NAME]
                                 prints one line to run on a machine, which makes it one RAS
                                 releases to (needs RAS_URL and RAS_TOKEN)
+  ras check                     what RAS still needs around it, each with what to do
+                                (needs RAS_URL and RAS_TOKEN)
 
 Run it by hand
   ras serve -config ras.json    the server
@@ -123,7 +127,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "Intact: %d events, each one follows the one before it.\nLast event: %s\nKeep that hash somewhere else: it is the only way to tell that events were cut from the end.\n", count, head)
 		return nil
-	case "status", "version", "release", "rehearse", "adopt", "drill", "retire", "host":
+	case "status", "check", "version", "release", "rehearse", "adopt", "drill", "retire", "host":
 		settings, err := config.ClientFromEnv()
 		if err != nil {
 			return err

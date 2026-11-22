@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -128,6 +129,16 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		return err
 	}
 	srv := server.New(e, builds, tokens, time.Now, logger)
+	if settings.Forge != nil {
+		srv.Forge = strings.TrimSuffix(settings.Forge.URL, "/")
+	}
+	look := &surroundings{
+		public: strings.TrimSuffix(settings.PublicURL, "/"), gitlab: srv.Forge, stages: path, kinds: kinds,
+		view:   func(actor policy.Actor) (engine.View, error) { return e.Snapshot(actor, time.Now(), nil) },
+		web:    &http.Client{Timeout: checkTimeout},
+		lookup: net.DefaultResolver.LookupNetIP,
+	}
+	srv.Checks = look.check
 	if identity != nil {
 		srv.Pipelines = func(ctx context.Context, token string) (policy.Actor, string, bool) {
 			pipeline, err := identity.Verify(ctx, token)
@@ -135,6 +146,7 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 				logger.Warn("a token that is not an actor's was refused", "err", err)
 				return policy.Actor{}, "", false
 			}
+			look.proved.Store(time.Now().UnixNano())
 			return attached(pipeline, func(projectID string) (policy.Actor, bool) {
 				if actor, named := fixed[projectID]; named {
 					return actor, true
@@ -156,6 +168,7 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		// secret, and GitLab fetches it without a token.
 		entry := gitlab.Entry(strings.TrimSuffix(settings.PublicURL, "/"))
 		mux.HandleFunc("GET /forge/gitlab/pipeline.yml", func(w http.ResponseWriter, _ *http.Request) {
+			look.fetched.Store(time.Now().UnixNano())
 			w.Header().Set("Content-Type", "application/yaml")
 			// GitLab has gone if this fails; it asks again for the next pipeline.
 			_, _ = w.Write(entry)

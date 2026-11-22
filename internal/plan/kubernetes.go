@@ -389,7 +389,7 @@ func imageDraft(repository string, w workload) Draft {
 	d.Guessed = append(d.Guessed, fmt.Sprintf("image: %s runs it from %s, an image this repository doesn't build", w.file, w.main().Image))
 	switch {
 	case len(d.Manifest.Service) > 31:
-		d.Asks = append(d.Asks, fmt.Sprintf("service: %s is longer than the 31 characters a name may be. Give it a shorter one.", d.Manifest.Service))
+		d.ask(fmt.Sprintf("service: %s is longer than the 31 characters a name may be. Give it a shorter one.", d.Manifest.Service))
 	case d.Manifest.Service != w.name && partName.MatchString(w.name):
 		d.Manifest.Alias = w.name
 		d.Guessed = append(d.Guessed, fmt.Sprintf("alias: %s calls it %s, and the repository's other services may reach it by that name", w.file, w.name))
@@ -400,7 +400,7 @@ func imageDraft(repository string, w workload) Draft {
 // fill writes into a draft how the workload runs it.
 func (s kubeSet) fill(d *Draft, w workload, addressOf map[string]string) {
 	because := func(format string, args ...any) { d.Guessed = append(d.Guessed, fmt.Sprintf(format, args...)) }
-	ask := func(format string, args ...any) { d.Asks = append(d.Asks, fmt.Sprintf(format, args...)) }
+	ask := func(format string, args ...any) { d.ask(fmt.Sprintf(format, args...)) }
 	c := w.main()
 	if n := len(w.pod.Containers); n > 1 {
 		ask("%s runs %d containers in each pod, and RAS releases one: %s. Make each of the others a service, or build what it does into this one.", w.file, n, c.Image)
@@ -501,11 +501,11 @@ func (s kubeSet) listen(d *Draft, w workload, c container) {
 	case port != 0 && port != d.Manifest.Listens.Port:
 		d.Manifest.Listens.Port = port
 		d.Guessed = append(without(d.Guessed, "listens"), "listens.port: "+why)
-		d.Asks = without(d.Asks, "listens")
+		d.Asks = unasked(d.Asks, "listens")
 	case port == 0 && !served:
 		d.Manifest.Listens = manifest.Listens{}
 		d.Guessed = append(without(d.Guessed, "listens"), fmt.Sprintf("listens: no Service in %s sends it traffic and it names no port, so RAS takes it for a service nothing calls", s.from))
-		d.Asks = without(d.Asks, "listens")
+		d.Asks = unasked(d.Asks, "listens")
 	}
 	if d.Manifest.Listens.Port == 0 {
 		return
@@ -536,6 +536,13 @@ func (w workload) volume(name string) string {
 		}
 	}
 	return "other"
+}
+
+// unasked returns the questions that are not about key.
+func unasked(questions []Question, key string) []Question {
+	return slices.DeleteFunc(questions, func(q Question) bool {
+		return strings.HasPrefix(q.Text, key+":") || strings.HasPrefix(q.Text, key+".")
+	})
 }
 
 // without returns the lines that are not about key.

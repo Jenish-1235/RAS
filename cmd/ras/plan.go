@@ -179,7 +179,7 @@ func propose(out io.Writer, drafts []plan.Draft, read []string) error {
 		}
 		fmt.Fprintf(out, "%s has no %s. RAS would write %s:\n\n%s\n", d.Manifest.Service, manifest.File, d.File(), indent(string(file)))
 		notes(out, "RAS guessed", d.Guessed)
-		notes(out, "What RAS couldn't tell", d.Asks)
+		notes(out, "What RAS couldn't tell", d.Asked())
 	}
 	if len(drafts) > 0 {
 		fmt.Fprintln(out, "Write these with `ras plan -write`, then review and commit them.")
@@ -222,7 +222,7 @@ func writeDrafts(out io.Writer, dir string, drafts []plan.Draft) error {
 			return fmt.Errorf("write %s: %w", d.File(), err)
 		}
 		fmt.Fprintf(out, "Wrote %s\n", d.File())
-		notes(out, "What RAS couldn't tell", d.Asks)
+		notes(out, "What RAS couldn't tell", d.Asked())
 	}
 	fmt.Fprintln(out, "Review them like code and commit them. From then on RAS follows these files and guesses nothing.")
 	return nil

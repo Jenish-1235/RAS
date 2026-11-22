@@ -69,6 +69,16 @@ func Render(services []manifest.Located, run Run) ([]byte, error) {
 		}
 		u.addTo(pipeline)
 	}
+	// This runs as the child of the entry pipeline, and in a merge
+	// request's pipeline GitLab adds no job without rules of its own: the
+	// child would have no jobs, and GitLab would fail the merge request's
+	// pipeline for it. So the child is always made, and every job is in it.
+	pipeline["workflow"] = job{"rules": []job{{"when": "always"}}}
+	for _, value := range pipeline {
+		if j, ok := value.(job); ok && j["stage"] != nil {
+			j["rules"] = []job{{"when": "on_success"}}
+		}
+	}
 	return json.MarshalIndent(pipeline, "", "  ")
 }
 

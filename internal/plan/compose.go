@@ -241,21 +241,26 @@ func (d *depends) UnmarshalYAML(node *yaml.Node) error {
 
 // composeMount is something mounted into a service's container: a volume
 // Compose keeps, a folder of the machine it runs on, or scratch space.
-type composeMount struct{ source, target, kind string }
+type composeMount struct {
+	source, target, kind string
+	readOnly             bool // mounted read-only: files it reads, never data it keeps
+}
 
 func (m *composeMount) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.MappingNode {
 		var long struct {
-			Type   string `yaml:"type"`
-			Source string `yaml:"source"`
-			Target string `yaml:"target"`
+			Type     string `yaml:"type"`
+			Source   string `yaml:"source"`
+			Target   string `yaml:"target"`
+			ReadOnly bool   `yaml:"read_only"`
 		}
 		err := node.Decode(&long)
-		m.source, m.target, m.kind = long.Source, long.Target, long.Type
+		m.source, m.target, m.kind, m.readOnly = long.Source, long.Target, long.Type, long.ReadOnly
 		return err
 	}
 	if parts := strings.Split(node.Value, ":"); len(parts) > 1 {
 		m.source, m.target = parts[0], parts[1]
+		m.readOnly = len(parts) > 2 && slices.Contains(strings.Split(parts[2], ","), "ro")
 	} else {
 		m.target = parts[0] // a volume with no name
 	}
@@ -472,11 +477,58 @@ func composeDrafts(repo fs.FS, name string) []Draft {
 	for _, local := range slices.Sorted(maps.Keys(c.called)) {
 		d := c.draft(repo, local, file.Services[local])
 		if len(others) > 0 {
-			d.Asks = append(d.Asks, fmt.Sprintf("compose: RAS read %s. %s %s Compose too: say if one of them says better how this runs where it is released.", c.file, strings.Join(others, ", "), map[bool]string{true: "is", false: "are"}[len(others) == 1]))
+			d.ask(fmt.Sprintf("compose: RAS read %s. %s %s Compose too: say if one of them says better how this runs where it is released.", c.file, strings.Join(others, ", "), map[bool]string{true: "is", false: "are"}[len(others) == 1]))
 		}
 		drafts = append(drafts, d)
 	}
-	return oneWayIn(drafts)
+	return askSecrets(oneWayIn(drafts))
+}
+
+// askSecrets asks once how each secret is kept, naming every service that
+// has the same setting, and an answer changes it in all of them, so the
+// services that share a secret still agree. Two settings of one name but
+// different values are asked apart.
+func askSecrets(drafts []Draft) []Draft {
+	type shared struct {
+		key     string
+		setting manifest.Setting
+	}
+	var order []shared
+	services, said := map[shared][]string{}, map[shared]string{}
+	for _, d := range drafts {
+		for _, u := range d.secrets {
+			s := shared{u.key, d.Manifest.Settings[u.key]}
+			if _, seen := said[s]; !seen {
+				order = append(order, s)
+				said[s] = u.said
+			}
+			services[s] = append(services[s], d.Manifest.Service)
+		}
+	}
+	for _, s := range order {
+		to := func(setting manifest.Setting) func([]Draft) {
+			return func(drafts []Draft) {
+				for i := range drafts {
+					if was, ok := drafts[i].Manifest.Settings[s.key]; ok && was == s.setting && slices.Contains(services[s], drafts[i].Manifest.Service) {
+						drafts[i].Manifest.Settings[s.key] = setting
+					}
+				}
+			}
+		}
+		q := Question{Text: fmt.Sprintf("settings.%s (%s): its name says it is a secret, and %s. Say how it is kept.", s.key, strings.Join(services[s], ", "), said[s]), Choices: []Choice{
+			{Answer: "each machine makes its own, and the service runs on one machine per stage", apply: to(manifest.Setting{Secret: secretName(s.key), Generate: true})},
+			{Answer: "a person puts the same value on every machine", apply: to(manifest.Setting{Secret: secretName(s.key)})},
+		}}
+		if s.setting.Value != "" {
+			q.Choices = append(q.Choices, Choice{Answer: "keep the value written in the repository", apply: func([]Draft) {}})
+		}
+		for i := range drafts {
+			if slices.Contains(services[s], drafts[i].Manifest.Service) {
+				drafts[i].Asks = append(drafts[i].Asks, q)
+			}
+		}
+	}
+	return drafts
 }
 
 // runsOnceFor returns the service a built Compose service is a job of, or
@@ -553,7 +605,7 @@ func serviceName(repository, local string) string {
 func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 	d := Draft{Dir: path.Join(apart, local), Manifest: manifest.Manifest{Service: c.called[local]}}
 	because := func(format string, args ...any) { d.Guessed = append(d.Guessed, fmt.Sprintf(format, args...)) }
-	ask := func(format string, args ...any) { d.Asks = append(d.Asks, fmt.Sprintf(format, args...)) }
+	ask := func(format string, args ...any) { d.ask(fmt.Sprintf(format, args...)) }
 	if len(d.Manifest.Service) > 31 {
 		ask("service: %s is longer than the 31 characters a name may be. Give it a shorter one.", d.Manifest.Service)
 	}
@@ -600,15 +652,25 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 	switch d.Manifest.Listens.Port = port; {
 	case port != 0:
 		because("listens.port: %s", why)
-		if on := c.outside(s); on != "" {
+		store := wellKnown[imageKind(d.Manifest.Image)] != 0
+		switch on := c.outside(s); {
+		case on == "80":
 			d.Manifest.Listens.Public = true
-			because("listens.public: %s publishes it on port %s of the machine, so it is each stage's way in from outside", c.file, on)
+			because("listens.public: %s publishes it on port 80 of the machine, so it is each stage's way in from outside", c.file)
+		case on != "" && !store:
+			d.offered = on // whether it is the way in is asked once every service is drafted
 		}
 		if at := probed.FindStringSubmatch(s.Healthcheck.Test.String()); at != nil && (at[1] == "" || at[1] == strconv.Itoa(port)) {
 			d.Manifest.Listens.Health = max(at[2], "/")
 			because("listens.health: its health check in %s asks %s", c.file, d.Manifest.Listens.Health)
-		} else if at != nil {
-			because("listens.health: its health check in %s asks port %s, not the one it listens on, so RAS doesn't take its path", c.file, at[1])
+		} else {
+			said := fmt.Sprintf("nothing in %s says which page answers when it works, so", c.file)
+			if at != nil {
+				said = fmt.Sprintf("its health check in %s asks port %s, not the one it listens on, so", c.file, at[1])
+			}
+			if s.Build != nil || d.offered != "" || d.Manifest.Listens.Public {
+				d.Asks = append(d.Asks, healthQuestion(d.Manifest.Service, said), expectQuestion(d.Manifest.Service))
+			}
 		}
 	case s.Build == nil:
 		ask("listens.port: nothing in %s says which port it answers on, and RAS can't read its image. Say the port the other services call it on, or leave listens out if nothing calls it.", c.file)
@@ -666,10 +728,14 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 		case question != "":
 			ask("settings.%s: %s", key, question)
 			continue
+		case why != "" && setting.Generate && setting.As == "":
+			// Each machine making its own keeps the service on one machine
+			// per stage, which is a person's call, not a guess.
+			d.secrets = append(d.secrets, unsure{key, fmt.Sprintf("the value %s falls back to is for a developer's machine, so RAS drafted it as one each machine makes for itself, which keeps the service on one machine per stage", c.file)})
 		case why != "":
 			because("settings.%s: %s", key, why)
 		case looksSecret.MatchString(key):
-			ask("settings.%s: its name says it is a secret, and %s writes its value out. RAS kept it, so the services that share it still agree. Make it a secret before this is released anywhere real.", key, c.file)
+			d.secrets = append(d.secrets, unsure{key, fmt.Sprintf("%s writes its value out, so RAS kept it and the services that share it still agree; make it a secret before this is released anywhere real", c.file)})
 		}
 		if d.Manifest.Settings == nil {
 			d.Manifest.Settings = map[string]manifest.Setting{}
@@ -698,6 +764,14 @@ func (c composed) draft(repo fs.FS, local string, s composeService) Draft {
 			because("%s gives it %s as scratch space that ends with its container; a release's container has its own", c.file, mount.target)
 		case s.Build != nil && path.Join(path.Dir(c.file), mount.source) == s.Build.Context:
 			because("%s mounts its code from %s for a developer's machine; its image already holds it", c.file, mount.source)
+		case mount.readOnly:
+			ask("%s mounts %s read-only into %s: files the service reads, not data it keeps. A release can't rely on that: build them into the image.", c.file, mount.source, mount.target)
+		case !mount.kept() && d.Manifest.Data == "" && !held(repo, path.Join(path.Dir(c.file), mount.source)):
+			target := path.Clean(mount.target)
+			d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("data: %s mounts %s from the machine into %s, and the repository doesn't hold %s, so the service likely writes there. If it is data it keeps, say data: %s, or every release starts it empty.", c.file, mount.source, mount.target, mount.source, target), Choices: []Choice{
+				{Answer: "data it keeps", apply: on(d.Manifest.Service, func(d *Draft) { d.Manifest.Data = cmp.Or(d.Manifest.Data, target) })},
+				{Answer: "not data it keeps", apply: func([]Draft) {}},
+			}})
 		case !mount.kept():
 			ask("%s mounts %s from where Compose runs into its container. A release can't rely on that: build what it needs into the image.", c.file, mount.source)
 		case d.Manifest.Data == "":
@@ -753,30 +827,47 @@ func (c composed) port(local string, s composeService, dockerfile, image string)
 	if port := exposed(dockerfile); port != 0 {
 		return port, fmt.Sprintf("its Dockerfile exposes %d", port)
 	}
-	kind := path.Base(strings.SplitN(strings.SplitN(image, "@", 2)[0], ":", 2)[0])
+	kind := imageKind(image)
 	if port := wellKnown[kind]; port != 0 {
 		return port, fmt.Sprintf("the %s image listens on %d", kind, port)
 	}
 	return 0, ""
 }
 
-// outside returns "80" when the service is published on the machine's
-// port 80 to anyone, or "". A port published only on the machine's own
-// address is for the developer, not the world. Port 443 doesn't count:
-// what answers there speaks TLS, and the way in RAS opens is plain HTTP
-// on port 80.
+// held reports whether the repository holds a file or a folder at name.
+func held(repo fs.FS, name string) bool {
+	_, err := fs.Stat(repo, name)
+	return err == nil
+}
+
+// imageKind is an image's name without its registry, tag or digest:
+// "postgres" for docker.io/library/postgres:16.
+func imageKind(image string) string {
+	return path.Base(strings.SplitN(strings.SplitN(image, "@", 2)[0], ":", 2)[0])
+}
+
+// outside returns the machine's port the service is published on to
+// anyone: "80" when it is one of them, or "" when there is none. A port
+// published only on the machine's own address is for the developer, not
+// the world. Port 443 doesn't count: what answers there speaks TLS, and
+// the way in RAS opens is plain HTTP on port 80.
 func (c composed) outside(s composeService) string {
+	on := ""
 	for _, published := range s.Ports {
 		written, _ := filled(string(published), c.env)
 		parts := strings.Split(strings.SplitN(written, "/", 2)[0], ":")
 		if len(parts) < 2 || len(parts) == 3 && (parts[0] == "127.0.0.1" || parts[0] == "localhost") {
 			continue
 		}
-		if parts[len(parts)-2] == "80" {
+		switch port := parts[len(parts)-2]; port {
+		case "80":
 			return "80"
+		case "443":
+		default:
+			on = cmp.Or(on, port)
 		}
 	}
-	return ""
+	return on
 }
 
 // setting turns one value of a service's environment into a setting. It
@@ -819,4 +910,93 @@ func (c composed) setting(value string) (setting manifest.Setting, why, question
 // is db-password.
 func secretName(variable string) string {
 	return strings.Trim(unnamed.ReplaceAllString(strings.ToLower(variable), "-"), "-")
+}
+
+// beside reads the Dockerfiles and code a Compose file says nothing of,
+// since a Compose file is often only what a developer runs, not what is
+// released. A published image named like the repository may be what the
+// repository's own Dockerfile builds: which one is released is asked, as
+// releasing the image means a push changes nothing that runs. A Dockerfile
+// no Compose service builds is drafted and asked whether it is a service.
+// Code that no Compose service builds and no Dockerfile builds is said, in
+// notes, never dropped without a word.
+func beside(repo fs.FS, name string, drafts []Draft) ([]Draft, []string) {
+	built := map[string]bool{}
+	for _, d := range drafts {
+		if d.Manifest.Build.Dockerfile != "" {
+			built[path.Join(d.Dir, d.Manifest.Build.Dockerfile)] = true
+		}
+	}
+	// own reports whether a published image is named like this repository
+	// or the service that runs it.
+	own := func(d Draft) bool {
+		kind := imageKind(d.Manifest.Image)
+		return d.Manifest.Image != "" && wellKnown[kind] == 0 && (kind == name || d.Manifest.Service == kind || strings.HasSuffix(d.Manifest.Service, "-"+kind))
+	}
+	var notes []string
+	matched := map[string]bool{}
+	for _, s := range Services(repo) {
+		if s.Plan.Build == nil {
+			if len(s.Plan.Languages) > 0 {
+				notes = append(notes, fmt.Sprintf("%s code in %s: no Compose service builds it and RAS found no Dockerfile for it, so RAS can't build or release it. Add a Dockerfile, then run ras attach -draft.", strings.Join(s.Plan.Languages, " and "), s.Dir))
+			}
+			continue
+		}
+		dockerfile := path.Join(s.Dir, s.Plan.Build.Dockerfile)
+		if built[dockerfile] {
+			continue
+		}
+		// Only the repository's own build, at its root or kept in deploy,
+		// docker, build or src, may be what its published image is; a
+		// Dockerfile in another folder builds something else.
+		if i := slices.IndexFunc(drafts, func(d Draft) bool { return own(d) && !matched[d.Manifest.Service] }); i >= 0 && s.Dir == "." {
+			d := &drafts[i]
+			matched[d.Manifest.Service] = true
+			d.Guessed = without(d.Guessed, "image")
+			d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("build: Compose runs %s, a published image, and this repository has %s, which may build it. RAS releases what it builds: from %s every push is checked and released; from the image a push changes nothing that runs until someone publishes a new one.", d.Manifest.Image, dockerfile, dockerfile), Choices: []Choice{
+				{Answer: "build it from " + dockerfile, apply: on(d.Manifest.Service, func(d *Draft) {
+					d.Manifest.Image = ""
+					d.Manifest.Build.Dockerfile = toward(d.Dir, dockerfile)
+					if context := toward(d.Dir, s.Dir); context != "." {
+						d.Manifest.Build.Context = context
+					}
+					// The code's checks run where its code is: a check job
+					// starts in the manifest's folder, which may hold none.
+					had := maps.Clone(d.Manifest.Checks)
+					d.check(s.Plan)
+					if code := toward(d.Dir, s.Dir); code != "." {
+						for name, c := range d.Manifest.Checks {
+							if _, before := had[name]; !before {
+								c.Run = append([]string{"cd " + code}, c.Run...)
+								d.Manifest.Checks[name] = c
+							}
+						}
+					}
+				})},
+				{Answer: "release the published image", apply: func([]Draft) {}},
+			}})
+			continue
+		}
+		service := s
+		service.Name = cmp.Or(serviceName(name, s.Name), name)
+		if s.Name == "" {
+			service.Name = name
+		}
+		if slices.ContainsFunc(drafts, func(d Draft) bool { return d.Manifest.Service == service.Name }) {
+			continue
+		}
+		d := draft(service)
+		d.Asks = append(d.Asks, Question{Text: fmt.Sprintf("service: no Compose service builds %s, but it has %s. Is it a service RAS releases?", s.Dir, dockerfile), Choices: []Choice{
+			{Answer: "yes, release it", apply: func([]Draft) {}},
+			{Answer: "no, leave it out", apply: on(service.Name, func(d *Draft) { d.unwanted = true })},
+		}})
+		drafts = append(drafts, d)
+	}
+	for i := range drafts {
+		if d := &drafts[i]; own(*d) && !matched[d.Manifest.Service] {
+			d.Guessed = without(d.Guessed, "image")
+			d.ask(fmt.Sprintf("image: Compose runs %s, which is named like this repository, but RAS found no Dockerfile that builds it. RAS releases that published image, so a push to this repository changes nothing that runs. Say where its Dockerfile is to release this code instead.", d.Manifest.Image))
+		}
+	}
+	return drafts, notes
 }

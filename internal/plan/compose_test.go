@@ -109,12 +109,12 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 			t.Errorf("settings.%s = %+v, want %+v", key, m.Settings[key], setting)
 		}
 	}
-	if asks := strings.Join(app.Asks, "\n"); strings.Contains(asks, "mounts") {
+	if asks := strings.Join(app.Asked(), "\n"); strings.Contains(asks, "mounts") {
 		t.Errorf("asks:\n%s\nwant nothing asked about its own code being mounted", asks)
 	}
 	// What .env says is a developer's, and the draft is committed.
-	if _, kept := m.Settings["REGION"]; kept || !strings.Contains(strings.Join(app.Asks, "\n"), "settings.REGION: compose.yaml takes REGION from the .env file") {
-		t.Errorf("REGION is %+v and asks are %v, want it asked for and never copied from .env", m.Settings["REGION"], app.Asks)
+	if _, kept := m.Settings["REGION"]; kept || !strings.Contains(strings.Join(app.Asked(), "\n"), "settings.REGION: compose.yaml takes REGION from the .env file") {
+		t.Errorf("REGION is %+v and asks are %v, want it asked for and never copied from .env", m.Settings["REGION"], app.Asked())
 	}
 
 	worker := drafts["shop-worker"].Manifest
@@ -137,7 +137,7 @@ func TestDraftsFollowAComposeFile(t *testing.T) {
 	if got := db.Manifest.Settings["POSTGRES_PASSWORD"]; got != (manifest.Setting{Secret: "db-password", Generate: true}) {
 		t.Errorf("its password is %+v, want the secret the app's address holds too", got)
 	}
-	if asks := strings.Join(db.Asks, "\n"); !strings.Contains(asks, "settings.POSTGRES_INITDB_ARGS_KEY") {
+	if asks := strings.Join(db.Asked(), "\n"); !strings.Contains(asks, "settings.POSTGRES_INITDB_ARGS_KEY") {
 		t.Errorf("asks:\n%s\nwant a secret written out in the file pointed at", asks)
 	}
 
@@ -212,7 +212,7 @@ services:
 `}), "an-unusually-long-repository-name")
 
 	api := drafts["an-unusually-long-repository-name-api-server"]
-	asks := strings.Join(api.Asks, "\n")
+	asks := strings.Join(api.Asked(), "\n")
 	for _, want := range []string{
 		"service:", "alias:", "build: compose.yml builds it from ../elsewhere/Dockerfile",
 		"command:", "settings.REGION:", "settings.DSN:", "env_file", "mounts ./config.yml", "data: compose.yml keeps /b as well as /a",
@@ -224,7 +224,7 @@ services:
 	if len(api.Manifest.Settings) != 0 || api.Manifest.Command != nil {
 		t.Errorf("drafted %+v, want nothing filled in for what was asked", api.Manifest)
 	}
-	bridge := strings.Join(drafts["an-unusually-long-repository-name-bridge"].Asks, "\n")
+	bridge := strings.Join(drafts["an-unusually-long-repository-name-bridge"].Asked(), "\n")
 	if !strings.Contains(bridge, "image:") || !strings.Contains(bridge, "listens.port:") {
 		t.Errorf("asks:\n%s\nwant its image and its port asked", bridge)
 	}
@@ -289,7 +289,7 @@ func TestADraftHoldsNothingFromTheDotEnvFile(t *testing.T) {
 	if strings.Contains(string(written), password) || strings.Contains(string(written), "debug") {
 		t.Fatalf("the draft holds what .env says:\n%s", written)
 	}
-	if asks := strings.Join(app.Asks, "\n"); !strings.Contains(asks, "settings.DATABASE_URL:") || !strings.Contains(asks, "settings.LOG_LEVEL:") {
+	if asks := strings.Join(app.Asked(), "\n"); !strings.Contains(asks, "settings.DATABASE_URL:") || !strings.Contains(asks, "settings.LOG_LEVEL:") {
 		t.Fatalf("asks:\n%s\nwant both settings .env gives asked for", asks)
 	}
 }
@@ -303,11 +303,16 @@ func TestNoDraftLandsOutsideTheRepository(t *testing.T) {
 		if !fs.ValidPath(d.File()) {
 			t.Fatalf("a draft would be written at %s", d.File())
 		}
+		// The Dockerfile at the root, which no Compose service builds, is
+		// drafted and asked about rather than ignored.
+		if d.Manifest.Service == "shop" && strings.Contains(strings.Join(d.Asked(), "\n"), "service: no Compose service builds .") {
+			continue
+		}
 		if d.Manifest.Service != "shop-app" {
 			t.Fatalf("drafted %s, want nothing from a name Compose itself refuses", d.Manifest.Service)
 		}
-		if !strings.Contains(strings.Join(d.Asks, "\n"), "which this repository doesn't hold") {
-			t.Fatalf("asks %v, want the build outside the repository asked about", d.Asks)
+		if !strings.Contains(strings.Join(d.Asked(), "\n"), "which this repository doesn't hold") {
+			t.Fatalf("asks %v, want the build outside the repository asked about", d.Asked())
 		}
 	}
 }
@@ -357,8 +362,8 @@ func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
 	if api.Manifest.Listens.Health != "" {
 		t.Errorf("api's health is %q, taken from a check of another port", api.Manifest.Listens.Health)
 	}
-	if worker.Manifest.Command != nil || !strings.Contains(strings.Join(worker.Asks, "\n"), "QUEUE") {
-		t.Errorf("worker starts with %q and asks %v, want a word only .env fills asked for", worker.Manifest.Command, worker.Asks)
+	if worker.Manifest.Command != nil || !strings.Contains(strings.Join(worker.Asked(), "\n"), "QUEUE") {
+		t.Errorf("worker starts with %q and asks %v, want a word only .env fills asked for", worker.Manifest.Command, worker.Asked())
 	}
 	if worker.Manifest.Data != "" || cache.Manifest.Data != "/data" {
 		t.Errorf("data is %q for the worker and %q for the cache, want none for scratch space and /data for the volume", worker.Manifest.Data, cache.Manifest.Data)
@@ -366,8 +371,8 @@ func TestComposeIsReadAsComposeReadsIt(t *testing.T) {
 	if cache.Manifest.Image != "redis:7.4" {
 		t.Errorf("the cache runs %q, want the default: a variable set to nothing counts as unset with :-", cache.Manifest.Image)
 	}
-	if proxy.Manifest.Image != "caddy:2" || strings.Contains(strings.Join(proxy.Asks, "\n"), "image:") {
-		t.Errorf("the proxy runs %q and asks %v, want the variable that is set, and nothing missing", proxy.Manifest.Image, proxy.Asks)
+	if proxy.Manifest.Image != "caddy:2" || strings.Contains(strings.Join(proxy.Asked(), "\n"), "image:") {
+		t.Errorf("the proxy runs %q and asks %v, want the variable that is set, and nothing missing", proxy.Manifest.Image, proxy.Asked())
 	}
 }
 
@@ -418,7 +423,7 @@ func TestAComposeFileIsFoundWhereverItIsKept(t *testing.T) {
 	if built := path.Join(control.Dir, control.Manifest.Build.Dockerfile); built != "deploy/Dockerfile" || control.Manifest.Listens.Port != 8080 {
 		t.Errorf("control is built from %s and listens on %d, want the paths read from the Compose file's own folder", built, control.Manifest.Listens.Port)
 	}
-	asks := strings.Join(control.Asks, "\n")
+	asks := strings.Join(control.Asked(), "\n")
 	if !strings.Contains(asks, "RAS read deploy/local/docker-compose.yml. e2e/compose.yaml is Compose too") || strings.Contains(asks, "vendor") || strings.Contains(asks, "override") {
 		t.Errorf("asks:\n%s\nwant the other Compose file named, and nothing from vendor or an override", asks)
 	}
@@ -461,8 +466,8 @@ func TestAServiceThatRunsOnceWithAnothersBuildIsAJobOfIt(t *testing.T) {
 	if !slices.Contains(app.Manifest.Needs, "shop-db") {
 		t.Errorf("the app needs %v, want the database its migration needs", app.Manifest.Needs)
 	}
-	if !strings.Contains(strings.Join(app.Asks, "\n"), "jobs.migrate: compose.yaml gives it MIGRATE_LOCK") {
-		t.Errorf("asks %v, want the setting only the migration has asked about", app.Asks)
+	if !strings.Contains(strings.Join(app.Asked(), "\n"), "jobs.migrate: compose.yaml gives it MIGRATE_LOCK") {
+		t.Errorf("asks %v, want the setting only the migration has asked about", app.Asked())
 	}
 }
 
@@ -512,16 +517,268 @@ func TestAComposeServicePublishedOnPort80IsTheWayInFromOutside(t *testing.T) {
 `,
 		"web/Dockerfile": "FROM scratch\n", "admin/Dockerfile": "FROM scratch\n", "api/Dockerfile": "FROM scratch\n", "tls/Dockerfile": "FROM scratch\n",
 	}), "shop")
-	if web := drafts["shop-web"].Manifest.Listens; !web.Public || web.Port != 8080 {
-		t.Errorf("web listens %+v, want it the way in, on its own port 8080", web)
-	}
-	// What answers on 443 speaks TLS, and the way in is plain HTTP on 80.
-	for _, name := range []string{"shop-admin", "shop-api", "shop-tls"} {
-		if d := drafts[name].Manifest.Listens; d.Public {
-			t.Errorf("%s is the way in, but it is published only on the machine itself or on a port people don't open", name)
+	// web on 80 and api on 3000 are both reached from outside: which one
+	// people open is asked, never guessed.
+	for _, name := range []string{"shop-web", "shop-api"} {
+		if d := drafts[name]; d.Manifest.Listens.Public || !strings.Contains(strings.Join(d.Asked(), "\n"), "listens.public: shop-api, shop-web are each reached from outside") {
+			t.Errorf("%s listens %+v asking %v, want it asked which one is the way in", name, d.Manifest.Listens, d.Asked())
 		}
+	}
+	// What answers on 443 speaks TLS, and the way in is plain HTTP on 80;
+	// what is published only on the machine itself is for the developer.
+	for _, name := range []string{"shop-admin", "shop-tls"} {
+		if d := drafts[name]; d.Manifest.Listens.Public || strings.Contains(strings.Join(d.Asked(), "\n"), "listens.public") {
+			t.Errorf("%s is offered as the way in, but it is published only on the machine itself or on a port people don't open", name)
+		}
+	}
+	alone := byService(t, files(map[string]string{"compose.yaml": "services:\n  web:\n    build: ./web\n    ports: [\"80:8080\"]\n", "web/Dockerfile": "FROM scratch\n"}), "shop")
+	if web := alone["shop-web"].Manifest.Listens; !web.Public || web.Port != 8080 {
+		t.Errorf("web listens %+v, want the one service on port 80 the way in", web)
 	}
 	if api := drafts["shop-api"].Manifest.Listens; api.Port != 3000 {
 		t.Errorf("api listens on %d, want the port its long form names", api.Port)
+	}
+}
+
+func TestWhatComposePublishesOnAnotherPortIsAskedAboutNotDropped(t *testing.T) {
+	// The voting app: two pages, on 8080 and 8081, and a database published
+	// for a developer, which is never the way in.
+	vote := byService(t, files(map[string]string{
+		"compose.yaml":    "services:\n  vote:\n    build: ./vote\n    ports: [\"8080:80\"]\n  result:\n    build: ./result\n    ports: [\"8081:80\"]\n  db:\n    image: postgres:15-alpine\n    ports: [\"5432:5432\"]\n",
+		"vote/Dockerfile": "FROM scratch\n", "result/Dockerfile": "FROM scratch\n",
+	}), "polls")
+	q := question(t, vote["polls-vote"], "listens.public")
+	if !strings.Contains(q.Text, "polls-result, polls-vote are each reached from outside") || len(q.Choices) != 3 {
+		t.Fatalf("asked %q with %d choices, want which of the two pages people open, or neither", q.Text, len(q.Choices))
+	}
+	if d := vote["polls-db"]; strings.Contains(strings.Join(d.Asked(), "\n"), "listens.public") || strings.Contains(strings.Join(d.Asked(), "\n"), "listens.health") {
+		t.Errorf("the database is asked %v, want it never offered as the way in nor asked for a page", d.Asked())
+	}
+
+	// Uptime Kuma: one service on 3001, keeping its database in a folder of
+	// the machine the repository doesn't hold.
+	kuma := byService(t, files(map[string]string{
+		"compose.yaml":       "services:\n  kuma:\n    image: louislam/uptime-kuma:2\n    ports: [\"3001:3001\"]\n    volumes: [\"./data:/app/data\", \"./conf:/app/conf\"]\n",
+		"conf/settings.json": "{}\n",
+	}), "monitor")["monitor-kuma"]
+	wayIn := question(t, kuma, "listens.public")
+	if !strings.Contains(wayIn.Text, "monitor-kuma is published on port 3001") || wayIn.Choices[0].Answer != "yes, people open it" {
+		t.Fatalf("asked %q, want whether the one service on 3001 is the way in", wayIn.Text)
+	}
+	data := question(t, kuma, "data")
+	if !strings.Contains(data.Text, "./data from the machine into /app/data") || kuma.Manifest.Data != "" {
+		t.Fatalf("asked %q with data %q, want the folder asked about and not assumed", data.Text, kuma.Manifest.Data)
+	}
+	// ./conf is in the repository: files it reads, so it is asked as before.
+	if !strings.Contains(strings.Join(kuma.Asked(), "\n"), "mounts ./conf from where Compose runs") {
+		t.Errorf("asks %v, want a folder the repository holds told to go into the image", kuma.Asked())
+	}
+	all := []Draft{kuma}
+	wayIn.Choices[0].Apply(all)
+	data.Choices[0].Apply(all)
+	if !all[0].Manifest.Listens.Public || all[0].Manifest.Data != "/app/data" {
+		t.Fatalf("after the answers it listens %+v and keeps %q, want the way in keeping /app/data", all[0].Manifest.Listens, all[0].Manifest.Data)
+	}
+	health := question(t, kuma, "listens.health")
+	if err := health.Give(all, "setup"); err == nil {
+		t.Fatal("a health path without its / was taken")
+	}
+	if err := health.Give(all, "/api/status"); err != nil || all[0].Manifest.Listens.Health != "/api/status" {
+		t.Fatalf("got %v and health %q, want /api/status taken", err, all[0].Manifest.Listens.Health)
+	}
+}
+
+// question is the one question of a draft about key.
+func question(t *testing.T, d Draft, key string) Question {
+	t.Helper()
+	for _, q := range d.Asks {
+		if strings.HasPrefix(q.Text, key+":") || strings.HasPrefix(q.Text, key+" (") {
+			return q
+		}
+	}
+	t.Fatalf("%s isn't asked about %s; it asks %v", d.Manifest.Service, key, d.Asked())
+	return Question{}
+}
+
+func TestHowASecretIsKeptIsAskedOnceAndAnsweredForEveryServiceThatSharesIt(t *testing.T) {
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml": `services:
+  app:
+    build: .
+    environment:
+      DB_PASSWORD: umami
+      APP_SECRET: ${APP_SECRET:-replace-me}
+  db:
+    image: postgres:16
+    environment:
+      DB_PASSWORD: umami
+  audit:
+    image: postgres:16
+    environment:
+      DB_PASSWORD: other
+`,
+		"Dockerfile": "FROM scratch\n",
+	}), "umami")
+	shared := question(t, drafts["umami"], "settings.DB_PASSWORD")
+	if !strings.Contains(shared.Text, "(umami, umami-db)") || len(shared.Choices) != 3 {
+		t.Fatalf("asked %q with %d choices, want one question for both services sharing it, keeping included", shared.Text, len(shared.Choices))
+	}
+	if apart := question(t, drafts["umami-audit"], "settings.DB_PASSWORD"); apart.Text == shared.Text {
+		t.Fatal("a password of the same name but another value is asked together with the shared one")
+	}
+	fallback := question(t, drafts["umami"], "settings.APP_SECRET")
+	if !strings.Contains(fallback.Text, "one machine per stage") || len(fallback.Choices) != 2 || strings.Contains(strings.Join(drafts["umami"].Guessed, "\n"), "APP_SECRET") {
+		t.Fatalf("asked %q with %d choices, want a machine-made secret asked about, not guessed", fallback.Text, len(fallback.Choices))
+	}
+
+	all := []Draft{drafts["umami"], drafts["umami-db"], drafts["umami-audit"]}
+	shared.Choices[1].Apply(all) // a person puts the same value on every machine
+	for _, d := range all[:2] {
+		if got := d.Manifest.Settings["DB_PASSWORD"]; got != (manifest.Setting{Secret: "db-password"}) {
+			t.Errorf("%s has DB_PASSWORD %+v, want the secret a person puts there", d.Manifest.Service, got)
+		}
+	}
+	if got := all[2].Manifest.Settings["DB_PASSWORD"]; got.Value != "other" {
+		t.Errorf("audit has DB_PASSWORD %+v, want its own value untouched", got)
+	}
+}
+
+func TestWhatComposeDoesntBuildIsAskedAboutOrSaidNeverIgnored(t *testing.T) {
+	// Umami: Compose runs the published image of the very code here.
+	umami := byService(t, files(map[string]string{
+		"docker-compose.yml": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:latest\n    ports: [\"3000:3000\"]\n",
+		"Dockerfile":         "FROM node:22\nEXPOSE 3000\n",
+		"package.json":       `{"scripts": {"test": "jest"}}`,
+	}), "umami")["umami"]
+	q := question(t, umami, "build")
+	if !strings.Contains(q.Text, "this repository has Dockerfile") || q.Choices[0].Answer != "build it from Dockerfile" {
+		t.Fatalf("asked %q, want whether to build from the repository's Dockerfile or release the image", q.Text)
+	}
+	all := []Draft{umami}
+	q.Choices[0].Apply(all)
+	if m := all[0].Manifest; m.Image != "" || m.Build.Dockerfile != "../../Dockerfile" || m.Build.Context != "../.." || len(m.Checks) == 0 {
+		t.Fatalf("after building from it: %+v, want the repository's Dockerfile and its checks", m)
+	}
+	// Its checks are the repository's, so they run at its root, not in
+	// ras/umami where the manifest is.
+	for name, c := range all[0].Manifest.Checks {
+		if len(c.Run) == 0 || c.Run[0] != "cd ../.." {
+			t.Errorf("check %s runs %v, want it to start at the repository's root", name, c.Run)
+		}
+	}
+
+	// Uptime Kuma: an image named like the repository, and no Dockerfile RAS finds.
+	kuma := byService(t, files(map[string]string{
+		"compose.yaml":      "services:\n  uptime-kuma:\n    image: louislam/uptime-kuma:2\n",
+		"docker/dockerfile": "FROM node:22\n",
+	}), "uptime-kuma")["uptime-kuma"]
+	if !strings.Contains(strings.Join(kuma.Asked(), "\n"), "a push to this repository changes nothing that runs") {
+		t.Errorf("asks %v, want it said that the published image is released, not this code", kuma.Asked())
+	}
+
+	// PetClinic: Compose holds only its databases; the app has no Dockerfile.
+	_, notes := Drafts(files(map[string]string{
+		"docker-compose.yml": "services:\n  mysql:\n    image: mysql:9\n  postgres:\n    image: postgres:18\n",
+		"pom.xml":            "<project/>\n",
+	}), "spring-petclinic")
+	if !strings.Contains(strings.Join(notes, "\n"), "Java code in .: no Compose service builds it") {
+		t.Errorf("notes %v, want the app RAS can't build said", notes)
+	}
+
+	// A Dockerfile Compose doesn't build is drafted and asked about.
+	drafts := byService(t, files(map[string]string{
+		"compose.yaml":      "services:\n  web:\n    build: ./web\n",
+		"web/Dockerfile":    "FROM scratch\n",
+		"worker/Dockerfile": "FROM scratch\n",
+	}), "shop")
+	extra := question(t, drafts["shop-worker"], "service")
+	if !strings.Contains(extra.Text, "no Compose service builds worker") {
+		t.Fatalf("asked %q, want whether the worker is a service", extra.Text)
+	}
+	all = []Draft{drafts["shop-web"], drafts["shop-worker"]}
+	extra.Choices[1].Apply(all)
+	if !all[0].Wanted() || all[1].Wanted() {
+		t.Fatal("leaving the worker out didn't leave only it out")
+	}
+}
+
+func TestWhatADockerfileSaysIsAskedNotGuessed(t *testing.T) {
+	// Gitea: SSH and the web in one EXPOSE, and everything kept in a VOLUME.
+	gitea := byService(t, files(map[string]string{
+		"Dockerfile": "FROM golang AS build\nEXPOSE 8080\nFROM alpine\nEXPOSE 22 3000/tcp\nVOLUME [\"/data\"]\n",
+		"go.mod":     "module code.gitea.io/gitea\n\ngo 1.26\n",
+	}), "gitea")["gitea"]
+	port := question(t, gitea, "listens.port")
+	if gitea.Manifest.Listens.Port != 0 || len(port.Choices) != 2 || port.Choices[0].Answer != "22" || port.Choices[1].Answer != "3000" {
+		t.Fatalf("listens on %d, asked %q with %v, want no guess and a choice of 22 or 3000", gitea.Manifest.Listens.Port, port.Text, port.Choices)
+	}
+	data := question(t, gitea, "data")
+	all := []Draft{gitea}
+	port.Choices[1].Apply(all)
+	data.Choices[0].Apply(all)
+	if all[0].Manifest.Listens.Port != 3000 || all[0].Manifest.Data != "/data" {
+		t.Fatalf("after the answers: port %d, data %q; want 3000 and /data", all[0].Manifest.Listens.Port, all[0].Manifest.Data)
+	}
+	// The text a working page shows needs that page first.
+	expect := question(t, gitea, "listens.expect")
+	if err := expect.Give(all, "Gitea"); err == nil {
+		t.Fatal("a health text was taken with no health page")
+	}
+	if err := question(t, gitea, "listens.health").Give(all, "/api/healthz"); err != nil {
+		t.Fatal(err)
+	}
+	if err := expect.Give(all, "pass"); err != nil || all[0].Manifest.Listens.Expect != "pass" {
+		t.Fatalf("got %v and expect %q, want the text taken", err, all[0].Manifest.Listens.Expect)
+	}
+
+	// MySQL's config folder, mounted read-only in both of Compose's forms.
+	db := byService(t, files(map[string]string{
+		"compose.yaml": "services:\n  mysql:\n    image: mysql:9\n    volumes: [\"./conf.d:/etc/mysql/conf.d:ro\", {type: bind, source: ./more, target: /etc/more, read_only: true}]\n",
+	}), "clinic")["clinic-mysql"]
+	if asked := strings.Join(db.Asked(), "\n"); db.Manifest.Data != "" || strings.Contains(asked, "data:") || strings.Count(asked, "read-only into") != 2 {
+		t.Fatalf("data %q, asks %v; want read-only folders never offered as data", db.Manifest.Data, db.Asked())
+	}
+
+	// Uptime Kuma: a Dockerfile in another folder builds something else.
+	kuma := byService(t, files(map[string]string{
+		"compose.yaml":                      "services:\n  uptime-kuma:\n    image: louislam/uptime-kuma:2\n",
+		"extra/uptime-kuma-push/Dockerfile": "FROM golang\n",
+	}), "uptime-kuma")
+	if asked := strings.Join(kuma["uptime-kuma"].Asked(), "\n"); strings.Contains(asked, "build: Compose runs") || !strings.Contains(asked, "found no Dockerfile that builds it") {
+		t.Errorf("asks %v, want the push tool's Dockerfile never offered as the app's build", kuma["uptime-kuma"].Asked())
+	}
+	if _, drafted := kuma["uptime-kuma-push"]; !drafted {
+		t.Errorf("drafted %v, want the push tool asked about as a service of its own", keys(kuma))
+	}
+}
+
+// caseless is a disk that ignores case, as macOS's does by default.
+type caseless struct{ fstest.MapFS }
+
+func (c caseless) Open(name string) (fs.File, error) {
+	for real := range c.MapFS {
+		if strings.EqualFold(real, name) {
+			return c.MapFS.Open(real)
+		}
+	}
+	return c.MapFS.Open(name)
+}
+
+func (c caseless) Stat(name string) (fs.FileInfo, error) {
+	for real := range c.MapFS {
+		if strings.EqualFold(real, name) {
+			return c.MapFS.Stat(real)
+		}
+	}
+	return c.MapFS.Stat(name)
+}
+
+func TestADockerfileIsFoundOnlyByItsRealName(t *testing.T) {
+	disk := caseless{files(map[string]string{"docker/dockerfile": "FROM node\n", "package.json": "{}"})}
+	if has(disk, "docker/Dockerfile") {
+		t.Fatal("docker/dockerfile was taken for docker/Dockerfile, which a Linux runner won't have")
+	}
+	if !has(disk, "docker/dockerfile") {
+		t.Fatal("a file wasn't found by its real name")
 	}
 }

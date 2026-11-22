@@ -48,6 +48,7 @@ type ras struct {
 	tokens   []string // what each caller sent to prove who it is
 	versions []engine.Version
 	attached []engine.Service
+	forge    string // the GitLab it takes pipelines from, or "" for none
 }
 
 func newRAS(t *testing.T) *ras {
@@ -57,6 +58,13 @@ func newRAS(t *testing.T) *ras {
 		r.asked = append(r.asked, req.Method+" "+req.URL.Path)
 		r.tokens = append(r.tokens, req.Header.Get("Authorization"))
 		switch req.URL.Path {
+		case "/api/forge":
+			if r.forge == "" {
+				w.WriteHeader(http.StatusNotFound)
+				io.WriteString(w, `{"error": {"message": "RAS has no GitLab in its settings."}}`)
+				return
+			}
+			io.WriteString(w, `{"url": "`+r.forge+`"}`)
 		case "/api/state":
 			view := engine.View{Me: policy.Actor{ID: "gitlab:project-42", Name: "platform/api pipeline", Kind: policy.CI, Services: r.takes}}
 			for _, name := range r.takes {
@@ -357,6 +365,7 @@ func jobsOf(t *testing.T, dir string) []string {
 		t.Fatalf("the pipeline isn't JSON: %v\n%s", err, said)
 	}
 	delete(pipeline, "stages")
+	delete(pipeline, "workflow")
 	return slices.Sorted(maps.Keys(pipeline))
 }
 
@@ -460,7 +469,24 @@ func newLab(t *testing.T) *lab {
 	}))
 	t.Cleanup(f.Close)
 	t.Setenv("GITLAB_TOKEN", "a-person's-forge-token")
+	answering(t, "", false)
 	return f
+}
+
+// answering makes what a person types at the terminal typed, or says no
+// person is there.
+func answering(t *testing.T, typed string, person bool) {
+	t.Helper()
+	was := terminal
+	terminal = func() (io.Reader, bool) { return strings.NewReader(typed), person }
+	t.Cleanup(func() { terminal = was })
+}
+
+// twoWaysIn is a repository whose Compose file puts two services on port 80.
+var twoWaysIn = map[string]string{
+	"compose.yaml":     "services:\n  web:\n    build: ./web\n    ports: [\"80:8080\"]\n  admin:\n    build: ./admin\n    ports: [\"80:9000\"]\n",
+	"web/Dockerfile":   "FROM scratch\nEXPOSE 8080\n",
+	"admin/Dockerfile": "FROM scratch\nEXPOSE 9000\n",
 }
 
 // checkout is a checkout of lab/shop from the pretend GitLab, holding files.
@@ -490,6 +516,7 @@ func manifestOf(service string, port int) string {
 
 func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{
 		// Two services that listen on the same port are no trouble: each
 		// gets a port of its own on a machine.
@@ -540,6 +567,7 @@ func TestAttachPutsEveryServiceTheRepositoryDescribesUnderRASInOneStep(t *testin
 
 func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesNothingElse(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{
 		"go.mod":             "module example.com/shop\n\ngo 1.26\n",
 		"Dockerfile":         "FROM scratch\nEXPOSE 8080\n",
@@ -553,7 +581,7 @@ func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesN
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(server.asked) != 0 || hub.settings != nil {
+	if !slices.Equal(server.asked, []string{"GET /api/forge"}) || hub.settings != nil {
 		t.Fatalf("RAS was asked %v and the project set to %v, want neither touched before the merge", server.asked, hub.settings)
 	}
 	if hub.commit["branch"] != "ras/describe-services" || hub.commit["start_branch"] != "main" {
@@ -593,6 +621,7 @@ func TestAttachOpensAMergeRequestForARepositoryThatDescribesNoServiceAndChangesN
 
 func TestAttachLeavesUndescribedFoldersAloneUnlessAskedToDraftThem(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{
 		"src/cart/ras.yaml":   manifestOf("cart", 8080),
 		"src/cart/Dockerfile": "FROM scratch\n",
@@ -610,16 +639,161 @@ func TestAttachLeavesUndescribedFoldersAloneUnlessAskedToDraftThem(t *testing.T)
 
 func TestAttachSaysWhenThereIsNothingToAttachAndWhichTokenItNeeds(t *testing.T) {
 	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
 	dir := checkout(t, hub, map[string]string{"README.md": "nothing here runs\n"})
 	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "found no service in lab/shop") {
 		t.Fatalf("got %v, want to be told there is nothing to attach", err)
 	}
-	if len(server.asked) != 0 || hub.settings != nil || hub.commit != nil {
+	if !slices.Equal(server.asked, []string{"GET /api/forge"}) || hub.settings != nil || hub.commit != nil {
 		t.Fatal("something was changed for a repository with no service")
 	}
 	t.Setenv("GITLAB_TOKEN", "")
 	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "never sent to RAS") {
 		t.Fatalf("got %v, want to be told which token is needed and where it goes", err)
+	}
+}
+
+func TestAttachSendsTheGitLabTokenOnlyToTheGitLabRASTrusts(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	var reached []string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		reached = append(reached, req.Method+" "+req.URL.Path+" "+req.Header.Get("PRIVATE-TOKEN"))
+		http.NotFound(w, req)
+	}))
+	defer elsewhere.Close()
+	dir := checkout(t, hub, map[string]string{"src/cart/ras.yaml": manifestOf("cart", 8080), "src/cart/Dockerfile": "FROM scratch\n"})
+	// A clone of the project from somewhere else, with a password in it.
+	git(t, dir, "remote", "set-url", "origin", strings.Replace(elsewhere.URL, "://", "://oauth2:hunter2@", 1)+"/lab/shop.git")
+
+	_, err := say(t, "attach", "-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "RAS has no GitLab in its settings") {
+		t.Fatalf("got %v, want a refusal while RAS names no GitLab", err)
+	}
+	server.forge = hub.URL
+	_, err = say(t, "attach", "-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "isn't a project on "+hub.URL) || !strings.Contains(err.Error(), "sent nowhere") {
+		t.Fatalf("got %v, want a refusal that names the GitLab RAS trusts", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatal("the refusal repeats the password in origin's address")
+	}
+	if len(reached) != 0 || len(server.attached) != 0 || hub.settings != nil {
+		t.Fatalf("the other host was sent %v and RAS attached %v, want nothing sent anywhere", reached, server.attached)
+	}
+}
+
+func TestAttachAsksAPersonAtTheTerminalAndWritesTheAnswerIn(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir := checkout(t, hub, twoWaysIn)
+	// A slip, then web as the way in; admin's health page and text left; web's page a slip, then /healthz; its text left.
+	answering(t, "7\n2\n\n\nhealthz\n/healthz\n\n", true)
+
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(said, "RAS has 5 questions it can ask you now") || !strings.Contains(said, `"7" isn't one of the answers`) || !strings.Contains(said, `"healthz" isn't a path`) {
+		t.Fatalf("it said:\n%s\nwant the question asked once and the slip caught", said)
+	}
+	files := hub.commit["actions"].([]any)
+	for _, f := range files {
+		file := f.(map[string]any)
+		public := strings.Contains(file["content"].(string), "public: true")
+		web := strings.HasPrefix(file["file_path"].(string), "web/")
+		if public != web || web != strings.Contains(file["content"].(string), "health: /healthz") {
+			t.Errorf("%s says:\n%s\nwant only web the way in, answering on /healthz", file["file_path"], file["content"])
+		}
+	}
+	body := hub.request["description"].(string)
+	if !strings.Contains(body, "### Answered when attaching") || !strings.Contains(body, "What platform/api pipeline answered") || !strings.Contains(body, "**shop-web**") {
+		t.Fatalf("the merge request says:\n%s\nwant the answer and who gave it", body)
+	}
+	if strings.Contains(body, "What a person has to decide before merging:\n- listens.public") {
+		t.Fatal("the merge request still asks what was answered")
+	}
+}
+
+func TestAPersonMayLeaveAQuestionForTheTeamOrStopBeforeAnythingIsSent(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir := checkout(t, hub, twoWaysIn)
+
+	// Stopping partway sends nothing anywhere.
+	answering(t, "", true)
+	if _, err := say(t, "attach", "-dir", dir); err == nil || !strings.Contains(err.Error(), "nothing was sent anywhere") || hub.commit != nil || hub.request != nil {
+		t.Fatalf("got %v with commit %v, want nothing sent", err, hub.commit)
+	}
+	// Enter leaves it for the team.
+	answering(t, "\n\n\n\n\n", true)
+	if _, err := say(t, "attach", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	body := hub.request["description"].(string)
+	if strings.Contains(body, "Answered when attaching") || !strings.Contains(body, "listens.public: shop-admin, shop-web are each reached from outside") {
+		t.Fatalf("the merge request says:\n%s\nwant the question left for the team", body)
+	}
+	// Once one is open, nobody is asked again.
+	answering(t, "1\n", true)
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil || strings.Contains(said, "Answer 1-") || !strings.Contains(said, "already open") {
+		t.Fatalf("it said:\n%s\n%v\nwant no questions for a merge request already open", said, err)
+	}
+}
+
+func TestAFolderAPersonLeavesOutIsNotProposedAndWhatRASCantBuildIsSaid(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir := checkout(t, hub, map[string]string{
+		"compose.yaml":     "services:\n  web:\n    build: ./web\n    healthcheck: {test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:8080/up\"]}\n",
+		"web/Dockerfile":   "FROM scratch\nEXPOSE 8080\n",
+		"tools/Dockerfile": "FROM scratch\n",
+	})
+	answering(t, "2\n", true) // tools is no service
+	if _, err := say(t, "attach", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range hub.commit["actions"].([]any) {
+		if name := f.(map[string]any)["file_path"].(string); strings.HasPrefix(name, "tools/") {
+			t.Fatalf("proposed %s, which the person left out", name)
+		}
+	}
+
+	// PetClinic's shape: Compose holds only a database, the app has no Dockerfile.
+	server, hub = newRAS(t), newLab(t)
+	server.forge = hub.URL
+	dir = checkout(t, hub, map[string]string{"compose.yaml": "services:\n  db:\n    image: postgres:18\n", "pom.xml": "<project/>\n"})
+	answering(t, "", false)
+	said, err := say(t, "attach", "-dir", dir)
+	if err != nil || !strings.Contains(said, "Not drafted: Java code in .") || !strings.Contains(hub.request["description"].(string), "Java code in .: no Compose service builds it") {
+		t.Fatalf("it said:\n%s\n%v\nwant the app RAS can't build said, in the output and the merge request", said, err)
+	}
+}
+
+func TestAttachSaysWhichSecretsAPersonPutsOnTheMachinesAndWhere(t *testing.T) {
+	server, hub := newRAS(t), newLab(t)
+	server.forge = hub.URL
+	// No value anywhere: a person puts it there. A secret the machine makes is never listed.
+	dir := checkout(t, hub, map[string]string{
+		"compose.yaml":   "services:\n  web:\n    build: ./web\n    environment:\n      PAYMENT_KEY: ${PAYMENT_KEY}\n",
+		"web/Dockerfile": "FROM scratch\n",
+	})
+	if _, err := say(t, "attach", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	where := "payment-key (for shop-web): on a machine, the file /etc/ras/secrets/5/payment-key"
+	if body := hub.request["description"].(string); !strings.Contains(body, "### Secrets a person puts on the machines") || !strings.Contains(body, where) {
+		t.Fatalf("the merge request says:\n%s\nwant the secret to place and where", body)
+	}
+
+	// Once the manifests are merged, attaching says it again.
+	reviewed := checkout(t, hub, map[string]string{
+		"web/ras.yaml":   "service: web\nbuild: {dockerfile: Dockerfile}\nsettings:\n  PAYMENT_KEY: {secret: payment-key}\n  TOKEN: {secret: token, generate: true}\n",
+		"web/Dockerfile": "FROM scratch\n",
+	})
+	said, err := say(t, "attach", "-dir", reviewed)
+	if err != nil || !strings.Contains(said, "payment-key (for web): on a machine, the file /etc/ras/secrets/5/payment-key") || strings.Contains(said, "secrets/5/token") {
+		t.Fatalf("it said:\n%s\n%v\nwant the secret to place listed, and none the machine makes", said, err)
 	}
 }
 

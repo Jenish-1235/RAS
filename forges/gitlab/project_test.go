@@ -10,20 +10,29 @@ import (
 	"testing"
 )
 
-func TestARemoteSaysWhichGitLabAndWhichProject(t *testing.T) {
-	for address, want := range map[string][2]string{
-		"https://gitlab.example.com/platform/links.git":              {"https://gitlab.example.com", "platform/links"},
-		"https://oauth2:secret@gitlab.example.com:8443/a/b/c":        {"https://gitlab.example.com:8443", "a/b/c"},
-		"http://gitlab.internal/platform/links.git\n":                {"http://gitlab.internal", "platform/links"},
-		"git@gitlab.example.com:platform/links.git":                  {"https://gitlab.example.com", "platform/links"},
-		"ssh://git@gitlab.example.com:2222/platform/tools/links.git": {"https://gitlab.example.com", "platform/tools/links"},
-		"/srv/git/links.git":                                         {},
-		"https://gitlab.example.com/":                                {},
-		"file:///srv/git/links.git":                                  {},
+func TestARemoteIsAProjectOnlyOnTheGitLabRASTrusts(t *testing.T) {
+	for _, c := range []struct{ forge, address, want string }{
+		{"https://gitlab.example.com", "https://gitlab.example.com/platform/links.git", "platform/links"},
+		{"https://gitlab.example.com", "https://oauth2:secret@GitLab.Example.com:443/a/b/c\n", "a/b/c"},
+		{"https://gitlab.example.com:8443", "https://gitlab.example.com:8443/a/b", "a/b"},
+		{"http://gitlab.internal", "http://gitlab.internal/platform/links.git", "platform/links"},
+		{"https://gitlab.example.com", "git@gitlab.example.com:platform/links.git", "platform/links"},
+		{"https://gitlab.example.com:8443", "ssh://git@gitlab.example.com:2222/platform/tools/links.git", "platform/tools/links"},
+		// Anywhere else, the person's token would go where RAS doesn't trust.
+		{"https://gitlab.example.com", "https://github.com/platform/links.git", ""},
+		{"https://gitlab.example.com", "git@github.com:platform/links.git", ""},
+		{"https://gitlab.example.com", "https://gitlab.example.com.evil.test/platform/links", ""},
+		{"https://gitlab.example.com", "https://gitlab.example.com:8443/platform/links", ""},
+		{"https://gitlab.example.com", "http://gitlab.example.com/platform/links", ""},
+		// And what is no project at all.
+		{"https://gitlab.example.com", "/srv/git/links.git", ""},
+		{"https://gitlab.example.com", "https://gitlab.example.com/", ""},
+		{"https://gitlab.example.com", "file:///srv/git/links.git", ""},
+		{"", "https://gitlab.example.com/platform/links.git", ""},
 	} {
-		forge, project, ok := Remote(address)
-		if forge != want[0] || project != want[1] || ok != (want[0] != "") {
-			t.Errorf("%q: got %q, %q, %v; want %q, %q", address, forge, project, ok, want[0], want[1])
+		project, ok := ProjectOn(c.forge, c.address)
+		if project != c.want || ok != (c.want != "") {
+			t.Errorf("%q on %q: got %q, %v; want %q", c.address, c.forge, project, ok, c.want)
 		}
 	}
 }

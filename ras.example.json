@@ -39,6 +39,7 @@
           "name": "production",
           "target": "cloudflare",
           "approval": true,
+          "soakSeconds": 900,
           "steps": [
             {
               "weight": 5,

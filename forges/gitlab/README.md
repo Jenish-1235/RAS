@@ -7,8 +7,8 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - `Identity.Verify`: returns the `Pipeline` a token proves, or why it proves nothing.
 - `Pipeline`: the project's ID and its full path today, the branch or tag, whether GitLab protects it, and who started the pipeline.
 - `Render(services, run)`: the pipeline for the services a run touches, as their manifests describe them: for each, its checks, its build and the hand-over to RAS.
-- `Remote(address)`: the GitLab a git remote is on and the project's path there, with any credentials in the address dropped.
-- `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID, path, default branch and whether its CI/CD is switched off. `UsePipeline` sets its CI/CD configuration file, makes its ID lead the subject of its ID tokens, and switches CI/CD on for the project's members when it was off, never widening who sees its pipelines. `Propose` puts new files on a branch of their own and opens the merge request for them.
+- `ProjectOn(forge, address)`: the project's path when a git remote is a project on the GitLab RAS trusts (same scheme, host and port over HTTP(S); same host over SSH), with any credentials in the address dropped; not ok anywhere else, so a person's token is never sent to another host.
+- `Projects`: reads and changes projects as one person, with that person's token. `Find` returns a project's ID, path, default branch and whether its CI/CD is switched off. `UsePipeline` sets its CI/CD configuration file, makes its ID lead the subject of its ID tokens, and switches CI/CD on for the project's members when it was off, never widening who sees its pipelines. `Opened` returns the merge request open from a branch, if any. `Propose` puts new files on a branch of their own and opens the merge request for them.
 - `Entry(ras)`: the one pipeline every attached project shares. Its first job runs `ras plan -pipeline gitlab` and its second runs what that wrote.
 
 ## Rules
@@ -21,6 +21,7 @@ Connects RAS to a GitLab instance. It tells which project and branch a pipeline 
 - The fetch has a 10 second timeout and reads at most 1 MB. A token longer than 16 KB is refused unread.
 - The clock is injected through `NewIdentity`.
 - `Render` writes JSON, which GitLab reads as the YAML it is, so no value needs escaping by hand. Text that goes into a shell command passes through `quote`.
+- `Render`'s pipeline runs as the child of the entry pipeline, and GitLab adds no job without rules of its own to a merge request's pipeline, then fails a child with no jobs. So the pipeline's `workflow` always makes it and every job has `rules: [{when: on_success}]`.
 - Each service is its own chain of jobs, tied by `needs`: its build waits for its own checks and its release for its own build, so a service that fails holds back only itself. A release also waits for the release jobs, in the same run, of the services it takes an address from or `needs`: each follows its release to the end and RAS holds a stage back until those are live there, so started early it would only hold a runner, and enough of them would hold every runner. When one of those fails it is skipped; the next run releases it. Services that need each other in a circle are refused before GitLab is asked. A job is named `<service> <check>`. A check runs in the service's folder. A build runs at the repository's root with the Dockerfile and the folder the manifest names, and pushes to `<project image>/<service>`.
 - The same manifests always make the same pipeline: checks and jobs are written in the order of their names.
 - A run that touches no service gets one job that says so and passes, because GitLab refuses a pipeline with no jobs.

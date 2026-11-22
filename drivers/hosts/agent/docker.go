@@ -218,10 +218,10 @@ func (Docker) Slot(ctx context.Context, service string) (int, bool, error) {
 		return 0, false, err
 	}
 	out, err := docker(ctx, 30*time.Second, "inspect", "--format", `{{index .Config.Labels "`+slotLabel+`"}}`, name)
-	if absent(err) {
-		return 0, false, nil
-	}
 	if err != nil {
+		if absent(err) {
+			return 0, false, nil
+		}
 		return 0, false, err
 	}
 	slot, err := strconv.Atoi(strings.TrimSpace(out))

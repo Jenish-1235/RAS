@@ -124,3 +124,12 @@ func TestOnlyASecretLongEnoughToBeToldFromTextIsHidden(t *testing.T) {
 		t.Fatalf("hidden = %q, want the token hidden and an ordinary short word left", got)
 	}
 }
+
+func TestTheSlotOfAContainerIsReadWhetherItHasOneOrIsntThere(t *testing.T) {
+	for _, present := range []bool{false, true} { // the fake prints no slot label for a container that is there
+		fakeDocker(t, present)
+		if slot, slotted, err := (Docker{}).Slot(context.Background(), "frontend"); err != nil || slotted || slot != 0 {
+			t.Errorf("present %v: got %d %v %v, want no slot and no error", present, slot, slotted, err)
+		}
+	}
+}

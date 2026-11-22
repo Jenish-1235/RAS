@@ -148,8 +148,10 @@ func (r *Router) Run(ctx context.Context, listen string) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	socket, err := net.Listen("tcp", listen)
-	for err != nil {
-		r.log.Warn("waiting for the port", "listen", listen, "err", err)
+	for tries := 0; err != nil; tries++ {
+		if tries%60 == 0 { // once a minute is enough to say it in the log
+			r.log.Warn("waiting for the port", "listen", listen, "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return nil

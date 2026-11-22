@@ -213,6 +213,9 @@ func (a *Agent) route(orders hosts.Orders) error {
 		return err
 	}
 	next := a.Routes + ".next"
+	if err := os.MkdirAll(filepath.Dir(a.Routes), 0o755); err != nil {
+		return err
+	}
 	if err := os.WriteFile(next, raw, 0o644); err != nil {
 		return err
 	}

@@ -29,7 +29,7 @@ The program on each host of a hosts target. It syncs with RAS once a second and 
 - A release lives at `<dir>/<service>/releases/<first 16 hex of its SHA-256>`. One already on disk is reused, so going back needs no download.
 - The host's token is sent to RAS only. A download from another server carries no token.
 - `Systemd` runs `systemctl restart` on a unit name that matches `unitName`. `Process` runs a command whose path is inside the release. Neither uses a shell.
-- With `Agent.Routes` set, every sync writes the router's routes there: each service ordered to run whose container is the way in, by the platform's port. Only when they change, and whole (written beside it as `.next`, then renamed), mode 0644: it holds no secret, and the router runs as a user of its own.
+- With `Agent.Routes` set, every sync writes the router's routes there: each service ordered to run whose container is the way in, by the platform's port. Only when they change, and whole (written beside it as `.next`, then renamed), mode 0644, in a folder of its own made 0755: it holds no secret, and the router runs as a user of its own, who can't enter `/etc/ras`.
 - An order with no version stops the service: `Containers.Remove` for a container, `Runner.Stop` for a unit or a process. It is done once, also by a freshly started agent, which clears a leftover it knows nothing about, and the service is then reported as `stopped`.
 - One switch per service runs at a time. `Run` waits for switches under way before it returns.
 - The last 60 probes of a service are kept. They are what the host reports as its health.

@@ -273,7 +273,7 @@ func TestAFileWrittenOnAMachineHasTheModeItIsWrittenWith(t *testing.T) {
 
 func TestTheRouterUnitIsPutInPlaceOnceAndNeverRestartedForNothing(t *testing.T) {
 	machine, started := pretendMachine(t)
-	unit := strings.NewReplacer("{program}", machine.program, "{routes}", "/etc/ras/routes.json").Replace(routerUnit)
+	unit := strings.NewReplacer("{program}", machine.program, "{routes}", "/etc/ras-router/routes.json").Replace(routerUnit)
 	if err := machine.keep(context.Background(), "ras-router.service", unit); err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestTheRouterUnitIsPutInPlaceOnceAndNeverRestartedForNothing(t *testing.T) 
 		t.Fatalf("systemctl was asked: %s", got)
 	}
 	written, _ := read(t, machine, "etc/systemd/system/ras-router.service")
-	if !strings.Contains(written, machine.program+" router -routes /etc/ras/routes.json -listen :80") || !strings.Contains(written, "DynamicUser=yes") || !strings.Contains(written, "CapabilityBoundingSet=CAP_NET_BIND_SERVICE") {
+	if !strings.Contains(written, machine.program+" router -routes /etc/ras-router/routes.json -listen :80") || !strings.Contains(written, "DynamicUser=yes") || !strings.Contains(written, "CapabilityBoundingSet=CAP_NET_BIND_SERVICE") {
 		t.Fatalf("the unit is:\n%s", written)
 	}
 	*started = nil

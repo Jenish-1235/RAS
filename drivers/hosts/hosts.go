@@ -117,8 +117,9 @@ func IsImage(version string) bool {
 }
 
 // RoutesFile is where a host's agent writes its routes and its router
-// reads them. It holds no secret: which name leads to which local port.
-const RoutesFile = "/etc/ras/routes.json"
+// reads them. It holds no secret: which name leads to which local port. Its
+// folder is its own, readable by the router's user: /etc/ras is root's alone.
+const RoutesFile = "/etc/ras-router/routes.json"
 
 // Route sends the requests for one hostname to a port of the machine
 // itself. An empty Host takes every request: the stage's one way in when

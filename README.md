@@ -165,7 +165,7 @@ listens: { port: 6379 }
 data: /data                      # outlives every release, rollback and retirement
 ```
 
-The service people reach from outside, a shop's storefront say, is each stage's way in: `listens: { port: 8080, public: true }`. On machines it answers on port 80 too, over plain HTTP, and on a cluster on a load balancer. Nothing routes by hostname yet, so a target has one way in across every repository that uses it, and a second service asking for it is refused when its build is handed over.
+The service people reach from outside, a shop's storefront say, is each stage's way in: `listens: { port: 8080, public: true }`. On machines it answers on port 80 too, over plain HTTP, through `ras router`: a small reverse proxy on each machine, its own systemd unit with no privilege but that port, which the agent puts in place when it starts and gives its routes in `/etc/ras/routes.json`. A service that was the way in before the router keeps port 80 until its next release. On a cluster it answers on a load balancer. Nothing routes by hostname yet, so a target has one way in across every repository that uses it, and a second service asking for it is refused when its build is handed over.
 
 A worker, which answers on no port, leaves `listens` out and is healthy while it stays up. A service that needs another without taking its address says so, and one whose neighbours already know it by a name says that too:
 

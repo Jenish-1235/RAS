@@ -859,3 +859,29 @@ func TestALoadTestAsksOnTheClockAndMeasuresTheAnswers(t *testing.T) {
 		t.Fatalf("measured %+v against nothing, want every request failed", gone)
 	}
 }
+
+func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
+	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Routes = filepath.Join(t.TempDir(), "routes.json")
+	public := &hosts.Container{Publish: []string{"20006:8080"}, Public: true}
+	orders := hosts.Orders{Services: map[string]hosts.Order{
+		"frontend": {Version: "v1", Run: hosts.Run{Container: public}},
+		"cart":     {Version: "v1", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20002:7070"}}}},
+		"gone":     {Version: "", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20009:80"}, Public: true}}},
+	}}
+	if err := a.route(orders); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(a.Routes)
+	info, _ := os.Stat(a.Routes)
+	if string(raw) != `[{"host":"","port":20006}]` || info.Mode().Perm() != 0o644 {
+		t.Fatalf("routes %s (mode %o), want only the running public service, readable by the router", raw, info.Mode().Perm())
+	}
+	public.Public = false
+	if err := a.route(orders); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(a.Routes); string(raw) != `[]` {
+		t.Fatalf("routes %s, want none once no service is the way in", raw)
+	}
+}

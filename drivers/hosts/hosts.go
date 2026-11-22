@@ -116,6 +116,18 @@ func IsImage(version string) bool {
 	return pinnedImage.MatchString(version)
 }
 
+// RoutesFile is where a host's agent writes its routes and its router
+// reads them. It holds no secret: which name leads to which local port.
+const RoutesFile = "/etc/ras/routes.json"
+
+// Route sends the requests for one hostname to a port of the machine
+// itself. An empty Host takes every request: the stage's one way in when
+// its target names no domain.
+type Route struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
 // Report is what a host says it runs, sent on every sync.
 type Report struct {
 	Services map[string]Status    `json:"services"`

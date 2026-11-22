@@ -1,0 +1,112 @@
+package router
+
+import (
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// service is a pretend service on this machine that says who it is and
+// what it was told about the request.
+func service(t *testing.T, name string) int {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, name+" host="+r.Host+" for="+r.Header.Get("X-Forwarded-For")+" proto="+r.Header.Get("X-Forwarded-Proto"))
+	}))
+	t.Cleanup(s.Close)
+	return s.Listener.Addr().(*net.TCPAddr).Port
+}
+
+func routed(t *testing.T, routes string) (*Router, string) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "routes.json")
+	if routes != "" {
+		if err := os.WriteFile(file, []byte(routes), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := New(file, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	return r, file
+}
+
+func ask(r http.Handler, host string, header ...string) (int, string) {
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+	req.RemoteAddr = "100.80.1.5:51000"
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+func TestEachNameReachesItsOwnService(t *testing.T) {
+	vote, result := service(t, "vote"), service(t, "result")
+	r, _ := routed(t, `[{"host":"vote.example.com","port":`+strconv.Itoa(vote)+`},{"host":"result.example.com","port":`+strconv.Itoa(result)+`}]`)
+	for host, want := range map[string]string{"vote.example.com": "vote host=vote.example.com", "Result.Example.com:80": "result host=Result.Example.com:80", "other.example.com": "404"} {
+		code, body := ask(r, host)
+		if (want == "404" && code != http.StatusNotFound) || (want != "404" && !strings.HasPrefix(body, want)) {
+			t.Errorf("%s: %d %q, want %s", host, code, body, want)
+		}
+	}
+}
+
+func TestTheRouteWithNoNameTakesEveryRequestAndNoRoutesTakeNone(t *testing.T) {
+	front := service(t, "front")
+	r, _ := routed(t, `[{"host":"","port":`+strconv.Itoa(front)+`}]`)
+	if _, body := ask(r, "203.0.113.9"); !strings.HasPrefix(body, "front") {
+		t.Fatalf("got %q, want the one way in", body)
+	}
+	if code, _ := ask(New("/no/routes/yet", r.log), "vote.example.com"); code != http.StatusNotFound {
+		t.Fatalf("with no routes yet: %d, want 404", code)
+	}
+}
+
+func TestABadFileLeavesTheRoutesAsTheyWere(t *testing.T) {
+	front := service(t, "front")
+	r, file := routed(t, `[{"host":"","port":`+strconv.Itoa(front)+`}]`)
+	for _, bad := range []string{`[{"host":"","port":`, `[{"host":"evil.com/../x","port":80}]`, `[{"host":"a.example.com","port":0}]`} {
+		if err := os.WriteFile(file, []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Load(); err == nil {
+			t.Errorf("%s was taken", bad)
+		}
+		if _, body := ask(r, "anything"); !strings.HasPrefix(body, "front") {
+			t.Errorf("after %s: %q, want the routes before it", bad, body)
+		}
+	}
+}
+
+func TestARouteReachesOnlyThisMachine(t *testing.T) {
+	r, _ := routed(t, `[{"host":"","port":1}]`)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	pr := &httputil.ProxyRequest{In: req, Out: req.Clone(req.Context())}
+	r.routes.Load().any.Rewrite(pr)
+	if pr.Out.URL.Host != "127.0.0.1:1" {
+		t.Fatalf("the request goes to %s, want this machine", pr.Out.URL.Host)
+	}
+}
+
+func TestTheServiceIsToldWhoAskedAndHowTheEdgeWasReached(t *testing.T) {
+	front := service(t, "front")
+	r, _ := routed(t, `[{"host":"","port":`+strconv.Itoa(front)+`}]`)
+	_, body := ask(r, "vote.example.com", "X-Forwarded-Proto", "https")
+	if !strings.Contains(body, "for=100.80.1.5") || !strings.Contains(body, "proto=https") {
+		t.Fatalf("got %q, want the asker's address and the edge's https", body)
+	}
+	if _, body := ask(r, "vote.example.com"); !strings.Contains(body, "proto=http") {
+		t.Fatalf("got %q, want http when no edge said otherwise", body)
+	}
+}

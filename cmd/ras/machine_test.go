@@ -270,3 +270,25 @@ func TestAFileWrittenOnAMachineHasTheModeItIsWrittenWith(t *testing.T) {
 		t.Fatalf("the token's file is %v, %v; want 0600 though one readable by all was there", info.Mode(), err)
 	}
 }
+
+func TestTheRouterUnitIsPutInPlaceOnceAndNeverRestartedForNothing(t *testing.T) {
+	machine, started := pretendMachine(t)
+	unit := strings.NewReplacer("{program}", machine.program, "{routes}", "/etc/ras/routes.json").Replace(routerUnit)
+	if err := machine.keep(context.Background(), "ras-router.service", unit); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*started, ", "); got != "daemon-reload, enable ras-router.service, restart ras-router.service" {
+		t.Fatalf("systemctl was asked: %s", got)
+	}
+	written, _ := read(t, machine, "etc/systemd/system/ras-router.service")
+	if !strings.Contains(written, machine.program+" router -routes /etc/ras/routes.json -listen :80") || !strings.Contains(written, "DynamicUser=yes") || !strings.Contains(written, "CapabilityBoundingSet=CAP_NET_BIND_SERVICE") {
+		t.Fatalf("the unit is:\n%s", written)
+	}
+	*started = nil
+	if err := machine.keep(context.Background(), "ras-router.service", unit); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*started, ", "); got != "enable --now ras-router.service" {
+		t.Fatalf("the agent starting again asked systemctl: %s; want the router left running", got)
+	}
+}

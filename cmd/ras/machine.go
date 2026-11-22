@@ -141,6 +141,36 @@ func (s setup) start(ctx context.Context, unit, content string) error {
 	return nil
 }
 
+// keep installs a unit and makes sure it runs. A unit already installed as
+// given is only started if it isn't running, never restarted: the router
+// it may be must not drop requests whenever the agent starts.
+func (s setup) keep(ctx context.Context, unit, content string) error {
+	if was, err := os.ReadFile(filepath.Join(s.root, "etc/systemd/system", unit)); err == nil && string(was) == content {
+		return s.systemctl(ctx, "enable", "--now", unit)
+	}
+	return s.start(ctx, unit, content)
+}
+
+// routerUnit runs the machine's router as a user of its own that can bind
+// port 80 and do nothing else a root program could.
+const routerUnit = `[Unit]
+Description=RAS router: sends each request on port 80 to the service its name leads to
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart={program} router -routes {routes} -listen :80
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+`
+
 const agentUnit = `[Unit]
 Description=RAS agent: keeps this machine running what RAS orders
 After=network-online.target docker.service

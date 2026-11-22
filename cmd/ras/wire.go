@@ -344,7 +344,7 @@ func runAgent(ctx context.Context, args []string, out io.Writer) error {
 	} else if err := machine.keep(ctx, "ras-router.service", strings.NewReplacer("{program}", machine.program, "{routes}", hosts.RoutesFile, "{sum}", sumOf(machine.program)).Replace(routerUnit)); err != nil {
 		logger.Warn("the router couldn't be started; the way in waits for it", "err", err)
 	} else {
-		a.Routes = hosts.RoutesFile
+		a.Routes, a.Traffic = hosts.RoutesFile, hosts.TrafficFile
 	}
 	return a.Run(ctx)
 }

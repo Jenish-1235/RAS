@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1015,5 +1016,27 @@ func TestAContainerFromBeforeSlotsMovesIntoOneWhenTheAgentStarts(t *testing.T) {
 	switched, err := a.switchImage(context.Background(), "catalog", order)
 	if err != nil || switched || strings.Join(p.steps, "; ") != "start "+v1+" in slot 0; stop the old one" || a.slots["catalog"] != 0 {
 		t.Fatalf("switched %v, %v, steps %v: want the running version moved into slot 0, reported as no switch", switched, err, p.steps)
+	}
+}
+
+func TestAServicesRealRequestsCountWithItsProbes(t *testing.T) {
+	var told hosts.Report
+	ras := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&told)
+		_, _ = io.WriteString(w, `{"services":{}}`)
+	}))
+	defer ras.Close()
+	a := New(ras.URL, "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Traffic = filepath.Join(t.TempDir(), "traffic.json")
+	if err := os.WriteFile(a.Traffic, []byte(`{"30012":{"requests":200,"failures":3,"p95":41.5},"30013":{"requests":9,"failures":9,"p95":1}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.services["frontend"] = &service{version: "v1", probes: []probe{{ok: true, ms: 2}, {ok: false}}}
+	a.ports = map[string]int{"frontend": 30012}
+	if _, err := a.sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := told.Services["frontend"]; got.Probes != 202 || got.Failures != 4 || got.P95 != 41.5 {
+		t.Fatalf("reported %+v, want 2 probes and the 200 requests sent to its version's port, with their failures and p95", got)
 	}
 }

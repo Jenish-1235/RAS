@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jenish-1235/ras/drivers/hosts"
 )
@@ -188,5 +190,35 @@ func TestAnInternalNameAnswersOnlyFromInside(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s asking for %s with %q: got %q, want %q", c.from, c.host, c.header, got, c.want)
 		}
+	}
+}
+
+func TestTheRouterCountsWhatEachVersionsRequestsDid(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/fail") {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer broken.Close()
+	port := broken.Listener.Addr().(*net.TCPAddr).Port
+	r, _ := routed(t, `[{"host":"shop.example.com","port":`+strconv.Itoa(port)+`},{"host":"gone.example.com","port":1}]`)
+	for _, path := range []string{"/", "/", "/fail"} {
+		ask(r, "shop.example.com"+path)
+	}
+	ask(r, "gone.example.com")    // nothing answers: the router's 502 is a failure too
+	ask(r, "nowhere.example.com") // a 404 for no route belongs to no version
+	r.Traffic = filepath.Join(t.TempDir(), "traffic.json")
+	r.tell(time.Now())
+	raw, _ := os.ReadFile(r.Traffic)
+	var got map[string]hosts.Traffic
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	shop, gone := got[strconv.Itoa(port)], got["1"]
+	if shop.Requests != 3 || shop.Failures != 1 || gone.Requests != 1 || gone.Failures != 1 || len(got) != 2 {
+		t.Fatalf("got %+v, want the shop's 3 requests with 1 failure, and the unanswered one", got)
+	}
+	if later := r.counts.minute(time.Now().Add(2 * time.Minute)); len(later) != 0 {
+		t.Fatalf("a minute later the count still says %+v", later)
 	}
 }

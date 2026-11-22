@@ -110,10 +110,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		flags := flag.NewFlagSet("router", flag.ContinueOnError)
 		routes := flags.String("routes", hosts.RoutesFile, "the routes the agent writes")
 		listen := flags.String("listen", ":80", "where requests arrive")
+		traffic := flags.String("traffic", hosts.TrafficFile, "where to write what the requests did over the last minute")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		return router.New(*routes, slog.New(slog.NewTextHandler(out, nil))).Run(ctx, *listen)
+		r := router.New(*routes, slog.New(slog.NewTextHandler(out, nil)))
+		r.Traffic = *traffic
+		return r.Run(ctx, *listen)
 	case "plan":
 		return runPlan(ctx, args[1:], out)
 	case "attach":

@@ -124,6 +124,18 @@ func IsImage(version string) bool {
 // reads them, in a folder of its own: /etc/ras is root's alone.
 const RoutesFile = "/etc/ras-router/routes.json"
 
+// TrafficFile is where the router writes what the requests it routed did
+// over the last minute, by the port it sent them to, and the agent reads
+// it: counts, no request.
+const TrafficFile = "/run/ras-router/traffic.json"
+
+// Traffic is what the requests to one port did over the last minute.
+type Traffic struct {
+	Requests int64   `json:"requests"`
+	Failures int64   `json:"failures"` // a 5xx from the service, or no answer
+	P95      float64 `json:"p95"`      // milliseconds until the service began to answer
+}
+
 // RouterAnswer is the header the router puts on an answer it gives itself,
 // no route or no answer from the service, so a probe through it can tell
 // that from the service's own.

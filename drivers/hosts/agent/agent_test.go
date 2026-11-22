@@ -905,8 +905,12 @@ func TestAPublicServiceIsHealthyOnlyWhenTheRouterReachesIt(t *testing.T) {
 		t.Fatal("a public service the router reaches failed its probe")
 	}
 	routed = false
-	if a.probe(context.Background(), "frontend", run).ok {
-		t.Fatal("a public service the router answers 404 for passed its probe: people can't reach it")
+	if p := a.probe(context.Background(), "frontend", run); p.ok || p.unreached != "the router has no route for it" {
+		t.Fatalf("got %+v, want a public service the router has no route for to fail, saying so", p)
+	}
+	a.StartTimeout = 0
+	if err := a.answers(context.Background(), "frontend", run); err == nil || !strings.Contains(err.Error(), "not through this machine's router on port 80 (the router has no route for it)") {
+		t.Fatalf("a release would say %v, want why people can't reach it", err)
 	}
 	run.Container.Public = false
 	if !a.probe(context.Background(), "frontend", run).ok {

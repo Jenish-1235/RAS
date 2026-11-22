@@ -187,10 +187,9 @@ func (a *Agent) Step(ctx context.Context) error {
 	return nil
 }
 
-// route writes the router's routes for what the orders make the way in:
-// a service ordered to run whose container is public is reached on the
-// port the platform gave it. Written only when they change, and whole, so
-// the router never reads half a file. The caller holds mu.
+// route writes the router's routes: a public container ordered to run is
+// reached on the port the platform gave it. Written only when they change,
+// and whole, so the router never reads half a file. The caller holds mu.
 func (a *Agent) route(orders hosts.Orders) error {
 	if a.Routes == "" {
 		return nil

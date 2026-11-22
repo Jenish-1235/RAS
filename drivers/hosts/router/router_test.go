@@ -130,7 +130,7 @@ func TestTheFirstRequestOnThePortIsRoutedByTheLatestRoutes(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go func() { _ = r.serve(ctx, socket) }()
+	go func() { _ = r.serve(ctx, socket, &relays{log: r.log, open: map[int]*relay{}}) }()
 	res, err := http.Get("http://" + socket.Addr().String() + "/")
 	if err != nil {
 		t.Fatal(err)
@@ -220,5 +220,22 @@ func TestTheRouterCountsWhatEachVersionsRequestsDid(t *testing.T) {
 	}
 	if later := r.counts.minute(time.Now().Add(2 * time.Minute)); len(later) != 0 {
 		t.Fatalf("a minute later the count still says %+v", later)
+func TestTheRelaysRunWhileSomethingElseHoldsPort80(t *testing.T) {
+	slot, platform := echo(t, "catalog"), freePort(t)
+	held, err := net.Listen("tcp", "127.0.0.1:0") // someone else's program on the router's port
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	file := filepath.Join(t.TempDir(), "routes.json")
+	if err := os.WriteFile(file, []byte(`{"edge":[],"routes":[],"relays":[{"listen":`+strconv.Itoa(platform)+`,"to":`+strconv.Itoa(slot)+`}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := New(file, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	go func() { _ = r.Run(t.Context(), held.Addr().String()) }()
+	conn, in := dial(t, platform)
+	defer conn.Close()
+	if got := say(t, conn, in, "ping"); got != "catalog ping" {
+		t.Fatalf("got %q: want the platform port relayed though the router can't have port 80", got)
 	}
 }

@@ -246,6 +246,14 @@ func (d Docker) StartBeside(ctx context.Context, service, image, revision string
 		return err
 	}
 	defer done()
+	// A switch that stopped the old container but couldn't rename the new
+	// one leaves the service running as .next: that is the live one, so
+	// it is renamed back, never removed.
+	if _, err := docker(ctx, 30*time.Second, "inspect", "--format", "{{.Id}}", name); absent(err) {
+		if _, err := docker(ctx, time.Minute, "rename", name+".next", name); err == nil {
+			return fmt.Errorf("%s was left running as %s.next by a switch that couldn't finish; it is %s again, so try the switch once more", service, name, name)
+		}
+	}
 	if _, err := docker(ctx, time.Minute, "rm", "--force", name+".next"); err != nil && !absent(err) {
 		return err
 	}
@@ -535,7 +543,11 @@ func kept(file string, generate bool) (string, error) {
 
 // absent reports whether docker said there is no such container. Docker
 // writes it "No such" or, from version 29, "no such".
-func absent(err error) bool { return strings.Contains(strings.ToLower(err.Error()), "no such") }
+// absent reports whether docker said there was no such container; never
+// for no error, so it is safe to ask either way.
+func absent(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such")
+}
 
 // plainName is a name RAS gives a service or a job: lower-case letters,
 // digits and dashes.

@@ -6,7 +6,8 @@ The program on each machine of a hosts target that owns port 80: it sends each r
 - `Router`: `New` takes the routes file, `Load` reads it when it changed, `ServeHTTP` answers by hostname, `Run` serves until its context ends.
 
 ## Rules
-- Routes come only from the file the agent writes (`hosts.RoutesFile`), a list of `hosts.Route`. A route with no hostname takes every request: the stage's one way in when its target names no domain.
+- Routes come only from the file the agent writes (`hosts.RoutesFile`): `hosts.Routes`, the target's edge and a list of `hosts.Route`. A file of the shape before there was an edge (a bare list) is refused, so an old file is never read as a new one and an internal route never as a public one.
+- An internal route answers only from inside: a request from the edge (by its TCP source, an IPv4 address written as IPv6 included), or one carrying `Forwarded`, `X-Forwarded-For`, `X-Real-Ip` or `CF-Connecting-Ip`, gets the same 404 as an unknown name. Headers take access away, never grant it: anyone can write one, nobody can fake where a connection comes from. Public names answer from anywhere. A route with no hostname takes every request: the stage's one way in when its target names no domain.
 - A route leads only to `127.0.0.1:<port>`. Nothing in the file can send a request to another machine.
 - A file that can't be read whole, or names a hostname or port that isn't one, is refused and the routes before it stay: a half-written file never takes a site down. A file not there yet means no routes.
 - A request for a name with no route gets a plain 404 that names no service. Names match lower-cased, with any port dropped.

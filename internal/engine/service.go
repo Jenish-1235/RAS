@@ -81,6 +81,9 @@ type Config struct {
 	// vote on staging.example.com is vote.staging.example.com. A target
 	// with none has one way in, taken by every name.
 	Domains map[string]string
+	// Edged are the targets that name their edge, where the public way in
+	// reaches the machines from: only there can a service be kept inside.
+	Edged   map[string]bool
 	Formats map[string]string // by target: the kind of build it takes, when RAS uploads builds there
 	Builds  Builds            // where builds handed to RAS are kept; nil when it only takes refs
 }

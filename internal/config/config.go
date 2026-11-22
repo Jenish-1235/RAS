@@ -27,6 +27,10 @@ type Target struct {
 	// Domain is what a hosts target's public services are named under: vote
 	// is reached at vote.<domain>. Without one, the target has one way in.
 	Domain string `json:"domain,omitempty"`
+	// Edge is where a hosts target's public way in reaches its machines
+	// from, as addresses or ranges: what lets it keep internal services
+	// away from the internet.
+	Edge []string `json:"edge,omitempty"`
 
 	// Provides says where this target keeps what its services share and RAS
 	// doesn't release, by name: {"redis": "redis.internal:6379"}.

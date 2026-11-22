@@ -301,12 +301,50 @@ func TestUnderADomainEachPublicServiceHasANameOfItsOwn(t *testing.T) {
 		t.Fatalf("got %v, want a name another service holds refused", err)
 	}
 	// Attaching asks for the name the manifest gives, and is refused then, not at 2 a.m.
-	if _, err := e.Attach(you, []engine.Service{{Name: "blog", Origin: storefront, Public: "www"}}, "", now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "www.staging.example.com is front's already") {
+	if _, err := e.Attach(you, []engine.Service{{Name: "blog", Origin: storefront, Host: "www"}}, "", now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "www.staging.example.com is front's already") {
 		t.Fatalf("got %v, want a taken name refused at attach", err)
 	}
-	attached, err := e.Attach(you, []engine.Service{{Name: "shop", Origin: storefront, Public: "shop"}}, "", now)
-	if err != nil || attached[0].Public != "" {
+	attached, err := e.Attach(you, []engine.Service{{Name: "shop", Origin: storefront, Host: "shop"}}, "", now)
+	if err != nil || attached[0].Host != "" {
 		t.Fatalf("got %+v, %v: want a free name taken, and not kept with the service", attached, err)
+	}
+}
+
+func TestAnInternalServiceRunsOnlyWhereItCanBeKeptInside(t *testing.T) {
+	staging, production := &scripted{}, &scripted{}
+	full := []engine.Step{{Weight: 100, HoldSeconds: 60}}
+	config := engine.Config{
+		Path:    []engine.StageSpec{{Name: "staging", Target: "staging", Steps: full}, {Name: "production", Target: "production", Steps: full}},
+		Domains: map[string]string{"staging": "staging.example.com", "production": "example.com"},
+		Edged:   map[string]bool{"staging": true},
+		Actors:  []policy.Actor{you, ci, agent}, Ledger: ledger.Memory(),
+		Drivers: map[string]driver.Driver{"staging": staging, "production": production},
+	}
+	e, err := engine.New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, now := context.Background(), start
+	if _, err := e.Attach(you, []engine.Service{{Name: "admin", Origin: storefront}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	inside := engine.Version{Service: "admin", Tag: "1.0.0", Ref: "img", Listens: &engine.Listens{Port: 8080, Internal: true}}
+	if _, err := e.PushVersion(ctx, ci, inside, now); !isKind(err, engine.Invalid) || !strings.Contains(err.Error(), "production can't keep it inside: its target needs a domain, for its name, and an edge") {
+		t.Fatalf("got %v, want an internal service refused where nothing tells the edge from inside", err)
+	}
+	if _, err := e.Attach(you, []engine.Service{{Name: "admin", Origin: storefront, Host: "admin", Internal: true}}, "", now); !isKind(err, engine.Invalid) {
+		t.Fatalf("got %v, want it refused at attach too", err)
+	}
+	if _, err := e.Attach(you, []engine.Service{{Name: "admin", Origin: storefront, Stages: []string{"staging"}, Host: "admin", Internal: true}}, "", now); err != nil {
+		t.Fatalf("attaching it where its stage names an edge: %v", err)
+	}
+	r, err := e.PushVersion(ctx, ci, engine.Version{Service: "admin", Tag: "1.0.1", Ref: "img", Listens: &engine.Listens{Port: 8080, Internal: true}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.FastForward(ctx, r.ID, now, &you)
+	if spec := staging.last().StableSpec; spec.Host != "admin.staging.example.com" || !spec.Internal || spec.Public {
+		t.Fatalf("staging was told %+v, want the name, kept inside", spec)
 	}
 }
 

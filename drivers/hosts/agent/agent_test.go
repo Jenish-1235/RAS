@@ -864,9 +864,9 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	a.Routes = filepath.Join(t.TempDir(), "ras-router", "routes.json")
 	public := &hosts.Container{Publish: []string{"20006:8080"}, Public: true}
-	orders := hosts.Orders{Services: map[string]hosts.Order{
+	orders := hosts.Orders{Edge: []string{"100.80.1.5/32"}, Services: map[string]hosts.Order{
 		"frontend": {Version: "v1", Run: hosts.Run{Container: public}},
-		"admin":    {Version: "v1", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20007:80"}, Public: true, Host: "admin.staging.example.com"}}},
+		"admin":    {Version: "v1", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20007:80"}, Internal: true, Host: "admin.staging.example.com"}}},
 		"cart":     {Version: "v1", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20002:7070"}}}},
 		"gone":     {Version: "", Run: hosts.Run{Container: &hosts.Container{Publish: []string{"20009:80"}, Public: true}}},
 	}}
@@ -876,7 +876,7 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 	raw, _ := os.ReadFile(a.Routes)
 	info, _ := os.Stat(a.Routes)
 	folder, _ := os.Stat(filepath.Dir(a.Routes))
-	if string(raw) != `[{"host":"admin.staging.example.com","port":20007},{"host":"","port":20006}]` || info.Mode().Perm() != 0o644 || folder.Mode().Perm()&0o005 != 0o005 {
+	if string(raw) != `{"edge":["100.80.1.5/32"],"routes":[{"host":"admin.staging.example.com","port":20007,"internal":true},{"host":"","port":20006}]}` || info.Mode().Perm() != 0o644 || folder.Mode().Perm()&0o005 != 0o005 {
 		t.Fatalf("routes %s (mode %o, folder %o), want only the running public service, which the router's user can reach and read", raw, info.Mode().Perm(), folder.Mode().Perm())
 	}
 	public.Public = false
@@ -884,7 +884,7 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 	if err := a.route(orders); err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := os.ReadFile(a.Routes); string(raw) != `[]` {
+	if raw, _ := os.ReadFile(a.Routes); string(raw) != `{"edge":["100.80.1.5/32"],"routes":[]}` {
 		t.Fatalf("routes %s, want none once no service is the way in", raw)
 	}
 }

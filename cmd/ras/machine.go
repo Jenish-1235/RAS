@@ -155,6 +155,7 @@ func (s setup) keep(ctx context.Context, unit, content string) error {
 // port 80 and do nothing else a root program could.
 const routerUnit = `[Unit]
 Description=RAS router: sends each request on port 80 to the service its name leads to
+# It runs the ras program {sum}: when the program changes, so does this unit, and the router starts again.
 After=network-online.target
 Wants=network-online.target
 

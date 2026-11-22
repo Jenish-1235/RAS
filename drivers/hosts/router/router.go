@@ -40,8 +40,7 @@ type table struct {
 	any    *httputil.ReverseProxy // the route with no hostname, which takes every request
 }
 
-// New returns a router that takes its routes from file. It answers 404 to
-// everything until Load has read routes.
+// New returns a router that takes its routes from file, with none until Load.
 func New(file string, log *slog.Logger) *Router {
 	r := &Router{file: file, log: log}
 	r.routes.Store(&table{})
@@ -82,8 +81,7 @@ func (r *Router) Load() error {
 	return nil
 }
 
-// to returns a proxy to one port of this machine. Nothing a route says can
-// send a request anywhere else.
+// to returns a proxy to one port of this machine, and nowhere else.
 func (r *Router) to(port int) *httputil.ReverseProxy {
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
 	return &httputil.ReverseProxy{
@@ -131,10 +129,9 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	proxy.ServeHTTP(w, req)
 }
 
-// Run serves on listen until ctx ends, taking the routes again every
-// second. While another program holds the port, as a container published
-// on it before this router existed does until its next release, it waits
-// for the port rather than fail.
+// Run serves on listen until ctx ends, taking the routes again every second.
+// While another program holds the port (a container published on it before
+// there was a router, until its next release), it waits for the port.
 func (r *Router) Run(ctx context.Context, listen string) error {
 	if err := r.Load(); err != nil {
 		r.log.Warn("routes", "err", err)

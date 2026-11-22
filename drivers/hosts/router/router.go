@@ -141,9 +141,8 @@ func (r *Router) Run(ctx context.Context, listen string) error {
 	}
 	server := &http.Server{
 		Handler: r, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
-		// No read or write deadline: a websocket or a stream lasts as long
-		// as the service keeps it. A connection that sends nothing is closed
-		// by ReadHeaderTimeout and IdleTimeout.
+		// No read or write deadline, so websockets and streams last; a silent
+		// connection is closed by ReadHeaderTimeout and IdleTimeout.
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

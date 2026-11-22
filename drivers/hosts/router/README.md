@@ -11,7 +11,7 @@ The program on each machine of a hosts target that owns port 80: it sends each r
 - A file that can't be read whole, or names a hostname or port that isn't one, is refused and the routes before it stay: a half-written file never takes a site down. A file not there yet means no routes.
 - A request for a name with no route gets a plain 404 that names no service. Names match lower-cased, with any port dropped.
 - The service is told who asked (`X-Forwarded-For`) and the name asked for (`Host`). `X-Forwarded-Proto` is passed on when an edge in front set it (HTTPS ends there), else it is `http`.
-- Streamed answers and websockets pass through: each piece is flushed at once, and the server has no read or write deadline, only `ReadHeaderTimeout` and `IdleTimeout`. Reaching a service has a 5 second dial timeout and 5 minutes for its first answer; a service that doesn't answer is a 502 for that name only.
+- Streamed answers and websockets pass through: each piece is flushed at once, and the server has no read or write deadline, only `ReadHeaderTimeout` and `IdleTimeout`. Reaching a service has a 5 second dial timeout and 5 minutes for its first answer; one that doesn't answer is a 502 for that name only. While waiting for its port, it says so once a minute.
 - While another program holds the port, as a container published on 80 before there was a router does until its next release, `Run` waits for it, trying every second.
 - The routes file is read every second; an unchanged one isn't parsed again.
 

@@ -96,10 +96,11 @@ type Spec struct {
 	HostPort int    // the port of each machine the platform gave the service
 	Health   string // the path that answers over HTTP when it is healthy; empty when taking a connection is enough
 	Expect   string // a text the health page must show; a page that answers without it is not this service
-	// Public makes the version the target's way in from outside: on
-	// machines it answers on port 80 too, on a cluster on a load balancer.
-	// RAS lets one service of a target be it.
+	// Public makes the version a way in from outside: on machines it
+	// answers on port 80 too, on a cluster on a load balancer. RAS lets one
+	// service of a target be it, or one per Host when the target has a domain.
 	Public  bool
+	Host    string   // the name it answers to on port 80, such as vote.staging.example.com; "" for every name
 	Command []string // what its image is started with, when not the image's own command
 	// Data is a folder inside its container that must outlive every
 	// version: what it holds is never removed by a release, a rollback or a

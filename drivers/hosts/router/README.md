@@ -14,6 +14,7 @@ The program on each machine of a hosts target that owns port 80: it sends each r
 - The router's own answers, that 404 and the 502 for a service that doesn't answer, carry `X-Ras-Router` (`hosts.RouterAnswer`), so the agent's probe can tell them from the service's.
 - The service is told who asked (`X-Forwarded-For`) and the name asked for (`Host`). `X-Forwarded-Proto` is passed on when an edge in front set it (HTTPS ends there), else it is `http`.
 - Streamed answers and websockets pass through: each piece is flushed at once, and the server has no read or write deadline, only `ReadHeaderTimeout` and `IdleTimeout`. Reaching a service has a 5 second dial timeout and 5 minutes for its first answer; one that doesn't answer is a 502 for that name only. While waiting for its port, it says so once a minute.
+- `Routes.Relays` join each service's platform port to the port of the slot that runs it, byte for byte (gRPC, Redis, anything): a relay per port, started and stopped as the routes change. A move changes where new connections go; ones already joined finish where they are, and a relay that stops never waits for them. Reaching the slot has a 5 second timeout, and none after.
 - While another program holds the port, as a container published on 80 before there was a router does until its next release, `Run` waits for it, trying every second.
 - The routes file is read every second; an unchanged one isn't parsed again.
 

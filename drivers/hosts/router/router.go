@@ -39,6 +39,7 @@ type table struct { // one set of routes
 	byHost   map[string]*httputil.ReverseProxy
 	internal map[string]bool        // the names that answer only from inside
 	edge     []netip.Prefix         // where the public way in comes from
+	relays   map[int]int            // platform port to the port of the slot that runs it
 	any      *httputil.ReverseProxy // the route with no hostname, which takes every request
 }
 
@@ -92,7 +93,13 @@ func (r *Router) Load() error {
 	if err := json.Unmarshal(raw, &routes); err != nil {
 		return fmt.Errorf("%s: %w; the routes before it stay", r.file, err)
 	}
-	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}}
+	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}, relays: map[int]int{}}
+	for _, relay := range routes.Relays {
+		if relay.Listen < 1 || relay.Listen > 65535 || relay.To < 1 || relay.To > 65535 || relay.Listen == relay.To {
+			return fmt.Errorf("%s: %d to %d isn't a relay; the routes before it stay", r.file, relay.Listen, relay.To)
+		}
+		t.relays[relay.Listen] = relay.To
+	}
 	for _, edge := range routes.Edge {
 		prefix, err := netip.ParsePrefix(edge)
 		if err != nil {
@@ -176,6 +183,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // there was a router, until its next release), it waits for the port.
 func (r *Router) Run(ctx context.Context, listen string) error {
 	r.reload()
+	// The relays don't wait for port 80: a service in a slot is reached on
+	// its platform port whether or not something else holds port 80.
+	open := &relays{log: r.log, open: map[int]*relay{}}
+	defer open.close()
+	open.follow(ctx, r.routes.Load().relays)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	socket, err := net.Listen("tcp", listen)
@@ -188,16 +200,17 @@ func (r *Router) Run(ctx context.Context, listen string) error {
 			return nil
 		case <-ticker.C:
 			r.reload()
+			open.follow(ctx, r.routes.Load().relays)
 			socket, err = net.Listen("tcp", listen)
 		}
 	}
-	return r.serve(ctx, socket)
+	return r.serve(ctx, socket, open)
 }
 
 // serve answers on socket until ctx ends, with the routes read again first
 // and every second after: the first request is routed by what the agent
 // wrote last, however long the router waited for its port.
-func (r *Router) serve(ctx context.Context, socket net.Listener) error {
+func (r *Router) serve(ctx context.Context, socket net.Listener, open *relays) error {
 	r.reload()
 	server := &http.Server{
 		Handler: r, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
@@ -209,6 +222,7 @@ func (r *Router) serve(ctx context.Context, socket net.Listener) error {
 	r.log.Info("routing", "listen", socket.Addr().String(), "routes", r.file)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	open.follow(ctx, r.routes.Load().relays)
 	for {
 		select {
 		case err := <-served:
@@ -219,6 +233,7 @@ func (r *Router) serve(ctx context.Context, socket net.Listener) error {
 			return server.Shutdown(stop)
 		case <-ticker.C:
 			r.reload()
+			open.follow(ctx, r.routes.Load().relays)
 		}
 	}
 }

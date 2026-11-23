@@ -109,6 +109,10 @@ type Agent struct {
 	// Containers runs services that ship as images. Without it the agent
 	// refuses them.
 	Containers Containers
+	// Routes, when set, is the file the machine's router takes its routes
+	// from: the agent writes there which hostname leads to which port.
+	Routes string
+	routed []byte // the routes as last written
 
 	healthOverride string // tests point each pretend host at its own health server
 
@@ -158,6 +162,7 @@ func (a *Agent) Step(ctx context.Context) error {
 		a.follow(ctx, name, order)
 	}
 	a.takeJobs(ctx, orders.Jobs)
+	routes := a.route(orders)
 	running := map[string]hosts.Run{}
 	for name, s := range a.services {
 		if s.version != "" && !s.moving {
@@ -165,6 +170,9 @@ func (a *Agent) Step(ctx context.Context) error {
 		}
 	}
 	a.mu.Unlock()
+	if err := routes; err != nil {
+		a.log.Warn("the router's routes couldn't be written", "err", err)
+	}
 
 	for name, run := range running {
 		result := a.probe(ctx, name, run)
@@ -176,6 +184,45 @@ func (a *Agent) Step(ctx context.Context) error {
 		}
 		a.mu.Unlock()
 	}
+	return nil
+}
+
+// route writes the router's routes: a public container ordered to run is
+// reached on the port the platform gave it. Written only when they change,
+// and whole, so the router never reads half a file. The caller holds mu.
+func (a *Agent) route(orders hosts.Orders) error {
+	if a.Routes == "" {
+		return nil
+	}
+	routes := []hosts.Route{}
+	for _, name := range slices.Sorted(maps.Keys(orders.Services)) {
+		order := orders.Services[name]
+		how := order.Run.Container
+		if order.Version == "" || how == nil || !how.Public || len(how.Publish) == 0 {
+			continue
+		}
+		outer, _, _ := strings.Cut(how.Publish[0], ":")
+		port, err := strconv.Atoi(outer)
+		if err != nil {
+			return fmt.Errorf("%s publishes %q, which names no port of the machine", name, how.Publish[0])
+		}
+		routes = append(routes, hosts.Route{Port: port})
+	}
+	raw, err := json.Marshal(routes)
+	if err != nil || bytes.Equal(raw, a.routed) {
+		return err
+	}
+	next := a.Routes + ".next"
+	if err := os.MkdirAll(filepath.Dir(a.Routes), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(next, raw, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(next, a.Routes); err != nil {
+		return err
+	}
+	a.routed = raw
 	return nil
 }
 

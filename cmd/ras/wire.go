@@ -295,6 +295,16 @@ func runAgent(ctx context.Context, args []string, out io.Writer) error {
 	logger.Info("agent started", "ras", host.URL, "dir", *dir, "runner", *how)
 	a := agent.New(host.URL, host.Token, *dir, *port, runner, logger)
 	a.Containers = agent.Docker{}
+	// The router owns port 80 and outlives the agent's restarts, so it is
+	// a unit of its own, put in place here: a machine that joined before
+	// there was a router gets one when its agent next starts.
+	if machine, err := thisMachine(); err != nil {
+		logger.Warn("no router on this machine, so no service is the way in here", "err", err)
+	} else if err := machine.keep(ctx, "ras-router.service", strings.NewReplacer("{program}", machine.program, "{routes}", hosts.RoutesFile).Replace(routerUnit)); err != nil {
+		logger.Warn("the router couldn't be started; the way in waits for it", "err", err)
+	} else {
+		a.Routes = hosts.RoutesFile
+	}
 	return a.Run(ctx)
 }
 

@@ -11,10 +11,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/Jenish-1235/ras/drivers/hosts"
+	"github.com/Jenish-1235/ras/drivers/hosts/router"
 	"github.com/Jenish-1235/ras/internal/config"
 	"github.com/Jenish-1235/ras/internal/ledger"
 )
@@ -38,6 +41,7 @@ Run it by hand
   ras token                     make a token and the hash to put in ras.json
   ras agent -dir /var/lib/ras   on each host of a hosts target (needs RAS_URL and RAS_AGENT_TOKEN)
   ras join URL CODE             what the line from 'ras host add' runs on the machine
+  ras router                    on each machine, port 80 to the service a request's name leads to
 
 In any repository: what its services are
   ras plan [-dir .]             lists the services it describes, each in a ras.yaml, and shows the
@@ -102,6 +106,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return token(out)
 	case "agent":
 		return runAgent(ctx, args[1:], out)
+	case "router":
+		flags := flag.NewFlagSet("router", flag.ContinueOnError)
+		routes := flags.String("routes", hosts.RoutesFile, "the routes the agent writes")
+		listen := flags.String("listen", ":80", "where requests arrive")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		return router.New(*routes, slog.New(slog.NewTextHandler(out, nil))).Run(ctx, *listen)
 	case "plan":
 		return runPlan(ctx, args[1:], out)
 	case "attach":

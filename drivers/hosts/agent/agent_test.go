@@ -886,3 +886,34 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 		t.Fatalf("routes %s, want none once no service is the way in", raw)
 	}
 }
+
+func TestAPublicServiceIsHealthyOnlyWhenTheRouterReachesIt(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer service.Close()
+	routed := true
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !routed {
+			w.Header().Set(hosts.RouterAnswer, "no route")
+			http.NotFound(w, nil)
+		}
+	}))
+	defer router.Close()
+	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Routes, a.wayIn = "routes.json", strings.TrimPrefix(router.URL, "http://")
+	run := hosts.Run{Health: service.URL + "/health", Container: &hosts.Container{Publish: []string{"20006:8080"}, Public: true}}
+	if !a.probe(context.Background(), "frontend", run).ok {
+		t.Fatal("a public service the router reaches failed its probe")
+	}
+	routed = false
+	if p := a.probe(context.Background(), "frontend", run); p.ok || p.unreached != "the router has no route for it" {
+		t.Fatalf("got %+v, want a public service the router has no route for to fail, saying so", p)
+	}
+	a.StartTimeout = 0
+	if err := a.answers(context.Background(), "frontend", run); err == nil || !strings.Contains(err.Error(), "not through this machine's router on port 80 (the router has no route for it)") {
+		t.Fatalf("a release would say %v, want why people can't reach it", err)
+	}
+	run.Container.Public = false
+	if !a.probe(context.Background(), "frontend", run).ok {
+		t.Fatal("a service that isn't the way in was asked through the router")
+	}
+}

@@ -104,6 +104,7 @@ func (r *Router) to(port int) *httputil.ReverseProxy {
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
 			r.log.Warn("a service didn't answer", "host", req.Host, "port", port, "err", err)
+			w.Header().Set(hosts.RouterAnswer, "no answer")
 			http.Error(w, "The service isn't answering.", http.StatusBadGateway)
 		},
 	}
@@ -122,6 +123,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	if proxy == nil {
 		// It names no service: the name may not even exist here.
+		w.Header().Set(hosts.RouterAnswer, "no route")
 		http.NotFound(w, req)
 		return
 	}

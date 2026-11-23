@@ -81,8 +81,9 @@ type Containers interface {
 }
 
 type probe struct {
-	ok bool
-	ms float64
+	ok        bool
+	ms        float64
+	unreached string // why a public service that answers on its own port wasn't reached through the router
 }
 
 type service struct {
@@ -115,6 +116,7 @@ type Agent struct {
 	routed []byte // the routes as last written
 
 	healthOverride string // tests point each pretend host at its own health server
+	wayIn          string // where the router answers on this machine; tests point it elsewhere
 
 	mu       sync.Mutex
 	restarts map[string]int // how often each service had restarted at its last probe
@@ -130,6 +132,7 @@ func New(url, token, dir string, port int, runner Runner, log *slog.Logger) *Age
 		url: strings.TrimSuffix(url, "/"), token: token, dir: dir, port: port, runner: runner, log: log,
 		client: &http.Client{Timeout: 10 * time.Minute}, StartTimeout: 30 * time.Second,
 		services: map[string]*service{}, jobs: map[string]hosts.JobStatus{}, restarts: map[string]int{},
+		wayIn: "127.0.0.1:80",
 	}
 }
 
@@ -472,10 +475,15 @@ func cause(output string) string {
 func (a *Agent) answers(ctx context.Context, name string, run hosts.Run) error {
 	deadline := time.Now().Add(a.StartTimeout)
 	for {
-		if a.probe(ctx, name, run).ok {
+		last := a.probe(ctx, name, run)
+		if last.ok {
 			return nil
 		}
 		if time.Now().After(deadline) {
+			if last.unreached != "" {
+				// The service is well; what it printed says nothing about why people can't reach it.
+				return fmt.Errorf("it answers on its own port, but not through this machine's router on port 80 (%s) within %s, so people can't reach it", last.unreached, a.StartTimeout)
+			}
 			return a.because(ctx, name, run, fmt.Errorf("it didn't answer its health check within %s", a.StartTimeout))
 		}
 		select {
@@ -689,7 +697,8 @@ func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 			return probe{}
 		}
 		_ = conn.Close() // nothing was sent, so nothing can be lost
-		return probe{ok: true, ms: float64(time.Since(start).Microseconds()) / 1000}
+		unreached := a.reachedThroughRouter(ctx, run, "/")
+		return probe{ok: unreached == "", unreached: unreached, ms: float64(time.Since(start).Microseconds()) / 1000}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -706,7 +715,35 @@ func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 		page, err := io.ReadAll(io.LimitReader(res.Body, maxPage))
 		ok = err == nil && strings.Contains(string(page), run.Expect)
 	}
-	return probe{ok: ok, ms: float64(time.Since(start).Microseconds()) / 1000}
+	if !ok {
+		return probe{ms: float64(time.Since(start).Microseconds()) / 1000}
+	}
+	unreached := a.reachedThroughRouter(ctx, run, req.URL.Path)
+	return probe{ok: unreached == "", unreached: unreached, ms: float64(time.Since(start).Microseconds()) / 1000}
+}
+
+// reachedThroughRouter asks a public service the way people reach it,
+// through the machine's router on port 80: a service that answers on its
+// own port but not there isn't the way in, and mustn't pass as healthy. It
+// returns why it couldn't be reached, or "" when it was, or when it isn't
+// the way in, or the machine has no router.
+func (a *Agent) reachedThroughRouter(ctx context.Context, run hosts.Run, path string) string {
+	if a.Routes == "" || run.Container == nil || !run.Container.Public {
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+a.wayIn+path, nil)
+	if err != nil {
+		return err.Error()
+	}
+	res, err := a.client.Do(req)
+	if err != nil {
+		return "the router isn't answering"
+	}
+	_ = res.Body.Close() // only whose answer it was matters: the service's health was asked on its own port
+	if mine := res.Header.Get(hosts.RouterAnswer); mine != "" {
+		return "the router has " + mine + " for it"
+	}
+	return ""
 }
 
 // sync reports what runs and returns what should.

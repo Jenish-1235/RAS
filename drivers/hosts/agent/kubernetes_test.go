@@ -366,3 +366,12 @@ func TestOnAClusterAJobOfTheServicesOwnImageRunsWithItsCommand(t *testing.T) {
 	}
 	t.Fatal("no Job was stated")
 }
+
+func TestAClusterRefusesToAnswerByNameRatherThanFightOverPort80(t *testing.T) {
+	k := &Kubernetes{API: "http://127.0.0.1:1"} // never asked: the refusal comes first
+	how := hosts.Container{Network: "ras-7", Owner: "7", Publish: []string{"20001:8080"}, Public: true, Host: "shop.cluster.example.com"}
+	err := k.Replace(context.Background(), "shop", "registry.example.com/shop@sha256:"+strings.Repeat("a", 64), "", how)
+	if err == nil || !strings.Contains(err.Error(), "can't route a cluster by name yet: take the domain off this stage's target") {
+		t.Fatalf("got %v, want the release stopped, saying why", err)
+	}
+}

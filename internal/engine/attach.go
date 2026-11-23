@@ -51,9 +51,16 @@ func (e *Engine) Attach(actor policy.Actor, services []Service, reason string, n
 		if err := e.attachable(s, services[:i]); err != nil {
 			return nil, err
 		}
+		public := s.Public
+		s.Public, services[i].Public = "", ""
 		resolved, err := e.resolve(s)
 		if err != nil {
 			return nil, invalid("%s.", capitalize(err.Error()))
+		}
+		if public != "" {
+			if err := e.wayInTaken(s.Name, resolved.Path, public); err != nil {
+				return nil, err
+			}
 		}
 		if was, known := e.services[s.Name]; known && !sameDescription(was, resolved) {
 			if err := e.allow(actor, policy.Change, s.Name, reason, now); err != nil {

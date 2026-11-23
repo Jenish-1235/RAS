@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -35,8 +36,35 @@ type Router struct {
 }
 
 type table struct { // one set of routes
-	byHost map[string]*httputil.ReverseProxy
-	any    *httputil.ReverseProxy // the route with no hostname, which takes every request
+	byHost   map[string]*httputil.ReverseProxy
+	internal map[string]bool        // the names that answer only from inside
+	edge     []netip.Prefix         // where the public way in comes from
+	any      *httputil.ReverseProxy // the route with no hostname, which takes every request
+}
+
+// forwarded are the headers an edge writes. They can take access away,
+// never grant it: anyone can write one, nobody can fake where a TCP
+// connection comes from.
+var forwarded = []string{"Forwarded", "X-Forwarded-For", "X-Real-Ip", "Cf-Connecting-Ip"}
+
+// inside reports whether a request may reach an internal name: it came
+// from somewhere other than the edge, and says it wasn't forwarded.
+func (t *table) inside(req *http.Request) bool {
+	for _, h := range forwarded {
+		if req.Header.Get(h) != "" {
+			return false
+		}
+	}
+	from, err := netip.ParseAddrPort(req.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	for _, edge := range t.edge {
+		if edge.Contains(from.Addr().Unmap()) {
+			return false
+		}
+	}
+	return true
 }
 
 // New returns a router that takes its routes from file, with none until Load.
@@ -53,26 +81,35 @@ func (r *Router) Load() error {
 	raw, err := os.ReadFile(r.file)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		raw = []byte("[]")
+		raw = []byte(`{"routes":[]}`)
 	case err != nil:
 		return err
 	}
 	if bytes.Equal(raw, r.read) {
 		return nil
 	}
-	var routes []hosts.Route
+	var routes hosts.Routes
 	if err := json.Unmarshal(raw, &routes); err != nil {
 		return fmt.Errorf("%s: %w; the routes before it stay", r.file, err)
 	}
-	t := &table{byHost: map[string]*httputil.ReverseProxy{}}
-	for _, route := range routes {
+	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}}
+	for _, edge := range routes.Edge {
+		prefix, err := netip.ParsePrefix(edge)
+		if err != nil {
+			return fmt.Errorf("%s: the edge %q isn't an address range; the routes before it stay", r.file, edge)
+		}
+		t.edge = append(t.edge, prefix)
+	}
+	for _, route := range routes.Routes {
 		switch {
 		case (route.Host != "" && !hostname.MatchString(route.Host)) || route.Port < 1 || route.Port > 65535:
 			return fmt.Errorf("%s: %q to port %d isn't a route; the routes before it stay", r.file, route.Host, route.Port)
+		case route.Host == "" && route.Internal:
+			return fmt.Errorf("%s: an internal route needs a name; the routes before it stay", r.file)
 		case route.Host == "":
 			t.any = r.to(route.Port)
 		default:
-			t.byHost[route.Host] = r.to(route.Port)
+			t.byHost[route.Host], t.internal[route.Host] = r.to(route.Port), route.Internal
 		}
 	}
 	r.read = raw
@@ -118,7 +155,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		name = host
 	}
 	proxy, ok := t.byHost[name]
-	if !ok {
+	switch {
+	case ok && t.internal[name] && !t.inside(req):
+		// Answered as if the name weren't there: outside can't even learn it exists.
+		proxy = nil
+	case !ok:
 		proxy = t.any
 	}
 	if proxy == nil {

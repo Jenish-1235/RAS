@@ -190,18 +190,18 @@ func (a *Agent) Step(ctx context.Context) error {
 	return nil
 }
 
-// route writes the router's routes: a public container ordered to run is
+// route writes the router's routes: a public or internal container ordered to run is
 // reached on the port the platform gave it. Written only when they change,
 // and whole, so the router never reads half a file. The caller holds mu.
 func (a *Agent) route(orders hosts.Orders) error {
 	if a.Routes == "" {
 		return nil
 	}
-	routes := []hosts.Route{}
+	routes := hosts.Routes{Edge: append([]string{}, orders.Edge...), Routes: []hosts.Route{}}
 	for _, name := range slices.Sorted(maps.Keys(orders.Services)) {
 		order := orders.Services[name]
 		how := order.Run.Container
-		if order.Version == "" || how == nil || !how.Public || len(how.Publish) == 0 {
+		if order.Version == "" || how == nil || !(how.Public || how.Internal) || len(how.Publish) == 0 {
 			continue
 		}
 		outer, _, _ := strings.Cut(how.Publish[0], ":")
@@ -209,7 +209,7 @@ func (a *Agent) route(orders hosts.Orders) error {
 		if err != nil {
 			return fmt.Errorf("%s publishes %q, which names no port of the machine", name, how.Publish[0])
 		}
-		routes = append(routes, hosts.Route{Host: how.Host, Port: port})
+		routes.Routes = append(routes.Routes, hosts.Route{Host: how.Host, Port: port, Internal: how.Internal})
 	}
 	raw, err := json.Marshal(routes)
 	if err != nil || bytes.Equal(raw, a.routed) {
@@ -728,7 +728,7 @@ func (a *Agent) probe(ctx context.Context, name string, run hosts.Run) probe {
 // returns why it couldn't be reached, or "" when it was, or when it isn't
 // the way in, or the machine has no router.
 func (a *Agent) reachedThroughRouter(ctx context.Context, run hosts.Run, path string) string {
-	if a.Routes == "" || run.Container == nil || !run.Container.Public {
+	if a.Routes == "" || run.Container == nil || !(run.Container.Public || run.Container.Internal) {
 		return ""
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+a.wayIn+path, nil)

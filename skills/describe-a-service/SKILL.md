@@ -18,7 +18,7 @@ Work in a checkout of the repository. `ras plan` needs no token and changes noth
 3. Answer what RAS couldn't tell, from the repository and nowhere else:
    - **The port** (`listens.port`): what the program binds, in its code or its Dockerfile. Leave `listens` out for a program nothing calls, such as a worker.
    - **The health path** (`listens.health`): a path that answers quickly and says the service can do its work. Add `expect` when the address could be answered by something else.
-   - **Who reaches it**: `public: true` for what people open from outside. On a stage with a domain each public service is `<service>.<domain>`; give `host` only when people know it by another name, such as `www`.
+   - **Who reaches it**: `public: true` for what people open from outside. On a stage with a domain each public service is `<service>.<domain>`; give `host` only when people know it by another name, such as `www`. `internal: true` instead, for what only the team should open, such as an admin screen: ask the person, never guess it from the name.
    - **Checks**: the lint and test commands the project itself uses. If its tests skip without a setting, give the setting under the check's `env`, and what they need beside them under `beside`.
    - **Jobs**: a migration runs `before` traffic. A test of the new version runs `after`. Something periodic says `every`.
    - **Settings**: a plain value stays a value. The address of another service is `{from: NAME}`. Anything that would be a password, a key or a token is `{secret: NAME}`, with `generate: true` only when any random value will do. A secret inside a larger value uses `as`, such as `postgres://app:{secret}@db/app`.

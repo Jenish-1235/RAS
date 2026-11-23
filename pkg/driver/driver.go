@@ -99,9 +99,12 @@ type Spec struct {
 	// Public makes the version a way in from outside: on machines it
 	// answers on port 80 too, on a cluster on a load balancer. RAS lets one
 	// service of a target be it, or one per Host when the target has a domain.
-	Public  bool
-	Host    string   // the name it answers to on port 80, such as vote.staging.example.com; "" for every name
-	Command []string // what its image is started with, when not the image's own command
+	Public bool
+	Host   string // the name it answers to on port 80, such as vote.staging.example.com; "" for every name
+	// Internal keeps that name inside: it is never answered to a request
+	// that came through the target's public way in.
+	Internal bool
+	Command  []string // what its image is started with, when not the image's own command
 	// Data is a folder inside its container that must outlive every
 	// version: what it holds is never removed by a release, a rollback or a
 	// retirement. A target keeps one copy of it, so it can't run such a

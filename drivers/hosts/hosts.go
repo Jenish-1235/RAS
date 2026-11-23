@@ -102,6 +102,9 @@ type Container struct {
 	Data    string            `json:"data,omitempty"`    // a folder inside the container kept in a volume of the service's own, which nothing removes
 	Public  bool              `json:"public,omitempty"`  // it is a way in from outside: it answers on the machine's port 80 too
 	Host    string            `json:"host,omitempty"`    // the name it answers to there; "" for every name
+	// Internal keeps that name inside: the router never answers it to a
+	// request through the target's public way in.
+	Internal bool `json:"internal,omitempty"`
 	// Probe is the path that answers over HTTP on the container's own port
 	// when it is healthy, for a way of running containers that asks it
 	// itself, as a cluster does. The agent fills it in from its order; it
@@ -126,12 +129,23 @@ const RoutesFile = "/etc/ras-router/routes.json"
 // that from the service's own.
 const RouterAnswer = "X-Ras-Router"
 
+// Routes is what the router serves: which name leads where, and from where
+// an internal name may not be reached.
+type Routes struct {
+	// Edge is where the target's public way in reaches its machines from,
+	// as address ranges. A request from there, or one that says it was
+	// forwarded, reaches no internal name.
+	Edge   []string `json:"edge"`
+	Routes []Route  `json:"routes"`
+}
+
 // Route sends the requests for one hostname to a port of the machine
 // itself. An empty Host takes every request: the stage's one way in when
-// its target names no domain.
+// its target names no domain. An Internal one answers only from inside.
 type Route struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Internal bool   `json:"internal,omitempty"`
 }
 
 // Report is what a host says it runs, sent on every sync.
@@ -158,6 +172,7 @@ type Status struct {
 // Orders is what a host should run, sent back on every sync.
 type Orders struct {
 	Services map[string]Order    `json:"services"`
+	Edge     []string            `json:"edge,omitempty"` // the target's edge, for the router
 	Jobs     map[string]JobOrder `json:"jobs,omitempty"` // by job ID: jobs this host should run to their end
 }
 
@@ -220,6 +235,9 @@ type member struct {
 
 // Fleet is the hosts of one target. It is safe for concurrent use.
 type Fleet struct {
+	// Edge is where the target's public way in reaches its machines from,
+	// told to each machine's router.
+	Edge      []string
 	publicURL string
 	now       func() time.Time
 
@@ -256,10 +274,10 @@ func described(spec driver.Spec) Run {
 	case spec.Port == 0:
 	case spec.Health != "":
 		how.Publish, health = []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, fmt.Sprintf("http://127.0.0.1:%d%s", spec.HostPort, spec.Health)
-		how.Public, how.Host = spec.Public, spec.Host
+		how.Public, how.Host, how.Internal = spec.Public, spec.Host, spec.Internal
 	default:
 		how.Publish, health = []string{fmt.Sprintf("%d:%d", spec.HostPort, spec.Port)}, fmt.Sprintf("tcp://127.0.0.1:%d", spec.HostPort)
-		how.Public, how.Host = spec.Public, spec.Host
+		how.Public, how.Host, how.Internal = spec.Public, spec.Host, spec.Internal
 	}
 	for _, s := range spec.Secrets {
 		how.Secrets = append(how.Secrets, Secret{Name: s.Name, Key: s.Key, Generate: s.Generate, Form: s.Form})
@@ -318,11 +336,11 @@ func (f *Fleet) run(service string, host *member) Run {
 // revision names a way of running a version, so that two ways of running
 // one image can be told apart.
 func revision(run Run) string {
-	// Which name leads to it is the router's business: a container isn't
-	// started again because its stage gained a domain.
-	if run.Container != nil && run.Container.Host != "" {
+	// Which name leads to it, and from where, is the router's business: a
+	// container isn't started again because its stage gained a domain.
+	if run.Container != nil && (run.Container.Host != "" || run.Container.Internal) {
 		how := *run.Container
-		how.Host = ""
+		how.Host, how.Internal = "", false
 		run.Container = &how
 	}
 	raw, err := json.Marshal(run)
@@ -377,7 +395,7 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 		}
 	}
 
-	orders := Orders{Services: map[string]Order{}, Jobs: map[string]JobOrder{}}
+	orders := Orders{Services: map[string]Order{}, Jobs: map[string]JobOrder{}, Edge: f.Edge}
 	for id, t := range f.tasks {
 		if t.host == hostID && t.status.State != Done && t.status.State != Failed {
 			orders.Jobs[id] = t.order

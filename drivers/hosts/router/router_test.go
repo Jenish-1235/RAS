@@ -32,7 +32,7 @@ func routed(t *testing.T, routes string) (*Router, string) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "routes.json")
 	if routes != "" {
-		if err := os.WriteFile(file, []byte(routes), 0o644); err != nil {
+		if err := os.WriteFile(file, []byte(`{"edge":[],"routes":`+routes+`}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -79,7 +79,9 @@ func TestTheRouteWithNoNameTakesEveryRequestAndNoRoutesTakeNone(t *testing.T) {
 func TestABadFileLeavesTheRoutesAsTheyWere(t *testing.T) {
 	front := service(t, "front")
 	r, file := routed(t, `[{"host":"","port":`+strconv.Itoa(front)+`}]`)
-	for _, bad := range []string{`[{"host":"","port":`, `[{"host":"evil.com/../x","port":80}]`, `[{"host":"a.example.com","port":0}]`} {
+	for _, bad := range []string{`{"routes":[{"host":"","port":`, `{"routes":[{"host":"evil.com/../x","port":80}]}`, `{"routes":[{"host":"a.example.com","port":0}]}`,
+		`[{"host":"","port":1}]`, // the shape before there was an edge: an old file is never read as a new one
+		`{"edge":["somewhere"],"routes":[]}`, `{"routes":[{"host":"","port":1,"internal":true}]}`} {
 		if err := os.WriteFile(file, []byte(bad), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +119,7 @@ func TestTheServiceIsToldWhoAskedAndHowTheEdgeWasReached(t *testing.T) {
 func TestTheFirstRequestOnThePortIsRoutedByTheLatestRoutes(t *testing.T) {
 	front := service(t, "front")
 	r, file := routed(t, "") // started before the agent wrote any route
-	if err := os.WriteFile(file, []byte(`[{"host":"","port":`+strconv.Itoa(front)+`}]`), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(`{"edge":[],"routes":[{"host":"","port":`+strconv.Itoa(front)+`}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	socket, err := net.Listen("tcp", "127.0.0.1:0")
@@ -147,6 +149,44 @@ func TestTheRoutersOwnAnswersSaySo(t *testing.T) {
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://vote.example.com/", nil))
 		if rec.Header().Get(hosts.RouterAnswer) != c.want {
 			t.Errorf("%d %q, want an answer the router marks %q", rec.Code, rec.Header().Get(hosts.RouterAnswer), c.want)
+		}
+	}
+}
+
+func TestAnInternalNameAnswersOnlyFromInside(t *testing.T) {
+	admin, shop := service(t, "admin"), service(t, "shop")
+	file := filepath.Join(t.TempDir(), "routes.json")
+	routes := `{"edge":["100.80.1.0/24"],"routes":[{"host":"admin.example.com","port":` + strconv.Itoa(admin) + `,"internal":true},{"host":"shop.example.com","port":` + strconv.Itoa(shop) + `}]}`
+	if err := os.WriteFile(file, []byte(routes), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := New(file, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		from, host, header, want string
+	}{
+		{"100.90.0.7:51000", "admin.example.com", "", "admin"},                   // a person inside
+		{"100.80.1.5:51000", "admin.example.com", "", "no route"},                // through the edge
+		{"100.90.0.7:51000", "admin.example.com", "X-Forwarded-For", "no route"}, // says it was forwarded
+		{"100.90.0.7:51000", "admin.example.com", "Forwarded", "no route"},
+		{"100.80.1.5:51000", "shop.example.com", "X-Forwarded-For", "shop"}, // the public name, from anywhere
+		{"[::ffff:100.80.1.5]:51000", "admin.example.com", "", "no route"},  // the edge, written as IPv6
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://"+c.host+"/", nil)
+		req.RemoteAddr = c.from
+		if c.header != "" {
+			req.Header.Set(c.header, "203.0.113.9")
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		got := rec.Header().Get(hosts.RouterAnswer)
+		if got == "" {
+			got = strings.Fields(rec.Body.String())[0]
+		}
+		if got != c.want {
+			t.Errorf("%s asking for %s with %q: got %q, want %q", c.from, c.host, c.header, got, c.want)
 		}
 	}
 }

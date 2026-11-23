@@ -273,7 +273,7 @@ func TestAFileWrittenOnAMachineHasTheModeItIsWrittenWith(t *testing.T) {
 
 func TestTheRouterUnitIsPutInPlaceOnceAndNeverRestartedForNothing(t *testing.T) {
 	machine, started := pretendMachine(t)
-	unit := strings.NewReplacer("{program}", machine.program, "{routes}", "/etc/ras-router/routes.json").Replace(routerUnit)
+	unit := strings.NewReplacer("{program}", machine.program, "{routes}", "/etc/ras-router/routes.json", "{sum}", sumOf(machine.program)).Replace(routerUnit)
 	if err := machine.keep(context.Background(), "ras-router.service", unit); err != nil {
 		t.Fatal(err)
 	}
@@ -290,5 +290,35 @@ func TestTheRouterUnitIsPutInPlaceOnceAndNeverRestartedForNothing(t *testing.T) 
 	}
 	if got := strings.Join(*started, ", "); got != "enable --now ras-router.service" {
 		t.Fatalf("the agent starting again asked systemctl: %s; want the router left running", got)
+	}
+}
+
+func TestTheRouterStartsAgainWhenTheProgramChanges(t *testing.T) {
+	machine, started := pretendMachine(t)
+	unit := func() string {
+		return strings.NewReplacer("{program}", machine.program, "{routes}", "/r.json", "{sum}", sumOf(machine.program)).Replace(routerUnit)
+	}
+	if err := machine.keep(context.Background(), "ras-router.service", unit()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(machine.program, []byte("the next ras program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	*started = nil
+	if err := machine.keep(context.Background(), "ras-router.service", unit()); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*started, ", "); !strings.Contains(got, "restart ras-router.service") {
+		t.Fatalf("after an upgrade systemctl was asked: %s; want the router started again on the new program", got)
+	}
+}
+
+func TestAnEdgeIsAddressesOrRanges(t *testing.T) {
+	got, err := ranges([]string{"100.80.1.5", "10.0.0.7/24", "fd7a::1"})
+	if err != nil || strings.Join(got, " ") != "100.80.1.5/32 10.0.0.0/24 fd7a::1/128" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if _, err := ranges([]string{"the-edge"}); err == nil {
+		t.Fatal("a name was taken as an edge")
 	}
 }

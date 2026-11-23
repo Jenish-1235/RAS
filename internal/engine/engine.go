@@ -78,11 +78,13 @@ type Service struct {
 	Port  int        `json:"port,omitempty"`
 	SLO   *Objective `json:"slo,omitempty"`   // what the service promises; measured on the last stage
 	Drill *DrillSpec `json:"drill,omitempty"` // how to make a build misbehave on purpose
-	// Public is the name the service's manifest asks to be reached by from
-	// outside, given when it is attached so a name another service holds is
-	// refused then, not when a build is handed over. It isn't kept: each
+	// Host is the name the service's manifest asks to be reached by, and
+	// Internal whether only from inside, given when it is attached so a
+	// name another service holds, or a stage that can't keep it inside, is
+	// refused then, not when a build is handed over. Neither is kept: each
 	// build says what it is.
-	Public string `json:"public,omitempty"`
+	Host     string `json:"host,omitempty"`
+	Internal bool   `json:"internal,omitempty"`
 }
 
 // Origin is the forge project a service is built from. That project's
@@ -192,12 +194,16 @@ func (j Job) runsOn(stage string) bool {
 
 // Listens is where a version answers, inside its container.
 type Listens struct {
-	Port   int    `json:"port,omitempty"`   // 0 for a version that answers on no port: a worker
-	Health string `json:"health,omitempty"` // the path that answers over HTTP when it is healthy
-	Expect string `json:"expect,omitempty"` // a text that page must show
-	Public bool   `json:"public,omitempty"` // it is a way in from outside: port 80 of each machine
-	Host   string `json:"host,omitempty"`   // its name under a stage's domain, when not the service's own
+	Port     int    `json:"port,omitempty"`     // 0 for a version that answers on no port: a worker
+	Health   string `json:"health,omitempty"`   // the path that answers over HTTP when it is healthy
+	Expect   string `json:"expect,omitempty"`   // a text that page must show
+	Public   bool   `json:"public,omitempty"`   // it is a way in from outside: port 80 of each machine
+	Internal bool   `json:"internal,omitempty"` // it is reached by its name only from inside, never through the stage's edge
+	Host     string `json:"host,omitempty"`     // its name under a stage's domain, when not the service's own
 }
+
+// named is whether the version is reached by a name on port 80.
+func (l Listens) named() bool { return l.Public || l.Internal }
 
 // name is what a public version is called under a stage's domain.
 func (l Listens) name(service string) string {

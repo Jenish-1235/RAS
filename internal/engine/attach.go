@@ -51,14 +51,14 @@ func (e *Engine) Attach(actor policy.Actor, services []Service, reason string, n
 		if err := e.attachable(s, services[:i]); err != nil {
 			return nil, err
 		}
-		public := s.Public
-		s.Public, services[i].Public = "", ""
+		host, internal := s.Host, s.Internal
+		s.Host, s.Internal, services[i].Host, services[i].Internal = "", false, "", false
 		resolved, err := e.resolve(s)
 		if err != nil {
 			return nil, invalid("%s.", capitalize(err.Error()))
 		}
-		if public != "" {
-			if err := e.wayInTaken(s.Name, resolved.Path, public); err != nil {
+		if host != "" {
+			if err := e.wayInTaken(s.Name, resolved.Path, host, internal); err != nil {
 				return nil, err
 			}
 		}

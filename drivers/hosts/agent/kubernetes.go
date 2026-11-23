@@ -298,7 +298,7 @@ func (k *Kubernetes) Replace(ctx context.Context, service, image, revision strin
 	// A cluster's way in is one load balancer on port 80. Answering by name
 	// needs an Ingress, not built yet: two services each taking port 80
 	// would take it from each other, so the release stops here, saying why.
-	if how.Public && how.Host != "" {
+	if how.Host != "" || how.Internal {
 		return fmt.Errorf("%s is asked to answer as %s, and RAS can't route a cluster by name yet: take the domain off this stage's target", service, how.Host)
 	}
 	ns, err := k.surroundings(ctx, service, how)

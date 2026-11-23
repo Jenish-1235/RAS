@@ -580,9 +580,9 @@ func TestAJobOfTheServicesOwnImageIsOrderedWithItsCommand(t *testing.T) {
 func TestANameIsTheRoutersBusinessNotAReasonToStartAContainerAgain(t *testing.T) {
 	spec := driver.Spec{Port: 8080, HostPort: 20006, Health: "/", Public: true}
 	before := described(spec)
-	spec.Host = "shop.staging.example.com"
+	spec.Host, spec.Internal = "shop.staging.example.com", true
 	after := described(spec)
-	if after.Container.Host != "shop.staging.example.com" || revision(after) != revision(before) {
+	if after.Container.Host != "shop.staging.example.com" || !after.Container.Internal || revision(after) != revision(before) {
 		t.Fatalf("host %q, revisions %s and %s: want the name carried and the way it runs unchanged", after.Container.Host, revision(before), revision(after))
 	}
 }

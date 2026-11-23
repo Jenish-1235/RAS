@@ -74,11 +74,11 @@ func (e *Engine) settled(svc Service, v Version) error {
 			}
 		}
 	}
-	if v.Listens != nil && v.Listens.Public {
+	if v.Listens != nil && v.Listens.named() {
 		if v.Listens.Port == 0 {
-			return invalid("%s is the way in from outside, which leads to a port, and this version answers on none.", v.Service)
+			return invalid("%s is reached by its name, which leads to a port, and this version answers on none.", v.Service)
 		}
-		if err := e.wayInTaken(v.Service, svc.Path, v.Listens.name(v.Service)); err != nil {
+		if err := e.wayInTaken(v.Service, svc.Path, v.Listens.name(v.Service), v.Listens.Internal); err != nil {
 			return err
 		}
 	}
@@ -496,14 +496,21 @@ func (e *Engine) Review(actor policy.Actor, id string, ok bool, note string, now
 	return e.emit(now, evPaused, actor.ID, r.Service, id, cause, payload{Cause: cause})
 }
 
-// wayInTaken refuses a public service a name another service holds on a
-// stage they share. A machine has one port 80: under a domain each public
-// service has a name of its own there; without one, a stage has one way
-// in, and two services answering there would take it from each other.
-func (e *Engine) wayInTaken(service string, path []StageSpec, mine string) error {
+// wayInTaken refuses a service reached by name a name another service
+// holds on a stage they share. A machine has one port 80: under a domain
+// each service has a name of its own there; without one, a stage has one
+// way in, and two services answering there would take it from each other.
+// An internal service also needs each stage to have a domain and to name
+// its edge, or nothing keeps it from the internet.
+func (e *Engine) wayInTaken(service string, path []StageSpec, mine string, internal bool) error {
+	for _, st := range path {
+		if internal && (e.cfg.Domains[st.Target] == "" || !e.cfg.Edged[st.Target]) {
+			return invalid("%s is internal, and %s can't keep it inside: its target needs a domain, for its name, and an edge, the address its public way in comes from.", service, st.Name)
+		}
+	}
 	for _, other := range e.inOrder() {
 		versions := e.state.versions[other.Name]
-		if other.Name == service || e.state.retired[other.Name] || len(versions) == 0 || versions[len(versions)-1].Listens == nil || !versions[len(versions)-1].Listens.Public {
+		if other.Name == service || e.state.retired[other.Name] || len(versions) == 0 || versions[len(versions)-1].Listens == nil || !versions[len(versions)-1].Listens.named() {
 			continue
 		}
 		theirs := versions[len(versions)-1].Listens.name(other.Name)

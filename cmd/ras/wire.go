@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -34,6 +36,33 @@ import (
 	"github.com/Jenish-1235/ras/pkg/driver"
 )
 
+// sumOf is the SHA-256 of a file, or "" when it can't be read.
+func sumOf(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// ranges reads a target's edge: each an address or a range of them.
+func ranges(written []string) ([]string, error) {
+	var out []string
+	for _, w := range written {
+		if prefix, err := netip.ParsePrefix(w); err == nil {
+			out = append(out, prefix.Masked().String())
+			continue
+		}
+		address, err := netip.ParseAddr(w)
+		if err != nil {
+			return nil, fmt.Errorf("%q is neither", w)
+		}
+		out = append(out, netip.PrefixFrom(address, address.BitLen()).String())
+	}
+	return out, nil
+}
+
 // domainName is a target's domain: two or more lower-case DNS labels.
 var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -50,11 +79,15 @@ const (
 func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 	drivers, meters := map[string]driver.Driver{}, map[string]driver.Meter{}
 	kinds, formats := map[string]string{}, map[string]string{}
-	fleets, provides, domains := map[string]*hosts.Fleet{}, map[string]map[string]string{}, map[string]string{}
+	fleets, provides, domains, edged := map[string]*hosts.Fleet{}, map[string]map[string]string{}, map[string]string{}, map[string]bool{}
 	for _, t := range settings.Targets {
-		kinds[t.Name], provides[t.Name], domains[t.Name] = t.Kind, t.Provides, t.Domain
+		kinds[t.Name], provides[t.Name], domains[t.Name], edged[t.Name] = t.Kind, t.Provides, t.Domain, len(t.Edge) > 0
 		if t.Domain != "" && (t.Kind != "hosts" || !domainName.MatchString(t.Domain)) {
 			return fmt.Errorf("target %s: a domain, such as staging.example.com, names a hosts target's public services; %q can't be one", t.Name, t.Domain)
+		}
+		edge, err := ranges(t.Edge)
+		if err != nil || (len(edge) > 0 && t.Kind != "hosts") {
+			return fmt.Errorf("target %s: its edge is where a hosts target's public way in comes from, as addresses or ranges such as 100.80.1.5 or 10.0.0.0/24: %v", t.Name, err)
 		}
 		switch t.Kind {
 		case "simulator":
@@ -75,6 +108,7 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 				}
 			}
 			fleet := hosts.New(runs, settings.PublicURL, time.Now)
+			fleet.Edge = edge
 			drivers[t.Name], meters[t.Name], fleets[t.Name], formats[t.Name] = fleet, fleet, fleet, formatArchive
 		default:
 			return fmt.Errorf("target %s: unknown kind %q; use simulator, cloudflare-workers or hosts", t.Name, t.Kind)
@@ -129,7 +163,7 @@ func serveFile(ctx context.Context, settings config.File, out io.Writer) error {
 		return err
 	}
 	e, err := engine.New(engine.Config{
-		Services: services, Path: path, Provides: provides, Domains: domains, Machines: machines, Actors: actors, Ledger: log, Builds: builds,
+		Services: services, Path: path, Provides: provides, Domains: domains, Edged: edged, Machines: machines, Actors: actors, Ledger: log, Builds: builds,
 		Drivers: drivers, Meters: meters, Kinds: kinds, Formats: formats,
 	})
 	if err != nil {
@@ -307,7 +341,7 @@ func runAgent(ctx context.Context, args []string, out io.Writer) error {
 	// there was a router gets one when its agent next starts.
 	if machine, err := thisMachine(); err != nil {
 		logger.Warn("no router on this machine, so no service is the way in here", "err", err)
-	} else if err := machine.keep(ctx, "ras-router.service", strings.NewReplacer("{program}", machine.program, "{routes}", hosts.RoutesFile).Replace(routerUnit)); err != nil {
+	} else if err := machine.keep(ctx, "ras-router.service", strings.NewReplacer("{program}", machine.program, "{routes}", hosts.RoutesFile, "{sum}", sumOf(machine.program)).Replace(routerUnit)); err != nil {
 		logger.Warn("the router couldn't be started; the way in waits for it", "err", err)
 	} else {
 		a.Routes = hosts.RoutesFile

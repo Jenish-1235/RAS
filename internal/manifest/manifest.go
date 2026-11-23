@@ -123,6 +123,9 @@ type Listens struct {
 	// Public makes it a way in from outside: it answers on port 80 of each
 	// machine, and on a cluster's load balancer.
 	Public bool `yaml:"public,omitempty"`
+	// Internal makes it reachable by its name only from inside the team's
+	// network, never through the stage's public way in.
+	Internal bool `yaml:"internal,omitempty"`
 	// Host is its name under the domain of each stage that has one, such
 	// as vote for vote.staging.example.com; without it, the service's name.
 	Host string `yaml:"host,omitempty"`
@@ -275,8 +278,10 @@ func (m Manifest) validate() error {
 		return errors.New("listens.health: a health path is asked on a port, so say which under listens.port")
 	case m.Listens.Port == 0 && m.Listens.Public:
 		return errors.New("listens.public: the way in from outside leads to a port, so say which under listens.port")
-	case m.Listens.Host != "" && (!m.Listens.Public || !name.MatchString(m.Listens.Host)):
-		return fmt.Errorf("listens.host: %q names a public service under its stage's domain, such as vote; it goes with public: true", m.Listens.Host)
+	case m.Listens.Internal && (m.Listens.Public || m.Listens.Port == 0):
+		return errors.New("listens.internal: a service is reached from outside (public) or from inside (internal), not both, and on a port")
+	case m.Listens.Host != "" && ((!m.Listens.Public && !m.Listens.Internal) || !name.MatchString(m.Listens.Host)):
+		return fmt.Errorf("listens.host: %q names a public or internal service under its stage's domain, such as vote; it goes with public: true or internal: true", m.Listens.Host)
 	case m.Alias != "" && !name.MatchString(m.Alias):
 		return fmt.Errorf("alias: %q isn't a name a service can be reached by, such as db", m.Alias)
 	case slices.ContainsFunc(m.Needs, func(needed string) bool { return !name.MatchString(needed) || needed == m.Service }):

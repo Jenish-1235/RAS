@@ -130,7 +130,12 @@ type Agent struct {
 	Routes string
 	routed []byte         // the routes as last written
 	orders hosts.Orders   // the orders the routes were last written from
-	slots  map[string]int // by service: the slot its container runs in, when it runs in one
+	ports  map[string]int // by service reached by name: the port the router sends its requests to
+	// Traffic, when set, is the file where the router says what the
+	// requests it routed did over the last minute; each service's are
+	// added to its probes.
+	Traffic string
+	slots   map[string]int // by service: the slot its container runs in, when it runs in one
 
 	healthOverride string // tests point each pretend host at its own health server
 	wayIn          string // where the router answers on this machine; tests point it elsewhere
@@ -214,7 +219,7 @@ func (a *Agent) route(orders hosts.Orders) error {
 	if a.Routes == "" {
 		return nil
 	}
-	a.orders = orders
+	a.orders, a.ports = orders, map[string]int{}
 	routes := hosts.Routes{Edge: append([]string{}, orders.Edge...), Routes: []hosts.Route{}}
 	for _, name := range slices.Sorted(maps.Keys(orders.Services)) {
 		order := orders.Services[name]
@@ -235,6 +240,7 @@ func (a *Agent) route(orders hosts.Orders) error {
 		}
 		if how.Public || how.Internal {
 			routes.Routes = append(routes.Routes, hosts.Route{Host: how.Host, Port: port, Internal: how.Internal})
+			a.ports[name] = port
 		}
 	}
 	raw, err := json.Marshal(routes)
@@ -921,8 +927,27 @@ func (a *Agent) reachedThroughRouter(ctx context.Context, run hosts.Run, path st
 	return ""
 }
 
+// traffic reads what the router says the requests it routed did, by port.
+// Without it the hosts report probes alone, as before there was a router.
+func (a *Agent) traffic() map[string]hosts.Traffic {
+	if a.Traffic == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(a.Traffic)
+	var by map[string]hosts.Traffic
+	if err == nil {
+		err = json.Unmarshal(raw, &by)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		a.log.Warn("the router's traffic couldn't be read; probes alone count", "err", err)
+		return nil
+	}
+	return by
+}
+
 // sync reports what runs and returns what should.
 func (a *Agent) sync(ctx context.Context) (hosts.Orders, error) {
+	traffic := a.traffic()
 	a.mu.Lock()
 	report := hosts.Report{Services: map[string]hosts.Status{}, Jobs: maps.Clone(a.jobs)}
 	for name, s := range a.services {
@@ -946,6 +971,13 @@ func (a *Agent) sync(ctx context.Context) (hosts.Orders, error) {
 		if len(latencies) > 0 {
 			slices.Sort(latencies)
 			status.P95 = latencies[len(latencies)*95/100]
+		}
+		// Real requests count with the probes, never instead of them: a
+		// service nobody calls yet must still be judged.
+		if real, ok := traffic[strconv.Itoa(a.ports[name])]; ok && a.ports[name] != 0 {
+			status.Probes += real.Requests
+			status.Failures += real.Failures
+			status.P95 = max(status.P95, real.P95)
 		}
 		report.Services[name] = status
 	}

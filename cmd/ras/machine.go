@@ -162,6 +162,7 @@ Wants=network-online.target
 [Service]
 ExecStart={program} router -routes {routes} -listen :80
 DynamicUser=yes
+RuntimeDirectory=ras-router
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes

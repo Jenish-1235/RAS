@@ -29,17 +29,23 @@ var hostname = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9
 
 // Router answers requests by their hostname. It is safe for concurrent use.
 type Router struct {
-	file   string
-	log    *slog.Logger
-	routes atomic.Pointer[table]
-	read   []byte // the file as last taken, so an unchanged one is not parsed again
+	// Traffic, when set, is where the router writes every second what the
+	// requests it routed did over the last minute, by port.
+	Traffic string
+	counts  traffic
+	file    string
+	log     *slog.Logger
+	routes  atomic.Pointer[table]
+	read    []byte // the file as last taken, so an unchanged one is not parsed again
 }
 
 type table struct { // one set of routes
 	byHost   map[string]*httputil.ReverseProxy
-	internal map[string]bool        // the names that answer only from inside
-	edge     []netip.Prefix         // where the public way in comes from
-	relays   map[int]int            // platform port to the port of the slot that runs it
+	internal map[string]bool // the names that answer only from inside
+	edge     []netip.Prefix  // where the public way in comes from
+	relays   map[int]int     // platform port to the port of the slot that runs it
+	portOf   map[string]int  // by name: the port its requests go to, for counting them
+	anyPort  int
 	any      *httputil.ReverseProxy // the route with no hostname, which takes every request
 }
 
@@ -93,7 +99,7 @@ func (r *Router) Load() error {
 	if err := json.Unmarshal(raw, &routes); err != nil {
 		return fmt.Errorf("%s: %w; the routes before it stay", r.file, err)
 	}
-	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}, relays: map[int]int{}}
+	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}, relays: map[int]int{}, portOf: map[string]int{}}
 	for _, relay := range routes.Relays {
 		if relay.Listen < 1 || relay.Listen > 65535 || relay.To < 1 || relay.To > 65535 || relay.Listen == relay.To {
 			return fmt.Errorf("%s: %d to %d isn't a relay; the routes before it stay", r.file, relay.Listen, relay.To)
@@ -114,9 +120,9 @@ func (r *Router) Load() error {
 		case route.Host == "" && route.Internal:
 			return fmt.Errorf("%s: an internal route needs a name; the routes before it stay", r.file)
 		case route.Host == "":
-			t.any = r.to(route.Port)
+			t.any, t.anyPort = r.to(route.Port), route.Port
 		default:
-			t.byHost[route.Host], t.internal[route.Host] = r.to(route.Port), route.Internal
+			t.byHost[route.Host], t.internal[route.Host], t.portOf[route.Host] = r.to(route.Port), route.Internal, route.Port
 		}
 	}
 	r.read = raw
@@ -162,12 +168,13 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		name = host
 	}
 	proxy, ok := t.byHost[name]
+	port := t.portOf[name]
 	switch {
 	case ok && t.internal[name] && !t.inside(req):
 		// Answered as if the name weren't there: outside can't even learn it exists.
 		proxy = nil
 	case !ok:
-		proxy = t.any
+		proxy, port = t.any, t.anyPort
 	}
 	if proxy == nil {
 		// It names no service: the name may not even exist here.
@@ -175,7 +182,16 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	proxy.ServeHTTP(w, req)
+	start := time.Now()
+	answer := &timed{ResponseWriter: w}
+	proxy.ServeHTTP(answer, req)
+	if answer.status == 0 {
+		// The proxy took the connection over (a websocket): the service
+		// answered, and how long the socket stayed open is no latency.
+		r.counts.record(port, start, false, -1)
+		return
+	}
+	r.counts.record(port, start, answer.status >= 500, float64(answer.began.Sub(start).Microseconds())/1000)
 }
 
 // Run serves on listen until ctx ends, taking the routes again every second.
@@ -234,7 +250,26 @@ func (r *Router) serve(ctx context.Context, socket net.Listener, open *relays) e
 		case <-ticker.C:
 			r.reload()
 			open.follow(ctx, r.routes.Load().relays)
+			r.tell(time.Now())
 		}
+	}
+}
+
+// tell writes what the requests did over the last minute, whole, for the
+// agent to read. A failure is logged and tried again next second.
+func (r *Router) tell(now time.Time) {
+	if r.Traffic == "" {
+		return
+	}
+	raw, err := json.Marshal(r.counts.minute(now))
+	if err == nil {
+		err = os.WriteFile(r.Traffic+".next", raw, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(r.Traffic+".next", r.Traffic)
+	}
+	if err != nil {
+		r.log.Warn("traffic", "err", err)
 	}
 }
 

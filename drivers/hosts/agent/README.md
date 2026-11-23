@@ -34,7 +34,7 @@ The program on each host of a hosts target. It syncs with RAS once a second and 
 - With `Agent.Routes` set, every sync writes the router's routes there: each service ordered to run whose container is a way in, by its name (`Container.Host`, or every name when it has none) to the platform's port, internal ones marked so (`Container.Internal`), with the target's edge (`Orders.Edge`). Only when they change, and whole (written beside it as `.next`, then renamed), mode 0644, in a folder of its own made 0755: it holds no secret, and the router runs as a user of its own, who can't enter `/etc/ras`.
 - An order with no version stops the service: `Containers.Remove` for a container, `Runner.Stop` for a unit or a process. It is done once, also by a freshly started agent, which clears a leftover it knows nothing about, and the service is then reported as `stopped`.
 - One switch per service runs at a time. `Run` waits for switches under way before it returns.
-- The last 60 probes of a service are kept. They are what the host reports as its health.
+- The last 60 probes of a service are kept. They are what the host reports as its health, with the requests the router routed to the service's port over the last minute added (`Agent.Traffic`): never instead of the probes, so a service nobody calls yet is still judged. Without the file, probes alone count.
 
 ## Connections
 - Imports: `drivers/hosts`, for `Report`, `Orders`, `Order`, `Status` and `Run`.

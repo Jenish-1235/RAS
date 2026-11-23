@@ -35,6 +35,7 @@ const secretsDir = "/etc/ras/secrets"
 const (
 	versionLabel  = "ras.version"
 	revisionLabel = "ras.revision"
+	slotLabel     = "ras.slot" // which of the service's two slots on the machine it runs in
 )
 
 // Everything handed to docker is checked against these first, so a value
@@ -151,37 +152,12 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 	if err != nil {
 		return err
 	}
-	if !hosts.IsImage(image) {
-		return fmt.Errorf("%q is not an image pinned by its digest", image)
-	}
-	args := []string{"run", "--detach", "--name", name, "--restart", "unless-stopped", "--label", versionLabel + "=" + image}
-	if revision != "" {
-		if !secretName.MatchString(revision) {
-			return fmt.Errorf("%q can't name the way %s runs", revision, service)
-		}
-		args = append(args, "--label", revisionLabel+"="+revision)
-	}
-	for _, p := range how.Publish {
-		if !publish.MatchString(p) {
-			return fmt.Errorf("%s publishes %q, which is not a port mapping like 8080:80", service, p)
-		}
-		args = append(args, "--publish", p)
-	}
-	// The way in is the machine's router on port 80; the container never takes it.
-	settings, done, err := d.surroundings(ctx, service, how)
+	// Everything is checked before the running container is touched.
+	run, done, err := d.command(ctx, name, service, image, revision, how, how.Publish)
 	if err != nil {
 		return err
 	}
 	defer done()
-	names, err := known(service, how)
-	if err != nil {
-		return err
-	}
-	args = append(args, names...)
-	// Whatever follows the image is handed to the program inside it, word
-	// by word and through no shell, so it can't be read as an option here.
-	args = append(append(append(args, settings...), image), how.Command...)
-
 	// Stop gives the service its ten seconds to finish what it is doing.
 	// Neither step fails the switch when there was no container to begin with.
 	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !absent(err) {
@@ -190,8 +166,138 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !absent(err) {
 		return err
 	}
-	_, err = docker(ctx, time.Minute, args...)
+	_, err = docker(ctx, time.Minute, run...)
 	return err
+}
+
+// command is the docker run that starts image as the container name,
+// published as publishes says, with the service's names, settings and
+// secrets; labels are more of its labels. Every value is checked here, so
+// nothing that could be read as an option reaches docker. done cleans up
+// once it has run.
+func (d Docker) command(ctx context.Context, name, service, image, revision string, how hosts.Container, publishes []string, labels ...string) (args []string, done func(), err error) {
+	if !hosts.IsImage(image) {
+		return nil, nil, fmt.Errorf("%q is not an image pinned by its digest", image)
+	}
+	args = []string{"run", "--detach", "--name", name, "--restart", "unless-stopped", "--label", versionLabel + "=" + image}
+	if revision != "" {
+		if !secretName.MatchString(revision) {
+			return nil, nil, fmt.Errorf("%q can't name the way %s runs", revision, service)
+		}
+		args = append(args, "--label", revisionLabel+"="+revision)
+	}
+	for _, label := range labels {
+		args = append(args, "--label", label)
+	}
+	for _, p := range publishes {
+		if !publish.MatchString(p) {
+			return nil, nil, fmt.Errorf("%s publishes %q, which is not a port mapping like 8080:80", service, p)
+		}
+		args = append(args, "--publish", p)
+	}
+	// The way in is the machine's router on port 80; the container never takes it.
+	names, err := known(service, how)
+	if err != nil {
+		return nil, nil, err
+	}
+	settings, done, err := d.surroundings(ctx, service, how)
+	if err != nil {
+		return nil, nil, err
+	}
+	args = append(args, names...)
+	// Whatever follows the image is handed to the program inside it, word
+	// by word and through no shell, so it can't be read as an option here.
+	return append(append(append(args, settings...), image), how.Command...), done, nil
+}
+
+// Slot returns the slot the service's container runs in, and whether it
+// runs in one: a container started before there were slots doesn't.
+func (Docker) Slot(ctx context.Context, service string) (int, bool, error) {
+	name, err := containerName(service)
+	if err != nil {
+		return 0, false, err
+	}
+	out, err := docker(ctx, 30*time.Second, "inspect", "--format", `{{index .Config.Labels "`+slotLabel+`"}}`, name)
+	if err != nil {
+		if absent(err) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	slot, err := strconv.Atoi(strings.TrimSpace(out))
+	return slot, err == nil && (slot == 0 || slot == 1), nil
+}
+
+// StartBeside starts image as <container>.next, in slot, beside whatever
+// runs: its port inside published only on the slot's loopback port, so only
+// the machine's router reaches it. A .next left over from before is removed.
+func (d Docker) StartBeside(ctx context.Context, service, image, revision string, slot int, how hosts.Container) error {
+	name, err := containerName(service)
+	if err != nil {
+		return err
+	}
+	platform, inner, err := platformPort(how)
+	if err != nil {
+		return err
+	}
+	slotted := fmt.Sprintf("127.0.0.1:%d:%d", hosts.SlotPort(platform, slot), inner)
+	run, done, err := d.command(ctx, name+".next", service, image, revision, how, []string{slotted}, slotLabel+"="+strconv.Itoa(slot))
+	if err != nil {
+		return err
+	}
+	defer done()
+	// A switch that stopped the old container but couldn't rename the new
+	// one leaves the service running as .next: that is the live one, so
+	// it is renamed back, never removed.
+	if _, err := docker(ctx, 30*time.Second, "inspect", "--format", "{{.Id}}", name); absent(err) {
+		if _, err := docker(ctx, time.Minute, "rename", name+".next", name); err == nil {
+			return fmt.Errorf("%s was left running as %s.next by a switch that couldn't finish; it is %s again, so try the switch once more", service, name, name)
+		}
+	}
+	if _, err := docker(ctx, time.Minute, "rm", "--force", name+".next"); err != nil && !absent(err) {
+		return err
+	}
+	_, err = docker(ctx, time.Minute, run...)
+	return err
+}
+
+// Settle makes <container>.next the service's container, stopping the one
+// before it with its ten seconds to finish; with keep false it removes the
+// .next and leaves what ran.
+func (Docker) Settle(ctx context.Context, service string, keep bool) error {
+	name, err := containerName(service)
+	if err != nil {
+		return err
+	}
+	if !keep {
+		if _, err := docker(ctx, time.Minute, "rm", "--force", name+".next"); err != nil && !absent(err) {
+			return err
+		}
+		return nil
+	}
+	if _, err := docker(ctx, time.Minute, "stop", name); err != nil && !absent(err) {
+		return err
+	}
+	if _, err := docker(ctx, time.Minute, "rm", "--force", name); err != nil && !absent(err) {
+		return err
+	}
+	_, err = docker(ctx, time.Minute, "rename", name+".next", name)
+	return err
+}
+
+// platformPort reads a container's first published port: the machine's
+// port the platform gave the service, and the port inside.
+func platformPort(how hosts.Container) (platform, inner int, err error) {
+	if len(how.Publish) == 0 {
+		return 0, 0, errors.New("it publishes no port")
+	}
+	outer, in, _ := strings.Cut(how.Publish[0], ":")
+	platform, errOuter := strconv.Atoi(outer)
+	inner, errInner := strconv.Atoi(in)
+	if errOuter != nil || errInner != nil {
+		return 0, 0, fmt.Errorf("%q is not a port mapping like 20000:8080", how.Publish[0])
+	}
+	return platform, inner, nil
 }
 
 // Finish runs the service's job from image to its end, in a container that
@@ -437,7 +543,11 @@ func kept(file string, generate bool) (string, error) {
 
 // absent reports whether docker said there is no such container. Docker
 // writes it "No such" or, from version 29, "no such".
-func absent(err error) bool { return strings.Contains(strings.ToLower(err.Error()), "no such") }
+// absent reports whether docker said there was no such container; never
+// for no error, so it is safe to ask either way.
+func absent(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such")
+}
 
 // plainName is a name RAS gives a service or a job: lower-case letters,
 // digits and dashes.

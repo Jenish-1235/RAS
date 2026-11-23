@@ -61,6 +61,21 @@ type Elsewhere interface {
 	Reach(ctx context.Context, service, address string) string
 }
 
+// Beside is a Containers that can start a new version beside the one that
+// runs, so a switch drops no request: Docker. A cluster doesn't need it; it
+// swaps pods one for one.
+type Beside interface {
+	// Slot returns the slot (0 or 1) the service's container runs in, and
+	// whether it runs in one: a container from before there were slots doesn't.
+	Slot(ctx context.Context, service string) (slot int, slotted bool, err error)
+	// StartBeside starts image beside what runs, in slot, reached only on
+	// the slot's loopback port (hosts.SlotPort).
+	StartBeside(ctx context.Context, service, image, revision string, slot int, how hosts.Container) error
+	// Settle makes what StartBeside started the service's container,
+	// stopping the one before it; with keep false it removes it instead.
+	Settle(ctx context.Context, service string, keep bool) error
+}
+
 // Containers runs the services that ship as images. Docker is the real one.
 type Containers interface {
 	// Running returns the version a service's container was started from, or
@@ -113,7 +128,9 @@ type Agent struct {
 	// Routes, when set, is the file the machine's router takes its routes
 	// from: the agent writes there which hostname leads to which port.
 	Routes string
-	routed []byte // the routes as last written
+	routed []byte         // the routes as last written
+	orders hosts.Orders   // the orders the routes were last written from
+	slots  map[string]int // by service: the slot its container runs in, when it runs in one
 
 	healthOverride string // tests point each pretend host at its own health server
 	wayIn          string // where the router answers on this machine; tests point it elsewhere
@@ -132,7 +149,7 @@ func New(url, token, dir string, port int, runner Runner, log *slog.Logger) *Age
 		url: strings.TrimSuffix(url, "/"), token: token, dir: dir, port: port, runner: runner, log: log,
 		client: &http.Client{Timeout: 10 * time.Minute}, StartTimeout: 30 * time.Second,
 		services: map[string]*service{}, jobs: map[string]hosts.JobStatus{}, restarts: map[string]int{},
-		wayIn: "127.0.0.1:80",
+		wayIn: "127.0.0.1:80", slots: map[string]int{},
 	}
 }
 
@@ -197,19 +214,28 @@ func (a *Agent) route(orders hosts.Orders) error {
 	if a.Routes == "" {
 		return nil
 	}
+	a.orders = orders
 	routes := hosts.Routes{Edge: append([]string{}, orders.Edge...), Routes: []hosts.Route{}}
 	for _, name := range slices.Sorted(maps.Keys(orders.Services)) {
 		order := orders.Services[name]
 		how := order.Run.Container
-		if order.Version == "" || how == nil || !(how.Public || how.Internal) || len(how.Publish) == 0 {
+		if order.Version == "" || how == nil || len(how.Publish) == 0 {
 			continue
 		}
-		outer, _, _ := strings.Cut(how.Publish[0], ":")
-		port, err := strconv.Atoi(outer)
+		platform, _, err := platformPort(*how)
 		if err != nil {
-			return fmt.Errorf("%s publishes %q, which names no port of the machine", name, how.Publish[0])
+			return fmt.Errorf("%s: %w", name, err)
 		}
-		routes.Routes = append(routes.Routes, hosts.Route{Host: how.Host, Port: port, Internal: how.Internal})
+		// A service in a slot is reached through the router on its
+		// platform port too; one from before slots publishes that port itself.
+		port := platform
+		if slot, ok := a.slots[name]; ok {
+			port = hosts.SlotPort(platform, slot)
+			routes.Relays = append(routes.Relays, hosts.Relay{Listen: platform, To: port})
+		}
+		if how.Public || how.Internal {
+			routes.Routes = append(routes.Routes, hosts.Route{Host: how.Host, Port: port, Internal: how.Internal})
+		}
 	}
 	raw, err := json.Marshal(routes)
 	if err != nil || bytes.Equal(raw, a.routed) {
@@ -397,7 +423,11 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	// After the agent itself restarts it remembers nothing, but the container
 	// is usually still running the ordered image. Replacing it would be an
 	// outage nobody asked for.
+	beside, _ := a.Containers.(Beside)
 	if version, way, err := a.Containers.Running(ctx, name); err == nil && version == order.Version && way == order.Revision && a.probe(ctx, name, order.Run).ok {
+		if beside != nil && !a.slotOf(ctx, beside, name) {
+			a.intoSlot(ctx, beside, name, order)
+		}
 		return false, nil
 	}
 	if err := a.Containers.Pull(ctx, order.Version); err != nil {
@@ -407,10 +437,154 @@ func (a *Agent) switchImage(ctx context.Context, name string, order hosts.Order)
 	if at, err := url.Parse(order.Health); err == nil && strings.HasPrefix(at.Scheme, "http") {
 		how.Probe = at.Path
 	}
+	if next, ok := a.besideSlot(ctx, beside, name, how); ok {
+		return true, a.switchBeside(ctx, beside, name, next, order, how)
+	}
+	// Stopped before the new one starts: a gap. A service that kept a
+	// slot and now can't, such as one that gained data, gives its platform
+	// port back to the container first.
+	a.unslot(ctx, name)
 	if err := a.Containers.Replace(ctx, name, order.Version, order.Revision, how); err != nil {
 		return true, fmt.Errorf("start the container: %w", err)
 	}
 	return true, a.answers(ctx, name, order.Run)
+}
+
+// settle is how long the agent waits after writing routes for the router
+// to take them: it reads them every second.
+const settle = 2 * time.Second
+
+// besideSlot returns the slot a switch can start the new version in, while
+// the old one goes on: only with a router to move traffic, for a service
+// that keeps no data (two containers can't share it) and has a port with
+// slots of its own.
+func (a *Agent) besideSlot(ctx context.Context, beside Beside, name string, how hosts.Container) (int, bool) {
+	if beside == nil || a.Routes == "" || how.Data != "" {
+		return 0, false
+	}
+	platform, _, err := platformPort(how)
+	if err != nil || hosts.SlotPort(platform, 1) == 0 {
+		return 0, false
+	}
+	now, slotted, err := beside.Slot(ctx, name)
+	switch {
+	case err != nil:
+		return 0, false
+	case slotted:
+		return 1 - now, true
+	}
+	return 0, true
+}
+
+// switchBeside starts the new version in slot next beside the old one,
+// asks its health on the slot's own port, moves the router to it, asks
+// again the way people reach it, and only then stops the old one. Until
+// that last step going back costs nothing: the routes move back and the
+// new one is removed.
+func (a *Agent) switchBeside(ctx context.Context, beside Beside, name string, next int, order hosts.Order, how hosts.Container) error {
+	if err := beside.StartBeside(ctx, name, order.Version, order.Revision, next, how); err != nil {
+		return fmt.Errorf("start the container: %w", err)
+	}
+	platform, _, _ := platformPort(how)
+	alone := order.Run
+	alone.Health = strings.Replace(alone.Health, fmt.Sprintf(":%d", platform), fmt.Sprintf(":%d", hosts.SlotPort(platform, next)), 1)
+	besideHow := how
+	besideHow.Public, besideHow.Internal = false, false // not reached through the router yet
+	alone.Container = &besideHow
+	if err := a.answers(ctx, name+".next", alone); err != nil {
+		a.discard(ctx, beside, name)
+		return err
+	}
+	a.mu.Lock()
+	before, had := a.slots[name]
+	a.slots[name] = next
+	err := a.route(a.orders)
+	a.mu.Unlock()
+	if err == nil {
+		err = sleep(ctx, settle)
+	}
+	if err == nil {
+		err = a.answers(ctx, name, order.Run)
+	}
+	if err != nil {
+		a.mu.Lock()
+		if had {
+			a.slots[name] = before
+		} else {
+			delete(a.slots, name)
+		}
+		_ = a.route(a.orders) // logged on the next sync if it fails again
+		a.mu.Unlock()
+		_ = sleep(ctx, settle)
+		a.discard(ctx, beside, name)
+		return err
+	}
+	if err := beside.Settle(ctx, name, true); err != nil {
+		return fmt.Errorf("the new version runs and takes the traffic, but the one before couldn't be stopped: %w", err)
+	}
+	return nil
+}
+
+// slotOf learns the slot of a container that runs, after the agent
+// started, and reports whether it runs in one.
+func (a *Agent) slotOf(ctx context.Context, beside Beside, name string) bool {
+	slot, slotted, err := beside.Slot(ctx, name)
+	if err == nil && slotted {
+		a.mu.Lock()
+		a.slots[name] = slot
+		a.mu.Unlock()
+	}
+	return err == nil && slotted
+}
+
+// intoSlot moves a container from before there were slots into one, when
+// the agent starts: the same version, switched beside itself. Moving it
+// hands its platform port from the container to the router, which drops
+// requests for a moment once; done here, that moment falls outside any
+// release, so it can't fail one. When it can't be moved, it runs as it was.
+func (a *Agent) intoSlot(ctx context.Context, beside Beside, name string, order hosts.Order) {
+	how := *order.Container
+	if at, err := url.Parse(order.Health); err == nil && strings.HasPrefix(at.Scheme, "http") {
+		how.Probe = at.Path
+	}
+	next, ok := a.besideSlot(ctx, beside, name, how)
+	if !ok {
+		return
+	}
+	if err := a.switchBeside(ctx, beside, name, next, order, how); err != nil {
+		a.log.Warn("couldn't move into a slot; it runs as it was, and moves at its next release", "service", name, "err", err)
+		return
+	}
+	a.log.Info("moved into a slot", "service", name, "slot", next)
+}
+
+// unslot forgets a service's slot and gives its platform port back.
+func (a *Agent) unslot(ctx context.Context, name string) {
+	a.mu.Lock()
+	_, had := a.slots[name]
+	delete(a.slots, name)
+	if had {
+		_ = a.route(a.orders) // logged on the next sync if it fails again
+	}
+	a.mu.Unlock()
+	if had {
+		_ = sleep(ctx, settle)
+	}
+}
+
+func (a *Agent) discard(ctx context.Context, beside Beside, name string) {
+	if err := beside.Settle(ctx, name, false); err != nil {
+		a.log.Warn("the new version couldn't be removed; the next switch removes it", "service", name, "err", err)
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
 }
 
 // hidden returns what a program printed with each value it was given in

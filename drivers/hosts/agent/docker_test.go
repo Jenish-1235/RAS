@@ -124,3 +124,22 @@ func TestOnlyASecretLongEnoughToBeToldFromTextIsHidden(t *testing.T) {
 		t.Fatalf("hidden = %q, want the token hidden and an ordinary short word left", got)
 	}
 }
+
+func TestTheSlotOfAContainerIsReadWhetherItHasOneOrIsntThere(t *testing.T) {
+	for _, present := range []bool{false, true} { // the fake prints no slot label for a container that is there
+		fakeDocker(t, present)
+		if slot, slotted, err := (Docker{}).Slot(context.Background(), "frontend"); err != nil || slotted || slot != 0 {
+			t.Errorf("present %v: got %d %v %v, want no slot and no error", present, slot, slotted, err)
+		}
+	}
+}
+
+func TestAServiceLeftRunningAsNextIsRenamedBackNeverRemoved(t *testing.T) {
+	calls := fakeDocker(t, false) // the service's own container is gone
+	how := hosts.Container{Publish: []string{"20006:8080"}}
+	err := (Docker{Secrets: t.TempDir()}).StartBeside(context.Background(), "frontend", jobImage, "", 1, how)
+	got := strings.Join(calls(), "\n")
+	if err == nil || !strings.Contains(got, "rename ras-frontend.next ras-frontend") || strings.Contains(got, "rm --force ras-frontend.next") {
+		t.Fatalf("%v, docker was asked:\n%s\nwant the live .next renamed back and not removed", err, got)
+	}
+}

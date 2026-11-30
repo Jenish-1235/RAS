@@ -706,7 +706,9 @@ func (k *Kubernetes) Said(ctx context.Context, service string, how hosts.Contain
 // Finish runs the service's job from image to its end as a Job in the
 // service's namespace, with the service's settings and secrets and no
 // name to be reached by, and fails with what it last printed when it does.
-func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string, how hosts.Container) error {
+// The Job is kept for an hour after it ends, so an agent that starts again
+// reads how it ended.
+func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string, how hosts.Container, again bool) error {
 	if !hosts.IsImage(image) {
 		return fmt.Errorf("%q is not an image pinned by its digest", image)
 	}
@@ -734,9 +736,16 @@ func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string,
 		pod["imagePullSecrets"] = []map[string]string{{"name": registryName}}
 	}
 	path := "/apis/batch/v1/namespaces/" + ns + "/jobs/" + name
-	if err := k.apply(ctx, path, map[string]any{
+	if again {
+		var j object
+		if err := k.do(ctx, http.MethodGet, path, "", nil, &j); missing(err) {
+			return fmt.Errorf("the agent started again while the %s job ran, and its Job is gone, so how it ended can't be told: it may have run, in part or whole", job)
+		} else if err != nil {
+			return err
+		}
+	} else if err := k.apply(ctx, path, map[string]any{
 		"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": name, "labels": map[string]string{"ras.job": service}},
-		"spec": map[string]any{"backoffLimit": 0, "activeDeadlineSeconds": int(jobLimit.Seconds()), "ttlSecondsAfterFinished": 600, "template": map[string]any{"spec": pod}},
+		"spec": map[string]any{"backoffLimit": 0, "activeDeadlineSeconds": int(jobLimit.Seconds()), "ttlSecondsAfterFinished": 3600, "template": map[string]any{"spec": pod}},
 	}); err != nil {
 		return err
 	}

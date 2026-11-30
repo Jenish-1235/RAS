@@ -50,6 +50,10 @@ const (
 	// applyTimeout is how long a target may take to reach a step before the
 	// release pauses for a person.
 	applyTimeout = 15 * time.Minute
+	// jobTimeout is how long a job may take before the release pauses for a
+	// person: longer than a target lets a job run (15 minutes on machines
+	// and clusters) and pull its image.
+	jobTimeout = 20 * time.Minute
 	// judgeEvery is the most often a target's metrics are read during a hold.
 	// Metrics APIs are rate limited, and a limit hit while reading would also
 	// block the call that rolls back.
@@ -108,7 +112,7 @@ type Engine struct {
 	latest   map[string][]gates.Result // in-flight check numbers, by release
 	trouble  map[string]string         // why a release can't move right now, by release
 	failures map[string]int            // forward steps refused in a row, by release
-	applying map[string]time.Time      // when a target began moving to the current step, by release
+	applying map[string]time.Time      // when a target began moving to the current step, or running its job, by release
 	judged   map[string]time.Time      // when a release's metrics were last read
 	trend    map[string][]Reading      // check numbers over time, by release
 	health   map[string]Health         // how each service is doing against its promise

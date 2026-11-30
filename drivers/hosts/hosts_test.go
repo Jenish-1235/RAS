@@ -249,7 +249,7 @@ func TestAJobThatFailsIsRejectedWithWhatItSaid(t *testing.T) {
 	}
 }
 
-func TestAJobGoesToAnotherHostWhenItsHostGoesQuiet(t *testing.T) {
+func TestAJobGoesToAnotherHostWhenItsHostWentQuietBeforeItWasSentIt(t *testing.T) {
 	f, now, work := yard()
 	job := driver.Job{ID: "r-0009/production/0", Name: "migrate", Image: migration}
 	_ = f.Run(context.Background(), work, job)
@@ -264,6 +264,34 @@ func TestAJobGoesToAnotherHostWhenItsHostGoesQuiet(t *testing.T) {
 	f.Sync("a", Report{Jobs: map[string]JobStatus{job.ID: {State: Done}}})
 	if err := f.Run(context.Background(), work, job); !errors.As(err, &pending) {
 		t.Fatalf("err = %v, want only the host the job was given to believed about it", err)
+	}
+}
+
+func TestAJobSentToAHostThatWentQuietIsNeverGivenToAnother(t *testing.T) {
+	f, now, work := yard()
+	job := driver.Job{ID: "r-0010/production/0", Name: "migrate", Image: migration}
+	_ = f.Run(context.Background(), work, job)
+	if first := f.Sync("a", Report{}).Jobs[job.ID]; first.Name != "migrate" || first.Again {
+		t.Fatalf("host a's first order = %+v, want the job, sent for the first time", first)
+	}
+
+	*now = now.Add(time.Hour)
+	if jobs := f.Sync("b", Report{}).Jobs; len(jobs) != 0 {
+		t.Fatalf("host b was given %v while host a may still run the job, want nothing: it would run twice at once", jobs)
+	}
+	var pending *driver.Pending
+	if err := f.Run(context.Background(), work, job); !errors.As(err, &pending) || pending.Detail != "host a went quiet while running it; waiting for it" {
+		t.Fatalf("err = %v, want RAS waiting for host a and saying why", err)
+	}
+
+	// Host a's agent started again: it is told the job was sent before, so
+	// it looks for it instead of starting it, and says how it ended.
+	if again := f.Sync("a", Report{}).Jobs[job.ID]; !again.Again {
+		t.Fatalf("host a's order after it came back = %+v, want it marked as sent before", again)
+	}
+	f.Sync("a", Report{Jobs: map[string]JobStatus{job.ID: {State: Done}}})
+	if err := f.Run(context.Background(), work, job); err != nil {
+		t.Fatalf("err = %v, want the job finished on host a", err)
 	}
 }
 

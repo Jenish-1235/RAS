@@ -231,6 +231,9 @@ type JobOrder struct {
 	// Trial makes it a load test the host drives itself, not an image it
 	// runs: the host asks the service, on its own address, and measures.
 	Trial *TrialOrder `json:"trial,omitempty"`
+	// Again says the host was sent this job before, so it may have started
+	// it: a host that doesn't know it looks for it, and never starts it.
+	Again bool `json:"again,omitempty"`
 }
 
 // TrialOrder is a load test for a host to drive at a service it runs.
@@ -253,6 +256,7 @@ type task struct {
 	order  JobOrder
 	host   string
 	status JobStatus
+	sent   bool      // its host has been sent it, so may be running it
 	ended  time.Time // when its host said it ended
 }
 
@@ -431,7 +435,9 @@ func (f *Fleet) Sync(hostID string, report Report) Orders {
 	orders := Orders{Services: map[string]Order{}, Jobs: map[string]JobOrder{}, Edge: f.Edge}
 	for id, t := range f.tasks {
 		if t.host == hostID && t.status.State != Done && t.status.State != Failed {
-			orders.Jobs[id] = t.order
+			order := t.order
+			order.Again, t.sent = t.sent, true
+			orders.Jobs[id] = order
 		}
 	}
 	for service, split := range f.splits {
@@ -612,14 +618,20 @@ func (f *Fleet) given(id string, order JobOrder, target string) (JobStatus, erro
 	case Failed:
 		return t.status, &driver.Rejected{Detail: fmt.Sprintf("host %s: %s", t.host, t.status.Detail)}
 	}
-	// A host that went quiet may never say how the job ended, so the job goes
-	// to another. That is why a job must be safe to run twice in a row.
-	if online := f.online(); !slices.Contains(online, t.host) {
-		if len(online) == 0 {
-			return JobStatus{}, fmt.Errorf("no host of %s is online to run the %s; start `ras agent` on one", target, order.Name)
-		}
-		t.host, t.status = online[0], JobStatus{}
+	online := f.online()
+	switch {
+	case slices.Contains(online, t.host):
+		return JobStatus{}, &driver.Pending{Detail: fmt.Sprintf("host %s is running it", t.host)}
+	case t.sent:
+		// It may still be running there: given to another host too, a
+		// migration would run twice at once. Its host says how it ended
+		// when it is back.
+		return JobStatus{}, &driver.Pending{Detail: fmt.Sprintf("host %s went quiet while running it; waiting for it", t.host)}
+	case len(online) == 0:
+		return JobStatus{}, fmt.Errorf("no host of %s is online to run the %s; start `ras agent` on one", target, order.Name)
 	}
+	// Its host went quiet before it was sent the job, so never started it.
+	t.host, t.status = online[0], JobStatus{}
 	return JobStatus{}, &driver.Pending{Detail: fmt.Sprintf("host %s is running it", t.host)}
 }
 

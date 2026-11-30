@@ -67,6 +67,32 @@ func TestAJobRunsToItsEndBeforeTheStageMovesAnyTraffic(t *testing.T) {
 	}
 }
 
+func TestAJobThatHasNotEndedAfterTwentyMinutesPausesTheReleaseForAPerson(t *testing.T) {
+	target := &scripted{job: &driver.Pending{Detail: "host a went quiet while running it; waiting for it"}}
+	e := stepped(t, target, migrate, toFull)
+	ctx, now := context.Background(), start
+	if err := e.Adopt(you, engine.Version{Service: "api", Tag: "1.0.0", Ref: "old"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PushVersion(ctx, ci, next, now); err != nil {
+		t.Fatal(err)
+	}
+	e.Tick(ctx, now)
+	e.Tick(ctx, now.Add(19*time.Minute))
+	if status, _ := sentence(t, e, now.Add(19*time.Minute)); status == engine.Paused {
+		t.Fatal("paused before the job had its 20 minutes")
+	}
+	later := now.Add(21 * time.Minute)
+	e.Tick(ctx, later)
+	status, says := sentence(t, e, later)
+	if status != engine.Paused || says != "Paused: the migrate job on production hasn't ended after 20 min 0 s (host a went quiet while running it; waiting for it). Resume to keep waiting, or roll back." {
+		t.Fatalf("%s: %q; want paused, saying what it waits for", status, says)
+	}
+	if len(target.applied) != 0 {
+		t.Fatalf("traffic moved to %+v while the job may still be running", target.applied)
+	}
+}
+
 func TestAJobThatFailsEndsTheReleaseAndTheVersionThereWasNeverTouched(t *testing.T) {
 	target := &scripted{job: &driver.Rejected{Detail: `host a: relation "labs" already exists`}}
 	e := stepped(t, target, migrate, toFull)

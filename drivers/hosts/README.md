@@ -52,5 +52,5 @@ Releases to a group of machines, bare metal or VMs. Each host runs `ras agent`, 
 - `Builds` gives any build to any host of any target.
 - A host that can't go back to a version it is restored to stays `Pending`. Nothing is rejected on the way back, because a rollback has nowhere else to go and retries.
 - A container service can't be drilled yet: a drill reuses a build RAS holds, and RAS doesn't hold an image.
-- If the host running a job goes quiet, the job goes to the next online host, which runs it again. A job must therefore be safe to run twice, one after the other.
+- A job is its host's for good once that host has been sent it, so it never runs on two hosts at once. If the host goes quiet before it was sent it, the job goes to the next online host; after, RAS waits for that host to come back and say how it ended (`Pending`: "went quiet while running it"). Every order after the first says `Again`, so an agent that started again looks for the job and never starts it a second time.
 - Jobs are kept in memory, at most 256 of them. After a restart of RAS a job that was running is ordered again.

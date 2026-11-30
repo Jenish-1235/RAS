@@ -307,6 +307,7 @@ type box struct {
 	way      string // the revision the running container was started with
 	replaced int
 	jobs     []string // the images of the jobs that were run to their end
+	looked   []string // the images of the jobs looked for, as ordered before
 	removed  int
 	restarts int // how often the running container was restarted
 }
@@ -328,10 +329,15 @@ func (b *box) Said(context.Context, string, hosts.Container) (string, error) {
 	return "listening on :8080\n", nil
 }
 
-// Finish runs a job: one whose image name starts with "ok" succeeds.
-func (b *box) Finish(_ context.Context, _, _, _, image string, _ hosts.Container) error {
+// Finish runs a job: one whose image name starts with "ok" succeeds. One
+// ordered before is found, and ended well.
+func (b *box) Finish(_ context.Context, _, _, _, image string, _ hosts.Container, again bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if again {
+		b.looked = append(b.looked, image)
+		return nil
+	}
 	b.jobs = append(b.jobs, image)
 	if !strings.HasPrefix(image, "ok") {
 		return errors.New("exit status 1: relation \"labs\" already exists")
@@ -552,6 +558,31 @@ func TestAnOrderedJobIsRunToItsEndOnceAndTheServiceIsLeftAlone(t *testing.T) {
 	}
 	if b.running != v1 || b.replaced != 1 {
 		t.Fatalf("running %q after %d starts, want the service untouched by the job", b.running, b.replaced)
+	}
+}
+
+func TestAnAgentThatStartsAgainLooksForTheJobItWasSentAndNeverStartsIt(t *testing.T) {
+	s, b := yard(t)
+	job := driver.Job{ID: "r-0009/production/0", Name: "migrate", Image: pinned("ok/migrate-2")}
+	m := s.machines[0]
+	var pending *driver.Pending
+	for range 2 { // the host joins; then it is sent the job
+		if err := m.agent.Step(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.fleet.Run(context.Background(), s.work, job); !errors.As(err, &pending) {
+			t.Fatalf("err = %v, want the job given to the host", err)
+		}
+	}
+	m.agent.moves.Wait() // the job ran; the agent stops before it says so
+
+	m.agent = New(m.agent.url, "a", m.dir, 0, m, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m.agent.Containers = b
+	if err := s.run(job); err != nil {
+		t.Fatalf("err = %v, want how the job it found ended", err)
+	}
+	if len(b.jobs) != 1 || len(b.looked) != 1 {
+		t.Fatalf("started %v and looked for %v, want the migration started once and only looked for after the restart", b.jobs, b.looked)
 	}
 }
 

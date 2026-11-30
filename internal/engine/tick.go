@@ -269,13 +269,24 @@ func (e *Engine) runJob(ctx context.Context, r *Release, st *Stage, i int, now t
 	switch {
 	case err == nil:
 		delete(e.trouble, r.ID)
+		delete(e.applying, r.ID)
 		e.failures[r.ID] = 0
 		summary := fmt.Sprintf("The %s job finished on %s.", name, st.Name)
 		return e.emit(now, evStepPassed, System, r.Service, r.ID, summary, payload{Stage: i}) == nil
 	case errors.As(err, &pending):
 		e.trouble[r.ID] = fmt.Sprintf("Running the %s job on %s: %s.", name, st.Name, pending.Detail)
-		return false
+		if e.applying[r.ID].IsZero() {
+			e.applying[r.ID] = now
+		}
+		if now.Sub(e.applying[r.ID]) < jobTimeout {
+			return false
+		}
+		// Never run elsewhere instead: it may still be running where it is.
+		delete(e.applying, r.ID)
+		cause := fmt.Sprintf("Paused: the %s job on %s hasn't ended after %s (%s). Resume to keep waiting, or roll back.", name, st.Name, took(jobTimeout), pending.Detail)
+		return e.emit(now, evPaused, System, r.Service, r.ID, cause, payload{Cause: cause}) == nil
 	case errors.As(err, &rejected):
+		delete(e.applying, r.ID)
 		cause := fmt.Sprintf("The %s job failed on %s.", name, st.Name)
 		if e.emit(now, evStepFailed, System, r.Service, r.ID, cause+" "+rejected.Detail, payload{Stage: i}) != nil {
 			return false

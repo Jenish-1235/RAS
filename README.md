@@ -29,7 +29,7 @@ RAS reads the repository and shows the `ras.yaml` it would write for each servic
 | --- | --- |
 | **The whole release step** | The pipeline hands RAS a build and holds no credential for the target. RAS uploads it, including the first release of something that doesn't exist yet. |
 | **Progressive rollout** | Traffic moves in steps and holds at each. On Workers a step is a share of requests; on hosts, a share of machines. |
-| **Checks that decide** | The new version's error rate and p95 latency, against a limit or against the version it replaces. A failed check rolls back by itself. With too little traffic to judge, RAS waits rather than pass the step; there is no time limit on that wait yet, and a person who ends it early passes the step on whatever traffic there was. On hosts the numbers are health probes, not user traffic (see what is proven). |
+| **Checks that decide** | The new version's error rate and p95 latency, against a limit or against the version it replaces. A failed check rolls back by itself. With too little traffic to judge, RAS waits rather than pass the step, and 15 minutes after the hold it pauses for a person; one who ends the wait early passes the step on whatever traffic there was, and the ledger says it wasn't judged. On hosts the numbers are health probes, not user traffic (see what is proven). |
 | **SLOs** | A service with an `slo` is measured against it on its last stage. When its error budget is spent, every stage of the next release needs a person. On hosts the budget is read from the last minute of health probes, whatever the window says. |
 | **Drills** | A broken build is released on purpose. If the path catches it, the path is proven. On Workers RAS makes the broken copy itself from the service's `drill.env`, with no pipeline; on hosts a broken build is pushed with `ras version push -drill`; container services can't be drilled yet. |
 | **Rehearsal** | The real engine plays a release on a copy of the ledger with a clock that jumps: how long if healthy, how far if broken. Touches nothing. |
@@ -185,7 +185,7 @@ data: /var/lib/postgresql/data
 
 The services of one repository share a network of their own on each machine, so those names reach the right service and no other repository's.
 
-RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order.
+RAS releases the image by its digest, through the same stages as anything else. Data lives on one machine, so a service that keeps it is refused on a stage with several. A service waits to start on a stage until what it takes addresses from is live there, so a store, a bridge and an app pushed together come up in that order. If nothing is bringing what it needs to that stage after 15 minutes, the release pauses and says what to release first.
 
 With `trial`, RAS itself puts every new version under load on the stages named, once they have moved all their traffic: so many requests a second (20 when left out, for 20 seconds) at the health path, `/` without one, or `path`, from the machine the version runs on. It measures what failed and the 50th, 95th and 99th percentile, and rolls the release back when more than `errors` percent failed (1 when left out; 0 means none may) or the 95th percentile is more than `slower` percent, and more than 5 ms, worse than the last other version that passed there (50 when left out). A version's first trial has nothing to compare with. Every run is recorded, so the screen shows how the service answered the same load release after release.
 
@@ -274,7 +274,7 @@ ras ledger verify /backups/ras-ledger.jsonl   # anywhere, any time
 
 ### Telling your team's chat
 
-RAS tells one channel what happens to releases: one that starts, stands ready and waits for approval, is paused, is rolled back and why, or goes live, and a scheduled job that failed. Make an incoming webhook for the channel (Slack's, or Mattermost's, which takes the same), put its address in an environment variable of the server, and name that variable:
+RAS tells one channel what happens to releases: one that starts, stands ready and waits for approval, is paused, is rolled back and why, or goes live, and a scheduled job that failed. It is also told, once, about a rollback still failing after 15 minutes and a scheduled job that hasn't ended after 20. Make an incoming webhook for the channel (Slack's, or Mattermost's, which takes the same), put its address in an environment variable of the server, and name that variable:
 
 ```json
 "chat": { "kind": "slack", "webhookEnv": "RAS_CHAT_WEBHOOK" }
@@ -339,7 +339,7 @@ Every package has a `README.md`. Three ideas carry most of the weight:
 | Judging on hosts and clusters | On hosts with a router, a release is judged on the requests people send to a service's name, counted by the router per version, added to the agent's health probes; p95 is the worst machine's. A service reached only on its platform port (gRPC, a database) is judged on probes alone, as is one on a cluster. SLOs on hosts read the last minute. |
 | A first release | Nothing runs there yet, so it goes straight to 100% with no canary and nothing to compare with. A retired service's next release is a first release again. On Workers a bad first release can't be taken back. |
 | A step on one machine | A weight is a share of machines, rounded up to at least one, so a 10% step on a one-machine stage is all of it. |
-| Waits | A step without enough traffic, a release waiting for a service not on its stage, and a rollback that keeps failing all wait with no time limit. |
+| Waits | Every wait ends with a person told. Too little traffic to judge, or a service it needs with nothing bringing it, pauses the release after 15 minutes; a job that hasn't ended pauses it after 20. A rollback that keeps failing never stops trying, and is told to the channel after 15 minutes, as is a scheduled job that hasn't ended after 20. Waiting for an approval has no limit: it is a person's to end. |
 | Jobs | Run once, on one host. A host that goes quiet while running one is waited for, never replaced; after 20 minutes the release pauses for a person. A job whose agent started again and can't find it is reported failed, never run again. |
 | Network on machines | Every service is published on its platform port on all addresses. Safe only behind a firewall that lets in just 80 and 443. |
 | Cloudflare numbers | Arrive a minute or two late, so holds on Workers should be minutes. The error count is uncaught exceptions, not 5xx responses a Worker returns on purpose; the p95 check is what catches a slow build. |

@@ -40,6 +40,8 @@ const (
 	evJobStarted      = "job.started"
 	evJobRan          = "job.ran"
 	evJobFailed       = "job.failed"
+	evRollbackStuck   = "release.rollback_stuck"
+	evJobStuck        = "job.stuck"
 	evDenied          = "action.denied"
 )
 

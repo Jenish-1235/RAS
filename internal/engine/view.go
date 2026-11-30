@@ -360,8 +360,9 @@ func (e *Engine) history(release, actor string, limit int, at *time.Time) []ledg
 
 // news is what people are told about as it happens: the moments of a
 // release someone may have to act on, how it ended, and a scheduled job
-// that failed.
-var news = []string{evReleaseStarted, evGateWaiting, evPaused, evRollbackStarted, evRolledBack, evCompleted, evJobFailed}
+// that failed. A rollback that can't get through and a scheduled job that
+// doesn't end are told once each.
+var news = []string{evReleaseStarted, evGateWaiting, evPaused, evRollbackStarted, evRollbackStuck, evRolledBack, evCompleted, evJobFailed, evJobStuck}
 
 // News returns the events recorded after the one numbered after that
 // people are told about, oldest first.

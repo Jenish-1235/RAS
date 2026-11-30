@@ -54,6 +54,11 @@ const (
 	// person: longer than a target lets a job run (15 minutes on machines
 	// and clusters) and pull its image.
 	jobTimeout = 20 * time.Minute
+	// waitTimeout is how long a release waits for something that may never
+	// come before a person is told: traffic enough to judge a step once its
+	// hold is over, a service it needs with nothing on its way, a rollback
+	// that can't reach its target.
+	waitTimeout = 15 * time.Minute
 	// judgeEvery is the most often a target's metrics are read during a hold.
 	// Metrics APIs are rate limited, and a limit hit while reading would also
 	// block the call that rolls back.
@@ -113,6 +118,7 @@ type Engine struct {
 	trouble  map[string]string         // why a release can't move right now, by release
 	failures map[string]int            // forward steps refused in a row, by release
 	applying map[string]time.Time      // when a target began moving to the current step, or running its job, by release
+	waits    map[string]time.Time      // when a wait began, by what waits (waitKey); one ending with people told stays, marked told
 	judged   map[string]time.Time      // when a release's metrics were last read
 	trend    map[string][]Reading      // check numbers over time, by release
 	health   map[string]Health         // how each service is doing against its promise
@@ -128,6 +134,7 @@ func New(cfg Config) (*Engine, error) {
 		trouble:  map[string]string{},
 		failures: map[string]int{},
 		applying: map[string]time.Time{},
+		waits:    map[string]time.Time{},
 		judged:   map[string]time.Time{},
 		trend:    map[string][]Reading{},
 		health:   map[string]Health{},
@@ -322,6 +329,7 @@ func (e *Engine) Resume(actor policy.Actor, id, reason string, now time.Time) er
 	}
 	e.failures[id] = 0
 	delete(e.applying, id) // a target that was still getting there is given its full time again
+	e.forgetWaits(id)
 	return e.emit(now, evResumed, actor.ID, r.Service, id, sentence(fmt.Sprintf("Resumed by %s", actor.Name), reason), payload{})
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,7 @@ func (e *Engine) forget() {
 		delete(e.failures, r.ID)
 		delete(e.trouble, r.ID)
 		delete(e.applying, r.ID)
+		e.forgetWaits(r.ID)
 		delete(e.latest, r.ID)
 		if ended++; ended > keptTrends {
 			delete(e.trend, r.ID)
@@ -115,7 +117,15 @@ func (e *Engine) schedule(ctx context.Context, now time.Time) {
 					ended.Said = rejected.Detail
 					summary := fmt.Sprintf("The %s job of %s failed on %s. %s", job.Name, name, st.Name, rejected.Detail)
 					_ = e.emit(now, evJobFailed, System, name, "", summary, ended)
+				default:
+					// Never ended as failed: it may still be running, and
+					// the next run would start beside it.
+					key := waitKey(name, job.Name, st.Name, strconv.FormatInt(slot, 10))
+					summary := fmt.Sprintf("The %s job of %s on %s hasn't ended after %s (%v). The next run starts once it does.", job.Name, name, st.Name, took(jobTimeout), err)
+					e.tell(key, jobTimeout, now, evJobStuck, name, "", summary, ended)
+					continue
 				}
+				e.forgetWaits(waitKey(name, job.Name, st.Name, strconv.FormatInt(slot, 10)))
 			}
 		}
 	}
@@ -131,7 +141,10 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 
 	if st.Status == StagePending {
-		if e.reverting(r.Service) || e.awaits(e.state, r, st.Target) != "" || soakLeft(r, i, now) > 0 {
+		if needed := e.awaits(e.state, r, st.Target); needed != "" {
+			return e.missing(r, st, i, needed, now)
+		}
+		if e.reverting(r.Service) || soakLeft(r, i, now) > 0 {
 			return false
 		}
 		if st.Approval && st.ApprovedBy == "" {
@@ -202,7 +215,8 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 		return false
 	}
 	e.judged[r.ID] = now
-	results, baseline, enough := e.judge(ctx, r, st, min(elapsed, step.hold()))
+	results, baseline, seen, need := e.judge(ctx, r, st, min(elapsed, step.hold()))
+	enough := seen >= need
 	e.latest[r.ID] = results
 	if len(results) > 0 {
 		e.trend[r.ID] = append(e.trend[r.ID], Reading{At: now, Stage: i, Weight: step.Weight, Results: results})
@@ -224,11 +238,21 @@ func (e *Engine) progress(ctx context.Context, r *Release, now time.Time) bool {
 		return false
 	}
 	if !enough && !st.HoldSkipped {
-		return false // not enough traffic to trust the numbers; keep holding
+		// Not enough traffic to trust the numbers; keep holding, a while.
+		key := waitKey(r.ID, strconv.Itoa(i), strconv.Itoa(st.Step), "traffic")
+		if e.waited(key, now) < waitTimeout {
+			return false
+		}
+		e.forgetWaits(key)
+		cause := fmt.Sprintf("Paused: at %d%% on %s, %s after its hold ended, only %d of the %d requests needed to judge it have come in. Resume to keep waiting, skip the wait to pass on what was seen, or roll back.", step.Weight, st.Name, took(waitTimeout), seen, need)
+		return e.emit(now, evPaused, System, r.Service, r.ID, cause, payload{Cause: cause}) == nil
 	}
 	summary := fmt.Sprintf("%s held healthy at %d%% on %s.", r.Version.Tag, step.Weight, st.Name)
 	if st.Step == len(st.Steps)-1 {
 		summary = fmt.Sprintf("%s is done: %s serves all traffic there.", capitalize(st.Name), r.Version.Tag)
+	}
+	if !enough {
+		summary = fmt.Sprintf("%s passed %d%% on %s unjudged: a person skipped the wait with %d of the %d requests needed.", r.Version.Tag, step.Weight, st.Name, seen, need)
 	}
 	return e.emit(now, evStepPassed, System, r.Service, r.ID, summary, payload{Stage: i, Checks: results, Baseline: baseline}) == nil
 }
@@ -403,8 +427,11 @@ func (e *Engine) revert(ctx context.Context, r *Release, now time.Time) bool {
 		default:
 			// A rollback never gives up: it retries on every tick.
 			e.trouble[r.ID] = goingBack(r, st, err)
+			summary := fmt.Sprintf("Rolling %s back hasn't got through for %s (%v). RAS keeps trying.", st.Name, took(waitTimeout), err)
+			e.tell(waitKey(r.ID, strconv.Itoa(i), "rollback"), waitTimeout, now, evRollbackStuck, r.Service, r.ID, summary, payload{Stage: i})
 			return false
 		}
+		e.forgetWaits(waitKey(r.ID, strconv.Itoa(i), "rollback"))
 		delete(e.trouble, r.ID)
 		return e.emit(now, evStageReverted, System, r.Service, r.ID, summary, payload{Stage: i, Stopped: stopped}) == nil
 	}
@@ -464,18 +491,91 @@ func (e *Engine) stumble(r *Release, what string, err error, now time.Time) bool
 	return e.emit(now, evPaused, System, r.Service, r.ID, cause, payload{Cause: cause}) == nil
 }
 
+// missing holds a stage until a service its version needs is live there,
+// and pauses the release when nothing is bringing it: a service started
+// before what it depends on would only fail, and one that never comes would
+// hold the release for good. Nothing on its way is given a while, since the
+// pipelines of one push hand their versions over one after the other.
+func (e *Engine) missing(r *Release, st *Stage, i int, needed string, now time.Time) bool {
+	key := waitKey(r.ID, strconv.Itoa(i), "needs")
+	if e.onItsWay(needed, st.Target) {
+		e.forgetWaits(key)
+		return false
+	}
+	if e.waited(key, now) < waitTimeout {
+		return false
+	}
+	e.forgetWaits(key)
+	cause := fmt.Sprintf("Paused: %s has no %s, and no release of %s is on its way there. Release %s first, then resume.", st.Name, needed, needed, needed)
+	return e.emit(now, evPaused, System, r.Service, r.ID, cause, payload{Cause: cause}) == nil
+}
+
+// onItsWay reports whether a release of service that hasn't given up still
+// has target ahead of it. One that is paused is on its way: a person has
+// been told it needs them.
+func (e *Engine) onItsWay(service, target string) bool {
+	for _, r := range e.state.releases {
+		if r.Service != service || (r.Status != Progressing && r.Status != Paused) {
+			continue
+		}
+		for _, st := range r.Stages {
+			if st.Target == target && (st.Status == StagePending || st.Status == StageProgressing) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// waitKey names one wait: its release or scheduled job, then what it waits for.
+func waitKey(parts ...string) string {
+	return strings.Join(parts, "/")
+}
+
+// waited returns how long the wait named key has gone on, starting it now
+// if it hadn't begun. A wait starts again when RAS does: never shorter.
+func (e *Engine) waited(key string, now time.Time) time.Duration {
+	since, begun := e.waits[key]
+	if !begun {
+		e.waits[key] = now
+		return 0
+	}
+	return now.Sub(since)
+}
+
+// tell records an event that people are told about, once, when the wait
+// named key has gone on for after.
+func (e *Engine) tell(key string, after time.Duration, now time.Time, kind, service, release, summary string, p payload) {
+	if _, told := e.waits[key+" told"]; told || e.waited(key, now) < after {
+		return
+	}
+	if e.emit(now, kind, System, service, release, summary, p) == nil {
+		e.waits[key+" told"] = now
+	}
+}
+
+// forgetWaits ends the wait named key and every wait under it: a release's
+// ID ends all of the release's.
+func (e *Engine) forgetWaits(key string) {
+	for k := range e.waits {
+		if k == key || k == key+" told" || strings.HasPrefix(k, key+"/") {
+			delete(e.waits, k)
+		}
+	}
+}
+
 // judge reads the new version's numbers and compares them with the old
-// version's. enough is false when there isn't the traffic to trust them.
-func (e *Engine) judge(ctx context.Context, r *Release, st *Stage, window time.Duration) (results []gates.Result, baseline *driver.Sample, enough bool) {
+// version's. There is the traffic to trust them once seen reaches need.
+func (e *Engine) judge(ctx context.Context, r *Release, st *Stage, window time.Duration) (results []gates.Result, baseline *driver.Sample, seen, need int64) {
 	if len(st.Checks) == 0 {
-		return nil, nil, true
+		return nil, nil, 0, 0
 	}
 	meter := e.cfg.Meters[st.Target]
 	workload := driver.Workload{Target: st.Target, Service: r.Service}
 	candidate, err := meter.Sample(ctx, workload, e.ref(r.Service, r.Version.Tag, st.Target), window)
 	if err != nil {
 		e.trouble[r.ID] = fmt.Sprintf("Can't read metrics from %s: %v.", st.Target, err)
-		return nil, nil, false
+		return nil, nil, 0, 1
 	}
 	delete(e.trouble, r.ID)
 	// At 100% the old version serves nothing, so compare with its last numbers.
@@ -485,11 +585,11 @@ func (e *Engine) judge(ctx context.Context, r *Release, st *Stage, window time.D
 			baseline = &stable
 		}
 	}
-	need := st.MinRequests
+	need = st.MinRequests
 	if need == 0 {
 		need = defaultRequests
 	}
-	return gates.Evaluate(st.Checks, candidate, baseline), baseline, candidate.Requests >= need
+	return gates.Evaluate(st.Checks, candidate, baseline), baseline, candidate.Requests, need
 }
 
 // split is the traffic a stage should serve at weight. A first deploy has no

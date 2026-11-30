@@ -10,27 +10,27 @@ import (
 	"time"
 )
 
-// relay joins every connection to one port of the machine to the port of
-// the slot that runs the service now, byte for byte, whatever it speaks.
+// relay joins every connection to one address of the machine to the port
+// of the slot that runs the service now, byte for byte, whatever it speaks.
 // Moving it to another slot changes where new connections go; the ones
 // already joined run to their end on the old one.
 type relay struct {
-	listen int
+	listen string // host and port
 	to     atomic.Int64
 	log    *slog.Logger
 	stop   context.CancelFunc
 	done   chan struct{}
 }
 
-// relays keeps one relay per platform port the routes name, starting the
-// new ones and stopping the ones that are gone. Only serve's goroutine uses it.
+// relays keeps one relay per address the routes name, starting the new
+// ones and stopping the ones that are gone. Only serve's goroutine uses it.
 type relays struct {
 	log  *slog.Logger
-	open map[int]*relay
+	open map[string]*relay
 }
 
-// follow makes the open relays what want says: listen port to slot port.
-func (rs *relays) follow(ctx context.Context, want map[int]int) {
+// follow makes the open relays what want says: listen address to slot port.
+func (rs *relays) follow(ctx context.Context, want map[string]int) {
 	for listen, r := range rs.open {
 		if _, kept := want[listen]; !kept {
 			r.stop()
@@ -65,7 +65,7 @@ func (rs *relays) close() {
 // does until its next release, it waits for it.
 func (r *relay) run(ctx context.Context) {
 	defer close(r.done)
-	address := fmt.Sprintf(":%d", r.listen)
+	address := r.listen
 	socket, err := net.Listen("tcp", address)
 	for tries := 0; err != nil; tries++ {
 		if tries%60 == 0 {

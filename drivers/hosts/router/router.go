@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -43,7 +44,7 @@ type table struct { // one set of routes
 	byHost   map[string]*httputil.ReverseProxy
 	internal map[string]bool // the names that answer only from inside
 	edge     []netip.Prefix  // where the public way in comes from
-	relays   map[int]int     // platform port to the port of the slot that runs it
+	relays   map[string]int  // where a platform port is listened on (loopback, the gateway) to the port of the slot that runs it
 	portOf   map[string]int  // by name: the port its requests go to, for counting them
 	anyPort  int
 	any      *httputil.ReverseProxy // the route with no hostname, which takes every request
@@ -99,12 +100,22 @@ func (r *Router) Load() error {
 	if err := json.Unmarshal(raw, &routes); err != nil {
 		return fmt.Errorf("%s: %w; the routes before it stay", r.file, err)
 	}
-	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}, relays: map[int]int{}, portOf: map[string]int{}}
+	t := &table{byHost: map[string]*httputil.ReverseProxy{}, internal: map[string]bool{}, relays: map[string]int{}, portOf: map[string]int{}}
+	at := []string{"127.0.0.1"}
+	if routes.Gateway != "" {
+		gateway, err := netip.ParseAddr(routes.Gateway)
+		if err != nil || gateway.IsUnspecified() {
+			return fmt.Errorf("%s: the gateway %q isn't one address of the machine; the routes before it stay", r.file, routes.Gateway)
+		}
+		at = append(at, gateway.String())
+	}
 	for _, relay := range routes.Relays {
 		if relay.Listen < 1 || relay.Listen > 65535 || relay.To < 1 || relay.To > 65535 || relay.Listen == relay.To {
 			return fmt.Errorf("%s: %d to %d isn't a relay; the routes before it stay", r.file, relay.Listen, relay.To)
 		}
-		t.relays[relay.Listen] = relay.To
+		for _, address := range at {
+			t.relays[net.JoinHostPort(address, strconv.Itoa(relay.Listen))] = relay.To
+		}
 	}
 	for _, edge := range routes.Edge {
 		prefix, err := netip.ParsePrefix(edge)
@@ -201,7 +212,7 @@ func (r *Router) Run(ctx context.Context, listen string) error {
 	r.reload()
 	// The relays don't wait for port 80: a service in a slot is reached on
 	// its platform port whether or not something else holds port 80.
-	open := &relays{log: r.log, open: map[int]*relay{}}
+	open := &relays{log: r.log, open: map[string]*relay{}}
 	defer open.close()
 	open.follow(ctx, r.routes.Load().relays)
 	ticker := time.NewTicker(time.Second)

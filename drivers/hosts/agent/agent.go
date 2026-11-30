@@ -116,6 +116,13 @@ type service struct {
 }
 
 // Agent keeps one host in step with RAS. It is safe for concurrent use.
+// Bridge is a Containers whose containers reach the machine at an address
+// of their own: Docker, through host-gateway. A service's platform port is
+// listened on there and on loopback, and nowhere else.
+type Bridge interface {
+	Gateway(ctx context.Context) (string, error)
+}
+
 type Agent struct {
 	url, token, dir string
 	port            int
@@ -138,6 +145,8 @@ type Agent struct {
 	// added to its probes.
 	Traffic string
 	slots   map[string]int // by service: the slot its container runs in, when it runs in one
+	gateway string         // where containers reach this machine, once found
+	lost    bool           // that the gateway couldn't be found has been logged
 
 	healthOverride string // tests point each pretend host at its own health server
 	wayIn          string // where the router answers on this machine; tests point it elsewhere
@@ -184,6 +193,7 @@ func (a *Agent) Step(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	a.findGateway(ctx)
 	a.mu.Lock()
 	for name, order := range orders.Services {
 		a.follow(ctx, name, order)
@@ -222,7 +232,7 @@ func (a *Agent) route(orders hosts.Orders) error {
 		return nil
 	}
 	a.orders, a.ports = orders, map[string]int{}
-	routes := hosts.Routes{Edge: append([]string{}, orders.Edge...), Routes: []hosts.Route{}}
+	routes := hosts.Routes{Edge: append([]string{}, orders.Edge...), Routes: []hosts.Route{}, Gateway: a.gateway}
 	for _, name := range slices.Sorted(maps.Keys(orders.Services)) {
 		order := orders.Services[name]
 		how := order.Run.Container
@@ -261,6 +271,30 @@ func (a *Agent) route(orders hosts.Orders) error {
 	}
 	a.routed = raw
 	return nil
+}
+
+// findGateway asks once where containers reach this machine, until it is
+// found. Until then relays listen on loopback only: other repositories'
+// containers can't reach a service yet, but nothing outside can either.
+func (a *Agent) findGateway(ctx context.Context) {
+	bridge, bridged := a.Containers.(Bridge)
+	a.mu.Lock()
+	found := a.gateway != ""
+	a.mu.Unlock()
+	if found || !bridged || a.Routes == "" {
+		return
+	}
+	gateway, err := bridge.Gateway(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err != nil {
+		if !a.lost {
+			a.log.Warn("where containers reach this machine can't be found, so services' ports answer on loopback only until it is", "err", err)
+		}
+		a.lost = true
+		return
+	}
+	a.gateway = gateway
 }
 
 // follow starts whatever one service's order calls for: a switch to another

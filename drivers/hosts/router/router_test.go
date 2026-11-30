@@ -131,7 +131,7 @@ func TestTheFirstRequestOnThePortIsRoutedByTheLatestRoutes(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go func() { _ = r.serve(ctx, socket, &relays{log: r.log, open: map[int]*relay{}}) }()
+	go func() { _ = r.serve(ctx, socket, &relays{log: r.log, open: map[string]*relay{}}) }()
 	res, err := http.Get("http://" + socket.Addr().String() + "/")
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +139,27 @@ func TestTheFirstRequestOnThePortIsRoutedByTheLatestRoutes(t *testing.T) {
 	defer res.Body.Close()
 	if body, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusOK || !strings.HasPrefix(string(body), "front") {
 		t.Fatalf("the first request got %d %q, want the route the agent wrote while the router waited", res.StatusCode, body)
+	}
+}
+
+func TestARelayListensOnTheMachinesOwnAddressesNeverOnEveryOne(t *testing.T) {
+	r, file := routed(t, "")
+	if err := os.WriteFile(file, []byte(`{"edge":[],"routes":[],"relays":[{"listen":20003,"to":30006}],"gateway":"172.17.0.1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.routes.Load().relays; len(got) != 2 || got["127.0.0.1:20003"] != 30006 || got["172.17.0.1:20003"] != 30006 {
+		t.Fatalf("relays on %v, want the port on loopback, for the agent, and on the gateway, for other repositories' containers", got)
+	}
+	if err := os.WriteFile(file, []byte(`{"edge":[],"routes":[],"relays":[{"listen":20003,"to":30006}],"gateway":"0.0.0.0"}`), 0o644); err == nil {
+		if err := r.Load(); err == nil || !strings.Contains(err.Error(), "isn't one address of the machine") {
+			t.Fatalf("got %v, want a gateway of every address refused", err)
+		}
+	}
+	if got := r.routes.Load().relays; got["172.17.0.1:20003"] != 30006 {
+		t.Fatalf("relays on %v after a refused file, want the routes before it kept", got)
 	}
 }
 

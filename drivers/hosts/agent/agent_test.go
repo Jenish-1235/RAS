@@ -923,6 +923,44 @@ func TestTheRoutesLeadToTheServiceThatIsTheWayIn(t *testing.T) {
 	}
 }
 
+// bridged is a box whose containers reach the machine at a gateway, as
+// Docker's do, once it can be found.
+type bridged struct {
+	*box
+	gateway string
+}
+
+func (b bridged) Gateway(context.Context) (string, error) {
+	if b.gateway == "" {
+		return "", errors.New("no bridge network")
+	}
+	return b.gateway, nil
+}
+
+func TestTheRoutesSayWhereContainersReachTheMachineOnceItIsFound(t *testing.T) {
+	a := New("https://ras.example.com", "token", t.TempDir(), 0, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a.Routes = filepath.Join(t.TempDir(), "routes.json")
+	orders := hosts.Orders{Services: map[string]hosts.Order{}}
+	ctx := context.Background()
+
+	a.Containers = bridged{box: &box{}}
+	a.findGateway(ctx)
+	if err := a.route(orders); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(a.Routes); string(raw) != `{"edge":[],"routes":[]}` {
+		t.Fatalf("routes %s, want no gateway while it can't be found: relays on loopback alone", raw)
+	}
+	a.Containers = bridged{box: &box{}, gateway: "172.17.0.1"}
+	a.findGateway(ctx)
+	if err := a.route(orders); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(a.Routes); string(raw) != `{"edge":[],"routes":[],"gateway":"172.17.0.1"}` {
+		t.Fatalf("routes %s, want the gateway, once found, for the relays to listen on too", raw)
+	}
+}
+
 func TestAPublicServiceIsHealthyOnlyWhenTheRouterReachesIt(t *testing.T) {
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
 	defer service.Close()

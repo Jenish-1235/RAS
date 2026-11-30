@@ -23,7 +23,7 @@ func fakeDocker(t *testing.T, present bool) (calls func() []string) {
 	}
 	// A program that fails to connect prints the address it was given.
 	leak := `echo "panic: dial postgres://shop:s3cret-value@db/shop: connection refused"`
-	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1\" in\n  inspect) " + inspect + ";;\n  wait) echo 0;;\n  logs) " + leak + ";;\n  run) if [ -n \"$FAIL_JOB\" ]; then " + leak + "; exit 1; fi;;\nesac\n"
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1\" in\n  inspect) " + inspect + ";;\n  wait) echo 0;;\n  network) if [ \"$3\" = bridge ] && [ -z \"$NO_GATEWAY\" ]; then echo \"172.17.0.1 \"; fi;;\n  logs) " + leak + ";;\n  run) if [ -n \"$FAIL_JOB\" ]; then " + leak + "; exit 1; fi;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +108,20 @@ func TestThePublicServiceLeavesPort80ToTheRouter(t *testing.T) {
 	if err := (Docker{Secrets: t.TempDir()}).Replace(context.Background(), "frontend", jobImage, "", how); err != nil {
 		t.Fatal(err)
 	}
-	if run := calls()[len(calls())-1]; !strings.Contains(run, "--publish 20006:8080 ") || strings.Contains(run, "--publish 80:") {
-		t.Fatalf("docker ran %q, want the platform's port only: the router owns port 80", run)
+	if run := calls()[len(calls())-1]; !strings.Contains(run, "--publish 127.0.0.1:20006:8080 --publish 172.17.0.1:20006:8080 ") || strings.Contains(run, "--publish 80:") {
+		t.Fatalf("docker ran %q, want the platform's port only, on the machine's own addresses: the router owns port 80", run)
+	}
+}
+
+func TestAPortIsNeverPublishedOnEveryAddressEvenWithoutTheGateway(t *testing.T) {
+	calls := fakeDocker(t, false)
+	t.Setenv("NO_GATEWAY", "1")
+	how := hosts.Container{Publish: []string{"20013:5432"}}
+	if err := (Docker{Secrets: t.TempDir()}).Replace(context.Background(), "cart-db", jobImage, "", how); err != nil {
+		t.Fatal(err)
+	}
+	if run := calls()[len(calls())-1]; !strings.Contains(run, " --publish 127.0.0.1:20013:5432 ") || strings.Count(run, "--publish") != 1 {
+		t.Fatalf("docker ran %q, want the store's port on loopback alone until the gateway is found", run)
 	}
 }
 

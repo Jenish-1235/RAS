@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -160,7 +161,7 @@ func (d Docker) Replace(ctx context.Context, service, image, revision string, ho
 		return err
 	}
 	// Everything is checked before the running container is touched.
-	run, done, err := d.command(ctx, name, service, image, revision, how, how.Publish)
+	run, done, err := d.command(ctx, name, service, image, revision, how, d.bound(ctx, how.Publish))
 	if err != nil {
 		return err
 	}
@@ -233,6 +234,42 @@ func (Docker) Slot(ctx context.Context, service string) (int, bool, error) {
 	}
 	slot, err := strconv.Atoi(strings.TrimSpace(out))
 	return slot, err == nil && (slot == 0 || slot == 1), nil
+}
+
+// Gateway returns where the machine's containers reach it: the gateway of
+// Docker's default bridge network, which host-gateway names.
+func (Docker) Gateway(ctx context.Context) (string, error) {
+	out, err := docker(ctx, 30*time.Second, "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}} {{end}}")
+	if err != nil {
+		return "", err
+	}
+	for _, field := range strings.Fields(out) {
+		if gateway, err := netip.ParseAddr(field); err == nil && gateway.Is4() && !gateway.IsUnspecified() {
+			return gateway.String(), nil
+		}
+	}
+	return "", fmt.Errorf("Docker's bridge network names no IPv4 gateway (%q)", strings.TrimSpace(out))
+}
+
+// bound publishes each port on the machine's own addresses only: loopback,
+// where the agent asks its health, and the gateway, where other
+// repositories' containers reach it. Never on every address, which would
+// put a store on the internet; without the gateway, on loopback alone. A
+// port that already names its address is left as it says.
+func (d Docker) bound(ctx context.Context, publishes []string) []string {
+	gateway, err := d.Gateway(ctx)
+	var out []string
+	for _, p := range publishes {
+		if strings.Count(p, ":") != 1 {
+			out = append(out, p)
+			continue
+		}
+		out = append(out, "127.0.0.1:"+p)
+		if err == nil {
+			out = append(out, gateway+":"+p)
+		}
+	}
+	return out
 }
 
 // StartBeside starts image as <container>.next, in slot, beside whatever

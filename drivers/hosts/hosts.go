@@ -152,6 +152,11 @@ type Routes struct {
 	// Relays join each service's platform port to the port of the slot
 	// that runs it now, so a switch moves the service without a gap.
 	Relays []Relay `json:"relays,omitempty"`
+	// Gateway is where the machine's containers reach it (Docker's bridge
+	// gateway, which host-gateway names). A relay listens there and on
+	// loopback, never on every address: a service's port is the machine's
+	// own, not the internet's.
+	Gateway string `json:"gateway,omitempty"`
 }
 
 // Relay joins connections to one port of the machine to another, byte for

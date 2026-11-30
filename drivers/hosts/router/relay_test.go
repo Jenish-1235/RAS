@@ -75,17 +75,18 @@ func say(t *testing.T, conn net.Conn, in *bufio.Reader, line string) string {
 func TestAMoveSendsNewConnectionsToTheNewSlotAndLetsOpenOnesFinish(t *testing.T) {
 	old, next, platform := echo(t, "old"), echo(t, "next"), freePort(t)
 	ctx := t.Context()
-	open := &relays{log: slog.New(slog.NewTextHandler(io.Discard, nil)), open: map[int]*relay{}}
+	open := &relays{log: slog.New(slog.NewTextHandler(io.Discard, nil)), open: map[string]*relay{}}
+	at := fmt.Sprintf("127.0.0.1:%d", platform)
 	defer open.close()
 
-	open.follow(ctx, map[int]int{platform: old})
+	open.follow(ctx, map[string]int{at: old})
 	before, beforeIn := dial(t, platform)
 	defer before.Close()
 	if got := say(t, before, beforeIn, "ping"); got != "old ping" {
 		t.Fatalf("got %q through the relay", got)
 	}
 
-	open.follow(ctx, map[int]int{platform: next})
+	open.follow(ctx, map[string]int{at: next})
 	after, afterIn := dial(t, platform)
 	defer after.Close()
 	if got := say(t, after, afterIn, "ping"); got != "next ping" {
@@ -95,7 +96,7 @@ func TestAMoveSendsNewConnectionsToTheNewSlotAndLetsOpenOnesFinish(t *testing.T)
 		t.Fatalf("the connection open before the move got %q, want it to finish on the old slot", got)
 	}
 
-	open.follow(ctx, map[int]int{})
+	open.follow(ctx, map[string]int{})
 	if l, err := net.Listen("tcp", fmt.Sprintf(":%d", platform)); err != nil {
 		t.Fatalf("a relay no longer wanted still holds its port: %v", err)
 	} else {

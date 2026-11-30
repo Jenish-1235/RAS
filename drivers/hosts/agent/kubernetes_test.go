@@ -343,8 +343,8 @@ func TestOnAClusterARunOrderedBeforeThatIsGoneIsNeverStartedAgain(t *testing.T) 
 		switch {
 		case strings.Contains(r.URL.Path, "/jobs/") && r.Method == http.MethodGet:
 			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
-		case strings.Contains(r.URL.Path, "/jobs/"):
-			stated = append(stated, r.URL.Path)
+		case r.Method != http.MethodGet:
+			stated = append(stated, r.URL.Path) // its namespace and policy too: only looking changes nothing
 		default:
 			_, _ = io.WriteString(w, `{"items":[]}`)
 		}

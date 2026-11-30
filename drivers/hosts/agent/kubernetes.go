@@ -706,38 +706,33 @@ func (k *Kubernetes) Said(ctx context.Context, service string, how hosts.Contain
 // Finish runs the service's job from image to its end as a Job in the
 // service's namespace, with the service's settings and secrets and no
 // name to be reached by, and fails with what it last printed when it does.
-func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string, how hosts.Container) error {
+// The Job is kept for an hour after it ends, so an agent that starts again
+// reads how it ended.
+func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string, how hosts.Container, again bool) error {
 	if !hosts.IsImage(image) {
 		return fmt.Errorf("%q is not an image pinned by its digest", image)
-	}
-	ns, err := k.surroundings(ctx, service, how)
-	if err != nil {
-		return err
-	}
-	env, err := k.environment(ctx, service, ns, how)
-	if err != nil {
-		return err
 	}
 	// The Job is named after the run RAS ordered, so the same run ordered
 	// again, after the agent started again, finds it instead of starting a
 	// second copy beside it.
 	run := sha256.Sum256([]byte(id))
 	name := fmt.Sprintf("%.24s-%.24s-%s", service, job, hex.EncodeToString(run[:4]))
-	pod := map[string]any{"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
-		"initContainers": []any{map[string]any{"name": "settle", "image": settleImage, "command": []string{"sleep", settleSeconds}, "securityContext": locked, "resources": asked}},
-		"containers":     []any{map[string]any{"name": "job", "image": image, "env": env, "securityContext": locked, "resources": asked}}}
-	// A job that is the service's own image, run another way, says how.
-	if len(how.Command) > 0 {
-		pod["containers"].([]any)[0].(map[string]any)["args"] = how.Command
-	}
-	if k.registry(ctx, ns) {
-		pod["imagePullSecrets"] = []map[string]string{{"name": registryName}}
-	}
+	ns := how.Network
 	path := "/apis/batch/v1/namespaces/" + ns + "/jobs/" + name
-	if err := k.apply(ctx, path, map[string]any{
-		"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": name, "labels": map[string]string{"ras.job": service}},
-		"spec": map[string]any{"backoffLimit": 0, "activeDeadlineSeconds": int(jobLimit.Seconds()), "ttlSecondsAfterFinished": 600, "template": map[string]any{"spec": pod}},
-	}); err != nil {
+	if again {
+		// Only looked for: setting up its namespace again could fail, and
+		// report as failed a run that may be going well.
+		if !namespace.MatchString(ns) {
+			return fmt.Errorf("%s belongs to %q, which can't be a namespace's name", service, ns)
+		}
+		var j object
+		switch err := k.do(ctx, http.MethodGet, path, "", nil, &j); {
+		case missing(err):
+			return fmt.Errorf("the agent started again while the %s job ran, and its Job is gone, so how it ended can't be told: it may have run, in part or whole", job)
+		case err != nil:
+			return err
+		}
+	} else if err := k.start(ctx, service, image, ns, path, name, how); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(jobLimit)
@@ -760,6 +755,32 @@ func (k *Kubernetes) Finish(ctx context.Context, id, service, job, image string,
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// start states the Job of one run of a service's job, in the service's
+// namespace with its settings and secrets.
+func (k *Kubernetes) start(ctx context.Context, service, image, ns, path, name string, how hosts.Container) error {
+	if _, err := k.surroundings(ctx, service, how); err != nil {
+		return err
+	}
+	env, err := k.environment(ctx, service, ns, how)
+	if err != nil {
+		return err
+	}
+	pod := map[string]any{"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
+		"initContainers": []any{map[string]any{"name": "settle", "image": settleImage, "command": []string{"sleep", settleSeconds}, "securityContext": locked, "resources": asked}},
+		"containers":     []any{map[string]any{"name": "job", "image": image, "env": env, "securityContext": locked, "resources": asked}}}
+	// A job that is the service's own image, run another way, says how.
+	if len(how.Command) > 0 {
+		pod["containers"].([]any)[0].(map[string]any)["args"] = how.Command
+	}
+	if k.registry(ctx, ns) {
+		pod["imagePullSecrets"] = []map[string]string{{"name": registryName}}
+	}
+	return k.apply(ctx, path, map[string]any{
+		"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": name, "labels": map[string]string{"ras.job": service}},
+		"spec": map[string]any{"backoffLimit": 0, "activeDeadlineSeconds": int(jobLimit.Seconds()), "ttlSecondsAfterFinished": 3600, "template": map[string]any{"spec": pod}},
+	})
 }
 
 // said returns the end of what a failed job's pod printed.

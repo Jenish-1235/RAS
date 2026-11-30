@@ -235,12 +235,12 @@ func TestOnAClusterAJobThatFailsSaysWhatItPrintedAndAMissingSecretIsNeverMade(t 
 	k := &Kubernetes{API: api.URL}
 	image := "registry.example.com/shop/migrate@sha256:" + strings.Repeat("b", 64)
 
-	err := k.Finish(context.Background(), "r-0001/staging/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"})
+	err := k.Finish(context.Background(), "r-0001/staging/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}, false)
 	if err == nil || !strings.Contains(err.Error(), `column "total" already exists`) {
 		t.Fatalf("got %v, want the job's own last words", err)
 	}
 	fake.jobEnds = "succeeded"
-	if err := k.Finish(context.Background(), "r-0002/staging/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}); err != nil {
+	if err := k.Finish(context.Background(), "r-0002/staging/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}, false); err != nil {
 		t.Fatalf("a job that ended well was reported as %v", err)
 	}
 
@@ -328,12 +328,33 @@ func TestOnAClusterTheSameRunOfAJobIsOneJob(t *testing.T) {
 	k := &Kubernetes{API: api.URL}
 	image := "registry.example.com/shop/migrate@sha256:" + strings.Repeat("c", 64)
 	for _, id := range []string{"r-0001/staging/0", "r-0001/staging/0", "r-0002/staging/0"} {
-		if err := k.Finish(context.Background(), id, "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}); err != nil {
+		if err := k.Finish(context.Background(), id, "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}, false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if len(fake.jobs) != 3 || fake.jobs[0] != fake.jobs[1] || fake.jobs[1] == fake.jobs[2] {
 		t.Fatalf("stated %v, want the same run under one name and another run under another", fake.jobs)
+	}
+}
+
+func TestOnAClusterARunOrderedBeforeThatIsGoneIsNeverStartedAgain(t *testing.T) {
+	var stated []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/jobs/") && r.Method == http.MethodGet:
+			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+		case r.Method != http.MethodGet:
+			stated = append(stated, r.URL.Path) // its namespace and policy too: only looking changes nothing
+		default:
+			_, _ = io.WriteString(w, `{"items":[]}`)
+		}
+	}))
+	defer api.Close()
+	k := &Kubernetes{API: api.URL}
+	image := "registry.example.com/shop/migrate@sha256:" + strings.Repeat("c", 64)
+	err := k.Finish(context.Background(), "r-0001/staging/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7"}, true)
+	if err == nil || !strings.Contains(err.Error(), "it may have run") || len(stated) != 0 {
+		t.Fatalf("err = %v after stating %v, want the Job only looked for and said to have maybe run", err, stated)
 	}
 }
 
@@ -353,7 +374,7 @@ func TestOnAClusterAJobOfTheServicesOwnImageRunsWithItsCommand(t *testing.T) {
 	defer api.Close()
 	k := &Kubernetes{API: api.URL}
 	image := "registry.example.com/shop@sha256:" + strings.Repeat("e", 64)
-	if err := k.Finish(context.Background(), "r-0003/cluster/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7", Command: []string{"shop", "migrate"}}); err != nil {
+	if err := k.Finish(context.Background(), "r-0003/cluster/0", "shop", "migrate", image, hosts.Container{Network: "ras-7", Owner: "7", Command: []string{"shop", "migrate"}}, false); err != nil {
 		t.Fatal(err)
 	}
 	for request, body := range fake.stated {

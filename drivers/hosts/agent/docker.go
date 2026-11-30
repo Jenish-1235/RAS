@@ -25,6 +25,13 @@ import (
 // jobLimit is how long a job may run before it is stopped and counts as failed.
 const jobLimit = 15 * time.Minute
 
+// jobLabel marks a job's container; keepJobs is how long one is kept after
+// it starts: a run ends within jobLimit, and is then kept for an hour.
+const (
+	jobLabel = "ras.job"
+	keepJobs = "75m"
+)
+
 // secretsDir is where a host keeps secrets: one file each, under its
 // owner's name. They never pass through RAS. It is a folder of its own:
 // the agent's token sits one level up, and no name may ever reach it.
@@ -300,14 +307,15 @@ func platformPort(how hosts.Container) (platform, inner int, err error) {
 	return platform, inner, nil
 }
 
-// Finish runs the service's job from image to its end, in a container that
-// is removed afterwards. It gets the service's settings file, folders and
-// network, and no ports. The container is named after the run RAS ordered:
-// the same run ordered again, after the agent started again, is waited for
-// and never started twice, and the name can't be a service's. A run that
-// passes the time limit is stopped; one whose agent is stopping is left
-// to finish, for the agent that starts next to wait for.
-func (d Docker) Finish(ctx context.Context, id, service, job, image string, how hosts.Container) error {
+// Finish runs the service's job from image to its end. It gets the
+// service's settings file, folders and network, and no ports. The container
+// is named after the run RAS ordered: the same run ordered again, after the
+// agent started again, is waited for and never started twice, and the name
+// can't be a service's. It is kept for an hour after it ends, so an agent
+// that starts again reads how it ended. A run that passes the time limit is
+// stopped; one whose agent is stopping is left to finish, for the agent
+// that starts next to wait for.
+func (d Docker) Finish(ctx context.Context, id, service, job, image string, how hosts.Container, again bool) error {
 	if !plainName.MatchString(service) || !plainName.MatchString(job) {
 		return fmt.Errorf("the %q job of %q can't name a container", job, service)
 	}
@@ -328,6 +336,12 @@ func (d Docker) Finish(ctx context.Context, id, service, job, image string, how 
 		return nil
 	} else if !absent(err) {
 		return err
+	} else if again {
+		return fmt.Errorf("the agent started again while the %s job ran, and it is gone, so how it ended can't be told: it may have run, in part or whole", job)
+	}
+	// Runs kept long enough for an agent that starts again to read are let go.
+	if _, err := docker(ctx, time.Minute, "container", "prune", "--force", "--filter", "label="+jobLabel, "--filter", "until="+keepJobs); err != nil {
+		return err
 	}
 	settings, done, err := d.surroundings(ctx, service, how)
 	if err != nil {
@@ -335,14 +349,15 @@ func (d Docker) Finish(ctx context.Context, id, service, job, image string, how 
 	}
 	defer done()
 	// A job that is the service's own image, run another way, says how.
-	_, err = docker(ctx, jobLimit, append(append(append([]string{"run", "--rm", "--name", name}, settings...), image), how.Command...)...)
+	_, err = docker(ctx, jobLimit, append(append(append([]string{"run", "--name", name, "--label", jobLabel + "=" + service}, settings...), image), how.Command...)...)
 	if err != nil {
 		// What the job printed is reported, so its secrets are taken out.
 		err = errors.New(hidden(err.Error(), d.values(how)))
 	}
 	if err != nil && ctx.Err() == nil {
-		// Over its time, or docker was cut off: what still runs is stopped.
-		_, _ = docker(context.WithoutCancel(ctx), time.Minute, "rm", "--force", name)
+		// Over its time, or docker was cut off: what still runs is stopped,
+		// and kept like any run that ended.
+		_, _ = docker(context.WithoutCancel(ctx), time.Minute, "stop", name)
 	}
 	return err
 }

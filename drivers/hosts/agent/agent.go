@@ -89,8 +89,10 @@ type Containers interface {
 	// from image.
 	Replace(ctx context.Context, service, image, revision string, how hosts.Container) error
 	// Finish runs the service's job of that name from image to its end, with
-	// the service's settings, and fails when the job does.
-	Finish(ctx context.Context, id, service, job, image string, how hosts.Container) error
+	// the service's settings, and fails when the job does. Told again, the
+	// run was ordered before and may have started: it is looked for and
+	// waited for, never started, and fails when it can't be found.
+	Finish(ctx context.Context, id, service, job, image string, how hosts.Container, again bool) error
 	// Remove stops and removes the service's container. Having none is fine.
 	Remove(ctx context.Context, service string) error
 }
@@ -327,7 +329,10 @@ func (a *Agent) move(ctx context.Context, name string, order hosts.Order) {
 // finish runs one job to its end and keeps how it ended, to report it.
 func (a *Agent) finish(ctx context.Context, id string, order hosts.JobOrder) {
 	status := hosts.JobStatus{State: hosts.Done}
-	if order.Trial != nil {
+	if order.Trial != nil && order.Again {
+		// What a load test measured lived in the agent that ran it.
+		status = hosts.JobStatus{State: hosts.Failed, Detail: "the agent started again during the load test, and what it measured is gone"}
+	} else if order.Trial != nil {
 		order.Trial.URL = a.reach(ctx, order.Service, order.Trial.URL)
 		measure := a.try(ctx, *order.Trial)
 		status.Measure = &measure
@@ -354,7 +359,7 @@ func (a *Agent) runJob(ctx context.Context, id string, order hosts.JobOrder) err
 	if err := a.Containers.Pull(ctx, order.Image); err != nil {
 		return fmt.Errorf("pull the %s job's image: %w", order.Name, err)
 	}
-	return a.Containers.Finish(ctx, id, order.Service, order.Name, order.Image, order.Container)
+	return a.Containers.Finish(ctx, id, order.Service, order.Name, order.Image, order.Container, order.Again)
 }
 
 // halt makes one service run nothing. It is tried again on the next round

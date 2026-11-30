@@ -38,7 +38,7 @@ var jobImage = "registry.example.com/api/worker@sha256:" + strings.Repeat("d", 6
 
 func TestAJobsContainerIsNamedAfterItsRunAndNoServicesName(t *testing.T) {
 	calls := fakeDocker(t, false)
-	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "worker", jobImage, hosts.Container{}); err != nil {
+	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "worker", jobImage, hosts.Container{}, false); err != nil {
 		t.Fatal(err)
 	}
 	service, _ := containerName("api-worker")
@@ -47,14 +47,30 @@ func TestAJobsContainerIsNamedAfterItsRunAndNoServicesName(t *testing.T) {
 			t.Fatalf("docker was told %q, which touches the container of the service api-worker", call)
 		}
 	}
-	if run := calls()[len(calls())-1]; !strings.HasPrefix(run, "run --rm --name ras-job.api.worker.") {
-		t.Fatalf("the job ran as %q, want a container named after its run", run)
+	if run := calls()[len(calls())-1]; !strings.HasPrefix(run, "run --name ras-job.api.worker.") || !strings.Contains(run, "--label ras.job=api ") {
+		t.Fatalf("the job ran as %q, want a container named after its run, kept when it ends and marked as a job's", run)
+	}
+	if prune := calls()[len(calls())-2]; prune != "container prune --force --filter label=ras.job --filter until=75m" {
+		t.Fatalf("before the run docker was told %q, want the jobs' containers kept long enough let go", prune)
+	}
+}
+
+func TestARunOrderedBeforeThatIsGoneIsNeverStartedAgain(t *testing.T) {
+	calls := fakeDocker(t, false)
+	err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "migrate", jobImage, hosts.Container{}, true)
+	if err == nil || !strings.Contains(err.Error(), "it may have run") {
+		t.Fatalf("err = %v, want it said the job may have run", err)
+	}
+	for _, call := range calls() {
+		if !strings.HasPrefix(call, "inspect ") {
+			t.Fatalf("docker was told %q, want the run only looked for", call)
+		}
 	}
 }
 
 func TestTheSameRunOfAJobFoundAfterARestartIsWaitedForAndNotStartedAgain(t *testing.T) {
 	calls := fakeDocker(t, true)
-	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "migrate", jobImage, hosts.Container{}); err != nil {
+	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "migrate", jobImage, hosts.Container{}, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range calls() {
@@ -78,7 +94,7 @@ func TestOnlyTheEndOfWhatACommandPrintsIsKept(t *testing.T) {
 
 func TestAJobOfTheServicesOwnImageRunsWithItsCommand(t *testing.T) {
 	calls := fakeDocker(t, false)
-	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "migrate", jobImage, hosts.Container{Command: []string{"api", "migrate"}}); err != nil {
+	if err := (Docker{}).Finish(context.Background(), "r-0001/staging/0", "api", "migrate", jobImage, hosts.Container{Command: []string{"api", "migrate"}}, false); err != nil {
 		t.Fatal(err)
 	}
 	if run := calls()[len(calls())-1]; !strings.HasSuffix(run, jobImage+" api migrate") {
@@ -113,7 +129,7 @@ func TestWhatAContainerPrintedIsReportedWithoutItsSecrets(t *testing.T) {
 		t.Fatalf("it said %q, %v; want what the container printed with its secret hidden", said, err)
 	}
 	t.Setenv("FAIL_JOB", "1")
-	if err := d.Finish(context.Background(), "r-0001/staging/0", "shop", "migrate", jobImage, how); err == nil || strings.Contains(err.Error(), "s3cret-value") || !strings.Contains(err.Error(), "[secret db-password]") {
+	if err := d.Finish(context.Background(), "r-0001/staging/0", "shop", "migrate", jobImage, how, false); err == nil || strings.Contains(err.Error(), "s3cret-value") || !strings.Contains(err.Error(), "[secret db-password]") {
 		t.Fatalf("the job failed with %v, want what it printed with its secret hidden", err)
 	}
 }
